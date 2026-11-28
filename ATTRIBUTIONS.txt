@@ -1,0 +1,106 @@
+================================================================================
+VisualSubSync 2.0.0.0 - fansubbers.gr Edition
+ATTRIBUTIONS & CREDITS
+================================================================================
+
+Original Author
+---------------
+Christophe Paris (ToffParis)
+  - Creator of the original VisualSubSync
+  - Project: https://sourceforge.net/projects/visualsubsync/
+  - License: GNU General Public License v2 (GPLv2)
+
+Enhanced Version
+----------------
+Red5goahead
+  - Developer of VisualSubSync Enhanced (1.x versions)
+  - Repository: https://github.com/Red5goahead/VisualSubSync-Enhanced
+  - Extended features: filter graphs, LAV codecs, resync tools, etc.
+  - License: GNU General Public License v2 (GPLv2)
+
+Current Edition (2.0.0.0)
+-------------------------
+fansubbers.gr Community
+  - Modern port to Delphi 12.1
+  - Windows 10/11 compatibility and optimization
+  - Greek language support and localization
+  - Project: https://www.fansubbers.gr
+  - License: GNU General Public License v2 (GPLv2)
+
+Third-Party Components & Libraries
+-----------------------------------
+
+Virtual Treeview
+  Author: Mike Lischke
+  Website: http://www.soft-gems.net/
+  Purpose: Advanced tree/list UI component
+
+TNT Unicode Controls
+  Author: Troy Wolbrink
+  Website: http://www.tntware.com/delphicontrols/unicode/
+  Purpose: Unicode string handling for Delphi
+
+libhunspell
+  Website: https://hunspell.github.io/
+  License: Mozilla Public License / LGPL
+  Purpose: Spell-checking engine
+
+MediaInfo Library
+  Website: https://mediaarea.net/en/MediaInfo
+  License: GPLv3+ / LGPL+
+  Purpose: Media file metadata extraction
+
+LAV Filters (optional)
+  Website: https://github.com/Nevcairiel/LAVFilters
+  License: GPLv2
+  Purpose: Advanced audio/video codec support
+
+Mozilla SpiderMonkey
+  Website: https://spidermonkey.dev/
+  License: Mozilla Public License
+  Purpose: JavaScript engine for QC plugins
+
+QC Plugins
+----------
+Fansubbers_greek_typo_fixed.js
+  - Greek subtitle quality control rules
+  - Developed and maintained by fansubbers.gr community
+  - License: Same as VSS 2.0.0.0 (GPLv2)
+
+Spell Check Dictionaries
+------------------------
+Various language dictionaries included:
+  - English (en_US, en_GB, en_AU, en_CA)
+  - French (fr_FR)
+  - German (de_DE)
+  - Italian (it_IT)
+  - Greek (el_GR)
+
+Thesaurus Support (MyThes format)
+  - Italian Thesaurus (th_it_IT_v2)
+  - Greek Thesaurus (th_el_GR_v2)
+
+License Information
+-------------------
+VisualSubSync 2.0.0.0 is distributed under the GNU General Public License 
+version 2.0 (GPLv2). See Copying.txt for the full license text.
+
+https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+Acknowledgments
+---------------
+Special thanks to:
+- The original VisualSubSync creator, Christophe Paris, for establishing 
+  the foundation of this powerful tool
+- Red5goahead for enhancing and maintaining VisualSubSync Enhanced
+- The fansubbers.gr community for continued development and localization
+- All contributors to third-party libraries and components
+- The subtitle community for feedback and support
+
+Contact & More Information
+--------------------------
+Project Website: https://www.fansubbers.gr
+Bug Reports: [contact email]
+License Questions: [contact email]
+
+================================================================================
