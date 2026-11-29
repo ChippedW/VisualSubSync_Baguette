@@ -1516,7 +1516,7 @@ object MainForm: TMainForm
           TabOrder = 0
           AllowSingleSignOnUsingOSPrimaryAccount = False
           TargetCompatibleBrowserVersion = '117.0.2045.28'
-          UserDataFolder = '%LOCALAPPDATA%\VisualSubSync2\WebView2'
+          UserDataFolder = '%LOCALAPPDATA%\VisualSubSync_Baguette\WebView2'
           OnCreateWebViewCompleted = EdgeBrowserWordReferenceCreateWebViewCompleted
           OnNavigationCompleted = EdgeBrowserWordReferenceNavigationCompleted
           OnNewWindowRequested = EdgeBrowserWordReferenceNewWindowRequested
@@ -1556,7 +1556,7 @@ object MainForm: TMainForm
           TabOrder = 0
           AllowSingleSignOnUsingOSPrimaryAccount = False
           TargetCompatibleBrowserVersion = '117.0.2045.28'
-          UserDataFolder = '%LOCALAPPDATA%\VisualSubSync2\WebView2'
+          UserDataFolder = '%LOCALAPPDATA%\VisualSubSync_Baguette\WebView2'
           OnCreateWebViewCompleted = EdgeBrowserGlosbeCreateWebViewCompleted
           OnNavigationCompleted = EdgeBrowserGlosbeNavigationCompleted
           OnNewWindowRequested = EdgeBrowserGlosbeNewWindowRequested
@@ -1615,7 +1615,7 @@ object MainForm: TMainForm
       end
     end
     object TabSheetChatAPI: TTabSheet
-      Caption = 'Chat API'
+      Caption = 'AI assistant'
       object SplitterChatAPIHalf: TSplitter
         Left = 594
         Top = 0
@@ -1689,7 +1689,7 @@ object MainForm: TMainForm
       end
     end
     object TabSheetChatAI: TTabSheet
-      Caption = 'Chat AI'
+      Caption = 'AI website'
       object SplitterChatAIHalf: TSplitter
         Left = 594
         Top = 0
@@ -1744,7 +1744,7 @@ object MainForm: TMainForm
           TabOrder = 1
           AllowSingleSignOnUsingOSPrimaryAccount = False
           TargetCompatibleBrowserVersion = '117.0.2045.28'
-          UserDataFolder = '%LOCALAPPDATA%\VisualSubSync2\WebView2'
+          UserDataFolder = '%LOCALAPPDATA%\VisualSubSync_Baguette\WebView2'
           OnCreateWebViewCompleted = EdgeBrowserAICreateWebViewCompleted
           OnNavigationCompleted = EdgeBrowserAINavigationCompleted
         end
@@ -1900,34 +1900,6 @@ object MainForm: TMainForm
       end
       object N6: TTntMenuItem
         Caption = '-'
-      end
-      object SubMenuItemErrorChecking: TTntMenuItem
-        Caption = 'Error checking'
-        ImageIndex = 27
-        object Checkerrors1: TTntMenuItem
-          Action = ActionCheckErrors
-        end
-        object MenuItemShowErrorReport: TTntMenuItem
-          Action = ActionShowErrorReport
-        end
-        object MenuItemErrorCheckingPreferences: TTntMenuItem
-          Action = ActionErrorPreferences
-          Caption = 'Preferences...'
-        end
-        object N33: TTntMenuItem
-          Caption = '-'
-        end
-        object MenuItemRemoveTextForHi: TTntMenuItem
-          Action = ActionRemoveTextForHi
-        end
-        object MenuItemFixCommonErrors: TTntMenuItem
-          Action = ActionFixCommonErrors
-        end
-        object MenuItemSEFix: TTntMenuItem
-          Caption = 'All fix options above'
-          ImageIndex = 22
-          OnClick = MenuItemSEFixClick
-        end
       end
       object SubMenuItemSpellcheck: TTntMenuItem
         Caption = 'Spell check'
@@ -2279,6 +2251,33 @@ object MainForm: TMainForm
         object MenuItemActionShiftBackwardWaveForm: TTntMenuItem
           Action = ActionShiftBackwardWaveForm
         end
+      end
+    end
+    object SubMenuItemErrorChecking: TTntMenuItem
+      Caption = 'Checks'
+      object Checkerrors1: TTntMenuItem
+        Action = ActionCheckErrors
+      end
+      object MenuItemShowErrorReport: TTntMenuItem
+        Action = ActionShowErrorReport
+      end
+      object MenuItemErrorCheckingPreferences: TTntMenuItem
+        Action = ActionErrorPreferences
+        Caption = 'Preferences...'
+      end
+      object N33: TTntMenuItem
+        Caption = '-'
+      end
+      object MenuItemRemoveTextForHi: TTntMenuItem
+        Action = ActionRemoveTextForHi
+      end
+      object MenuItemFixCommonErrors: TTntMenuItem
+        Action = ActionFixCommonErrors
+      end
+      object MenuItemSEFix: TTntMenuItem
+        Caption = 'All fix options above'
+        ImageIndex = 22
+        OnClick = MenuItemSEFixClick
       end
     end
     object MenuItemTools: TTntMenuItem

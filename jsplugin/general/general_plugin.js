@@ -4,6 +4,9 @@
 
 LoadScript("../common/tools.js");
 LoadScript("../common/itasa.js");
+// Fork: Spirit's helpers (pixel width, scene change un-overlap), used by the
+// Pixels column and the double-click snapping.
+LoadScript("../common/common.js");
 
 // ---------------------------------------------------------------------------
 // Column config registry (idea and code: Nathalie)
@@ -109,44 +112,83 @@ VSSPlugin = {
   OnRangeStartDblClick : function(CurrentSub, PreviousSub, NextSub) {
 
     // No overlap onto previous subtitle
-    if (PreviousSub) {
-        var afterPreviousSub = PreviousSub.Stop + VSSCore.MinimumBlank;
+    // Fork (Spirit): start 2 frames earlier, then no overlap onto the
+    // previous subtitle (+ minimum blank) nor, when scene changes are shown,
+    // onto a scene change (scene change zone of the settings).
+    // No scene change to guess the frame rate from: no shift.
+    var frameDuration = Common.getFrameDuration() || 0;
+    var start = Common.getNonOverlappedStart(
+        Math.round(CurrentSub.Start - 2 * frameDuration), PreviousSub,
+        SceneChange.Visible ? undefined : -1);
 
-        if (CurrentSub.Start < afterPreviousSub) {
-            CurrentSub.Start = afterPreviousSub;
-        }
+    if (start != CurrentSub.Start && start < CurrentSub.Stop) {
+        CurrentSub.Start = start;
     }
-
-    // TODO: unoverlap onto any previous or next scene change,
-    // if scene changes are visible
   },
   
   // Called when the selection is doubleclicked at stop on the WAV display
+  // Fork: Spirit's code. The duration is the one of the lengthening target
+  // (Preferences or preset, see common.js getTargetDuration), within the
+  // minimum / maximum duration. Shortening only stops at the next subtitle;
+  // lengthening also stops at the next scene change (scene change zone).
   OnRangeStopDblClick : function(CurrentSub, PreviousSub, NextSub) {
+    var len = CurrentSub.StrippedText.length;
+    var duration = CurrentSub.Stop - CurrentSub.Start;
+    var targetDuration = Common.checkMinMaxDuration(
+        Common.getTargetDuration(len)
+    );
+    var stop;
 
-  // Lavie duration
-  var duration = CurrentSub.StrippedText.length * 50 + 500;
-	if (duration < VSSCore.MinimumDuration)
-		duration = VSSCore.MinimumDuration;
-    var stop = CurrentSub.Start + duration;
-
-    // No overlap onto next subtitle
-    if (NextSub) {
-        var beforeNextSub = NextSub.Start - VSSCore.MinimumBlank;
-
-        if (stop > beforeNextSub) {
-            stop = beforeNextSub;
+    if (SceneChange.Visible) {
+        if (targetDuration < duration) {
+            stop = Common.getNonOverlappedStop(CurrentSub.Start +
+                targetDuration, NextSub);
+        } else {
+            stop = Common.getNonOverlappedStop(CurrentSub.Start +
+                targetDuration, NextSub, SceneChange.GetNext(CurrentSub.Stop));
+            // In case of scene change filter zone.
+            stop = Common.getNonOverlappedStop(stop);
         }
+    } else {
+        stop = Common.getNonOverlappedStop(CurrentSub.Start +
+            targetDuration, NextSub, -1);
     }
-
-    // TODO: unoverlap onto any previous or next scene change,
-    // if scene changes are visible
 
     if (stop > CurrentSub.Start) {
         CurrentSub.Stop = stop;
     }
   },
-  
+
+  // Called after "Split subtitle" (waveform), CurrentSub being the first
+  // part and NextSub the new second part.
+  // Fork: the scene change part of Spirit's OnSplitSubtitle. When the split
+  // point is in a scene change zone, the cut is put on the scene change
+  // (first part stops, second part starts, at the scene change offsets).
+  // Spirit also divided the text here; VSS 2 already does it (Preferences >
+  // Subtitle, divide the lines), so that part is left to VSS.
+  OnSplitSubtitle : function(CurrentSub, PreviousSub, NextSub) {
+    if (!NextSub || !SceneChange.Visible) {
+        return;
+    }
+
+    var pos = VSSCore.GetAudioCursorPosition();
+
+    if (SceneChange.Contains(
+        pos - SceneChange.StopOffset, pos + SceneChange.StartOffset)) {
+        var prevSC = SceneChange.GetPrevious(pos);
+        var nextSC = SceneChange.GetNext(pos);
+        var sc = (prevSC < 0 || pos - prevSC > nextSC - pos ?
+            nextSC : prevSC);
+
+        // Fork: never makes a part empty or reversed.
+        if (sc - SceneChange.StartOffset > CurrentSub.Start &&
+            sc + SceneChange.StopOffset < NextSub.Stop) {
+            CurrentSub.Stop = sc - SceneChange.StartOffset;
+            NextSub.Start = sc + SceneChange.StopOffset;
+        }
+    }
+  },
+
   // COLUMNS -----------------------------------------------------------------
   //
   // All column definitions are loaded from column_*.js files and registered

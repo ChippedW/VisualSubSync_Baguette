@@ -549,6 +549,7 @@ type
   end;
 
 function CompareRanges(R1, R2: TRange): Integer;
+function CompareRangesTotal(R1, R2: TRange): Integer;
 procedure KaraSplit(const Text : WideString; var WordArray : TWideStringDynArray;
   var TimeArray : TIntegerDynArray);
 procedure KaraSplit2(const Text : WideString; var WordArray : TWideStringDynArray;
@@ -1124,9 +1125,28 @@ end;
 
 //------------------------------------------------------------------------------
 
+// FIX (fork): total order for the full sorts. Two subtitles with exactly the
+// same start and stop compared equal, and the range list (TList.Sort,
+// quicksort) and the subtitle list (VirtualStringTree.Sort) could then put
+// them in a different order. Everything that uses Node.Index as a range list
+// index (set time, undo, ...) then acted on the other subtitle. Ties are now
+// broken by object address, the same way in both sorts. The binary searches
+// (FindInsertPos) still use CompareRanges.
+function CompareRangesTotal(R1, R2: TRange): Integer;
+begin
+  Result := CompareRanges(R1,R2);
+  if (Result = 0) and Assigned(R1) and Assigned(R2) and (R1 <> R2) then
+  begin
+    if NativeUInt(R1) < NativeUInt(R2) then
+      Result := 1
+    else
+      Result := -1;
+  end;
+end;
+
 function CompareRangesFullsort(R1, R2: TRange): Integer;
 begin
-  Result := -CompareRanges(R1,R2);
+  Result := -CompareRangesTotal(R1,R2);
 end;
 
 //------------------------------------------------------------------------------
@@ -4807,6 +4827,11 @@ end;
 
 procedure TWAVDisplayer.PlayRange(const Start, Stop : Integer; const Loop : Boolean);
 begin
+  // Fork: nothing to play without an open renderer (e.g. just after the
+  // project properties were changed): before, VSS thought it was playing
+  // and its cursor timer read the closed renderer (access violations).
+  if not Assigned(FRenderer) or not FRenderer.IsOpen then
+    Exit;
   if Assigned(FOnStartPlaying) then
     FOnStartPlaying(Self);
   FRenderer.OnStopPlaying := InternalOnStopPlaying;
@@ -4824,7 +4849,7 @@ end;
 
 procedure TWAVDisplayer.UpdatePlayRange(const Start, Stop : Integer);
 begin
-  if FIsPlaying then
+  if FIsPlaying and Assigned(FRenderer) then
     FRenderer.UpdatePlayRange(Start,Stop);
 end;
 
@@ -4832,7 +4857,8 @@ end;
 
 procedure TWAVDisplayer.Stop;
 begin
-  FRenderer.Stop;
+  if Assigned(FRenderer) then
+    FRenderer.Stop;
 end;
 
 //------------------------------------------------------------------------------
@@ -4906,6 +4932,12 @@ begin
   // a second) so a genuinely persistent problem doesn't go completely
   // unnoticed.
   try
+    if not Assigned(FRenderer) or not FRenderer.IsOpen then
+    begin
+      FUpdateCursorTimer.Enabled := False;
+      FIsPlaying := False;
+      Exit;
+    end;
     SetPlayCursorPos(FRenderer.GetPosition);
     FResourceErrorShown := False;
   except
@@ -5383,7 +5415,8 @@ begin
   if FUpdateCursorTimer.Enabled then
   begin
     FUpdateCursorTimer.Enabled := False;
-    FRenderer.Pause;
+    if Assigned(FRenderer) then
+      FRenderer.Pause;
     if MainForm.ConfigObject.QuickSmartSilentZonePanels then
      begin
       MainForm.TabSheetSilentZone.TabVisible := True;
@@ -5392,6 +5425,8 @@ begin
   end
   else
   begin
+    if not Assigned(FRenderer) or not FRenderer.IsOpen then
+      Exit;
     FUpdateCursorTimer.Enabled := True;
     FRenderer.Resume;
     if MainForm.ConfigObject.QuickSmartSilentZonePanels then

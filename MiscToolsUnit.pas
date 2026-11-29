@@ -73,6 +73,12 @@ type
   function PosStreamEx(const SubString : string; Stream : TStream; StartPos, StopPos : Integer) : Integer;
 
   function URLDecode(ASrc: string): string;
+  // Fork (Unicode port): text to / from byte streams. A Char is 2 bytes
+  // since Delphi 2009, so Write(s[1], Length(s)) wrote half the text.
+  procedure StreamWriteUTF8(Stream : TStream; const S : string);
+  function StreamReadAnsi(Stream : TStream; Count : Integer) : string;
+  // URLDecode gives one Char per byte: those bytes read as UTF-8.
+  function ByteCharsToUTF8String(const S : string) : string;
 
   function IsRegistryClassesRootKeyWritable : Boolean;
   procedure ShellRegisterExtension(Extension, AppName, DocType, Executable : string; IconIndex : Integer = -1);
@@ -90,7 +96,7 @@ type
   function ShellIsVideoContextMenuRegistered(const Executable : string) : Boolean;
 
 const
-  // Command line switch used by that menu: VisualSubSync.exe /newproject "video"
+  // Command line switch used by that menu: VisualSubSync_Baguette.exe /newproject "video"
   NEW_PROJECT_SWITCH = '/newproject';
 
   function ReadLineStream(Stream : TStream; var s : string) : Boolean;
@@ -539,9 +545,41 @@ end;
 // Equivalent of Pos but on TStream
 //==============================================================================
 
+procedure StreamWriteUTF8(Stream : TStream; const S : string);
+var U : UTF8String;
+begin
+  U := UTF8String(S);
+  if Length(U) > 0 then
+    Stream.WriteBuffer(U[1], Length(U));
+end;
+
+function StreamReadAnsi(Stream : TStream; Count : Integer) : string;
+var A : RawByteString;
+begin
+  Result := '';
+  if Count <= 0 then
+    Exit;
+  SetLength(A, Count);
+  SetLength(A, Stream.Read(A[1], Count));
+  Result := UTF8ToString(A);
+end;
+
+function ByteCharsToUTF8String(const S : string) : string;
+var A : RawByteString;
+    i : Integer;
+begin
+  SetLength(A, Length(S));
+  for i := 1 to Length(S) do
+    A[i] := AnsiChar(Byte(Ord(S[i])));
+  Result := UTF8ToString(A);
+end;
+
+// FIX (Unicode port, fork): the stream is read one BYTE at a time, into an
+// AnsiChar (a Char is 2 bytes: its other byte was left as it was, so the
+// marks were never found).
 function PosStream(const SubString : string; Stream : TStream; StartPos : Integer = -1) : Integer;
 var i : Integer;
-    c : Char;
+    c : AnsiChar;
     OriginalPos : Int64;
 begin
   Result := -1;
@@ -551,7 +589,7 @@ begin
   i := 1;
   while (Stream.Read(c,1) = 1) do
   begin
-    if SubString[i] = c then
+    if SubString[i] = Char(c) then
     begin
       if (i = Length(SubString)) then
       begin
@@ -571,7 +609,7 @@ end;
 
 function PosStreamEx(const SubString : string; Stream : TStream; StartPos, StopPos : Integer) : Integer;
 var i : Integer;
-    c : Char;
+    c : AnsiChar;
     OriginalPos : Int64;
     WalkLen : Integer;
 begin
@@ -582,7 +620,7 @@ begin
   i := 1;
   while (Stream.Read(c,1) = 1) and (WalkLen > 0) do
   begin
-    if SubString[i] = c then
+    if SubString[i] = Char(c) then
     begin
       if (i = Length(SubString)) then
       begin
@@ -910,8 +948,8 @@ end;
 const
   VIDEO_CONTEXT_MENU_EXTENSIONS : array[0..7] of string =
     ('mkv', 'mp4', 'avi', 'mov', 'webm', 'wmv', 'ts', 'm2ts');
-  VIDEO_CONTEXT_MENU_VERB = 'VisualSubSync.CreateProject';
-  VIDEO_CONTEXT_MENU_CAPTION = 'Create new VSS project';
+  VIDEO_CONTEXT_MENU_VERB = 'VisualSubSync_Baguette.CreateProject';
+  VIDEO_CONTEXT_MENU_CAPTION = 'Create new VisualSubSync_Baguette project';
 
 function VideoContextMenuKey(const Extension : string) : string;
 begin
@@ -1307,9 +1345,22 @@ end;
 
 // -----------------------------------------------------------------------------
 
+// FIX: ExtractRelativePath only knows "\". A project opened as
+// "C:/folder/x.vssprj" (forward slashes: command line, drag and drop from
+// some programs) had its files saved as "..\folder\file" (the whole base
+// taken as one folder name, and the drive dropped), so the next open looked
+// for them in the wrong folder ("Can't open peak file"). Both paths are made
+// full, with "\", first.
 function WideMakeRelativePath(const BaseName, DestName : WideString) : WideString;
 begin
-  Result := WideExtractRelativePath(BaseName, DestName);
+  if Trim(DestName) = '' then
+  begin
+    Result := '';
+    Exit;
+  end;
+  Result := WideExtractRelativePath(
+    ExpandFileName(StringReplace(BaseName, '/', '\', [rfReplaceAll])),
+    ExpandFileName(StringReplace(DestName, '/', '\', [rfReplaceAll])));
 end;
 
 // -----------------------------------------------------------------------------

@@ -315,20 +315,31 @@ end;
 
 //------------------------------------------------------------------------------
 
+// FIX (Unicode port, fork): the request is read one BYTE at a time into an
+// AnsiChar (a Char is 2 bytes, its other byte was left as it was), and the
+// answer header is sent as bytes, not as half of a UTF-16 string.
+procedure SendText(Sock : TSocket; const S : string);
+var A : AnsiString;
+begin
+  A := AnsiString(S);
+  if Length(A) > 0 then
+    send(Sock, A[1], Length(A), 0);
+end;
+
 function THTTPRequestThreadProcessor.ReadLine : string;
-var c : Char;
+var c : AnsiChar;
     FinishedNormally : Boolean;
 begin
   Result := '';
   FinishedNormally := False;
   while (recv(ClientSock, c, 1, 0) > 0) do
   begin
-    if (c = CR) then
+    if (c = #13) then
     begin
       FinishedNormally := (recv(ClientSock, c, 1, 0) > 0); // read the LF
       Break;
     end;
-    Result := Result + c;
+    Result := Result + Char(c);
   end;
   if not FinishedNormally then
     Result := '';
@@ -386,7 +397,7 @@ end;
 //----------
 
 procedure FlushSocket(Socket : TSocket);
-var c : Char;
+var c : AnsiChar;
     RecvOK : Boolean;
 begin
   RecvOK := True;
@@ -497,12 +508,12 @@ var Stop : Cardinal;
 begin
   for i:=0 to FEnvVars.Count-1 do
   begin
-    s := Format ('%s = %s#13#10', [FEnvVars.Names[i], FEnvVars.ValueFromIndex[i]]);
-    FAnswerStream.Write(s[1], Length(s));
+    s := Format ('%s = %s', [FEnvVars.Names[i], FEnvVars.ValueFromIndex[i]]) + #13#10;
+    StreamWriteUTF8(FAnswerStream, s);
   end;
   Stop := GetTickCount;
   s := Format('Generated in %d ms.', [Stop-Start]);
-  FAnswerStream.Write(s[1], Length(s));
+  StreamWriteUTF8(FAnswerStream, s);
 end;
 
 //------------------------------------------------------------------------------
@@ -704,7 +715,7 @@ begin
   FAnswerHeader.Insert(1, 'Date: ' + GetDateString);
 
   s := FAnswerHeader.Text;
-  send(ClientSock, s[1], Length(s), 0);
+  SendText(ClientSock, s);
 
   if (FFileToSend <> '') then
     SendFile(FFileToSend)
@@ -716,8 +727,7 @@ end;
 
 procedure WriteStreamLn(Stream : TStream; s : string);
 begin
-  s := s + #13#10;
-  Stream.Write(s[1],Length(s));
+  StreamWriteUTF8(Stream, s + #13#10);
 end;
 
 //------------------------------------------------------------------------------
@@ -785,7 +795,7 @@ end;
 
 procedure THTTPRequestThreadProcessor.ProcessPost(Path : string);
 var i, ContentLen : Integer;
-    Content : string;
+    Content : RawByteString;
     Start, Stop : Integer;
 begin
   // 'Content-Type' must be application/x-www-form-urlencoded
@@ -798,7 +808,7 @@ begin
       SetLength(Content, ContentLen);
       recv(ClientSock, Content[1], ContentLen, 0);
       FPostVars.Delimiter := '&';
-      FPostVars.DelimitedText := Content;
+      FPostVars.DelimitedText := UTF8ToString(Content);
     end;
   end;
   // urldecode each field
@@ -811,7 +821,7 @@ begin
   if (FPostVars.Values['vss-command'] = 'SUGGESTION') then
   begin
     ParseTimeHexa(FPostVars.Values['time-index'],Start,Stop);
-    SuggestionForm.AddSuggestion(nil, Start, Stop, UTF8Decode(FPostVars.Values['text']));
+    SuggestionForm.AddSuggestion(nil, Start, Stop, ByteCharsToUTF8String(FPostVars.Values['text']));
     FEnvVars.Values['post-result'] := 'Suggestion sent successfully.';
   end
   else

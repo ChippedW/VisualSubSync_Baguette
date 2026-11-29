@@ -49,7 +49,7 @@ type
     function ReadValueUINT(const Name : string = '') : Int64;
     function ReadValueFloat(const Name : string = '') : Double;
     function ReadValueString(const Name : string = '') : string;
-    procedure ReadValueBinary(var Buffer : PChar; const Name : string = '');
+    procedure ReadValueBinary(var Buffer : PAnsiChar; const Name : string = '');
     procedure Skip;
   end;
 
@@ -128,7 +128,9 @@ type
     CodecID : string;
     Fourcc : string;
     wFormatTag : Cardinal;
-    CodecPrivate : PChar;
+    // FIX (Unicode port, fork): bytes (PAnsiChar), not PChar (2 bytes a
+    // char: CodecPrivate[16] was byte 32).
+    CodecPrivate : PAnsiChar;
     CodecName : UTF8String;
     CodecSettings : UTF8String;
     CodecInfoURL : string;
@@ -652,7 +654,7 @@ end;
 
 // -----------------------------------------------------------------------------
 
-procedure TEbmlElement.ReadValueBinary(var Buffer : PChar; const Name : string);
+procedure TEbmlElement.ReadValueBinary(var Buffer : PAnsiChar; const Name : string);
 var BytesRead : Integer;
 begin
   GetMem(Buffer, DataLength);
@@ -1334,14 +1336,15 @@ begin
 
   if IsMatroskaTrackVFW(pTrack) then
   begin
-    SetLength(pTrack.Fourcc, 4);
-    CopyMemory(@pTrack.Fourcc[1], @pTrack.CodecPrivate[16], 4);
+    // biCompression of the BITMAPINFOHEADER: 4 bytes, one char each.
+    pTrack.Fourcc := Char(Ord(pTrack.CodecPrivate[16])) + Char(Ord(pTrack.CodecPrivate[17])) +
+      Char(Ord(pTrack.CodecPrivate[18])) + Char(Ord(pTrack.CodecPrivate[19]));
   end;
 
   if IsMatroskaTrackACM(pTrack) then
   begin
-    pTrack.wFormatTag := Cardinal(pTrack.CodecPrivate[1]) shl 8;
-    pTrack.wFormatTag := pTrack.wFormatTag or Cardinal(pTrack.CodecPrivate[0]);
+    pTrack.wFormatTag := Cardinal(Ord(pTrack.CodecPrivate[1])) shl 8;
+    pTrack.wFormatTag := pTrack.wFormatTag or Cardinal(Ord(pTrack.CodecPrivate[0]));
   end;
 
   Result := (FEbmlReader.HasMoreElement = False);

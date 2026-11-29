@@ -1,0 +1,172 @@
+﻿// Scene change plugin by Nathbot
+// Modified by Toff for integration in VSS 0.9.11
+LoadScript("common/common.js");
+
+VSSPlugin = {
+  // ----- Plugin constant -----
+  Name : 'Scene change',
+  Description : 'Detect and fix subtitle overlapping on a scene change.',
+  Color : 0xffe4db,
+  Message : 'Overlap on a scene change',
+  ParamToleranceLevel : { Value : 0, Unit : "(0/1/2)", Description :
+    "Detection level.\n" +
+    "0 = Detect everything.\n" +
+    "1 = Detect Fast, acceptable.\n" +
+    "2 = Detect A bit fast."
+  },
+
+  // ----- Plugin parameters available from VSS GUI (name must start with "Param") -----
+
+  // ----- HasError method called for each subtitle during the error checking -----
+  // If there is an error on CurrentSub return a string containing the error description.
+  // Otherwise return an empty string.
+  // Don't forget that PreviousSub and NextSub can be null
+  HasError : function(CurrentSub, PreviousSub, NextSub) {
+
+    // TODO : use SceneChange.FilterOffset
+
+    var subtitleContainsSceneChange = SceneChange.Contains(
+      CurrentSub.Start - SceneChange.StartOffset,
+      CurrentSub.Stop + SceneChange.StopOffset);
+    if (!subtitleContainsSceneChange) {
+      return '';
+    }
+
+    // Check for scene change around start time
+
+    // Get the scene change previous to the start time
+    var scTiming1 = SceneChange.GetPrevious(CurrentSub.Start);
+    var scEnd1 = scTiming1 + SceneChange.StopOffset;
+    if (scTiming1 != -1 && scEnd1 > CurrentSub.Start) {
+      var len = CurrentSub.StrippedText.length;
+      var duration = CurrentSub.Stop - scEnd1;
+      var rs = Common.getRsFromLengthDuration(len, duration);
+      var maxRs = Common.getRsFromHighLevel(this.ParamToleranceLevel.Value);
+      if (!this.ParamToleranceLevel.Value || rs < maxRs && duration >= VSSCore.MinimumDuration) {
+        return '1 - overlap on start: ' + (scEnd1 - CurrentSub.Start) + 'ms';
+      }
+    } else {
+      // Get the scene change next to the start time
+      var scTiming2 = SceneChange.GetNext(CurrentSub.Start);
+      var scStart2 = scTiming2 - SceneChange.StartOffset;
+      if (scTiming2 != -1 && scTiming2 < CurrentSub.Stop && scStart2 <= CurrentSub.Start) {
+        var scEnd2 = scTiming2 + SceneChange.StopOffset;
+        return '2 - overlap on start: ' + (scEnd2 - CurrentSub.Start) + 'ms';
+      }
+    }
+
+    // Check for scene change around stop time
+
+    // Get the scene change next to the stop time
+    var scTiming3 = SceneChange.GetNext(CurrentSub.Stop);
+    var scStart3 = scTiming3 - SceneChange.StartOffset;
+    if (scTiming3 != -1 && scStart3 < CurrentSub.Stop) {
+      var len = CurrentSub.StrippedText.length;
+      var duration = scStart3 - CurrentSub.Start;
+      var rs = Common.getRsFromLengthDuration(len, duration);
+      var maxRs = Common.getRsFromHighLevel(this.ParamToleranceLevel.Value);
+      if (!this.ParamToleranceLevel.Value || rs < maxRs && duration >= VSSCore.MinimumDuration) {
+        return '3 - overlap on stop: ' + (CurrentSub.Stop - scStart3) + 'ms';
+      }
+    } else {
+      // Get the scene change previous to the stop time
+      var scTiming4 = SceneChange.GetPrevious(CurrentSub.Stop);
+      var scEnd4 = scTiming4 + SceneChange.StopOffset;
+      if (scTiming4 != -1 && scTiming4 > CurrentSub.Start && scEnd4 >= CurrentSub.Stop) {
+        var scStart4 = scTiming4 - SceneChange.StartOffset;
+        return '4 - overlap on stop: ' + (CurrentSub.Stop - scStart4) + 'ms';
+      }
+    }
+
+    return '';
+  },
+
+  // Fork: in a run of close scene changes (flashes, quick cuts), one fix
+  // only got past one of them, and every Fix all moved the subtitle by one
+  // more shot. Now the fix is repeated until nothing changes any more (at
+  // most 10 times): the same result as Fix all clicked again and again.
+  FixError : function(CurrentSub, PreviousSub, NextSub) {
+    for (var i = 0; i < 10; i++) {
+      var start = CurrentSub.Start, stop = CurrentSub.Stop;
+      this.FixOnce(CurrentSub, PreviousSub, NextSub);
+      if (CurrentSub.Start == start && CurrentSub.Stop == stop) {
+        break;
+      }
+    }
+  },
+
+  FixOnce : function(CurrentSub, PreviousSub, NextSub) {
+    var subtitleContainsSceneChange = SceneChange.Contains(
+      CurrentSub.Start - SceneChange.StartOffset,
+      CurrentSub.Stop + SceneChange.StopOffset);
+    if (!subtitleContainsSceneChange) {
+      return;
+    }
+
+    var Message = "";
+    var OldStart = CurrentSub.Start, OldStop = CurrentSub.Stop;
+
+    // Check if a scene change is overlapping on start and stop at the same time
+    var scTimingA = SceneChange.GetNext(CurrentSub.Start);
+    var scStartA = scTimingA - SceneChange.StartOffset;
+    var scEndA = scTimingA + SceneChange.StopOffset;
+    if (scStartA < CurrentSub.Start && scEndA > CurrentSub.Stop) {
+      // Don't fix this automatically
+      return;
+    }
+    var scTimingB = SceneChange.GetPrevious(CurrentSub.Stop);
+    var scStartB = scTimingB - SceneChange.StartOffset;
+    var scEndB = scTimingB + SceneChange.StopOffset;
+    if (scStartB < CurrentSub.Start && scEndB > CurrentSub.Stop) {
+      // Don't fix this automatically
+      return;
+    }
+
+    // Check for scene change around start time
+
+    // Get the scene change previous to the start time
+    var scTiming1 = SceneChange.GetPrevious(CurrentSub.Start);
+    var scEnd1 = scTiming1 + SceneChange.StopOffset;
+    if (scTiming1 != -1 && scEnd1 > CurrentSub.Start) {
+      var diff = scEnd1 - CurrentSub.Start;
+      CurrentSub.Start = scTiming1 + SceneChange.StopOffset/* + 1*/;
+      Message += "1";
+    }
+
+    // Get the scene change next to the start time
+    var scTiming2 = SceneChange.GetNext(CurrentSub.Start);
+    var scStart2 = scTiming2 - SceneChange.StartOffset;
+    if (scTiming2 != -1 && scTiming2 < CurrentSub.Stop && scStart2 <= CurrentSub.Start) {
+      CurrentSub.Start = scTiming2 + SceneChange.StopOffset/* + 1*/;
+      Message += "2";
+    }
+
+    // Check for scene change around stop time
+
+    // Get the scene change next to the stop time
+    var scTiming3 = SceneChange.GetNext(CurrentSub.Stop);
+    var scStart3 = scTiming3 - SceneChange.StartOffset;
+    if (scTiming3 != -1 && scStart3 < CurrentSub.Stop) {
+      CurrentSub.Stop = scTiming3 - SceneChange.StartOffset/* - 1*/;
+      Message += "3";
+    }
+
+    // Get the scene change previous to the stop time
+    var scTiming4 = SceneChange.GetPrevious(CurrentSub.Stop);
+    var scEnd4 = scTiming4 + SceneChange.StopOffset;
+    if (scTiming4 != -1 && scTiming4 > CurrentSub.Start && scEnd4 >= CurrentSub.Stop) {
+      CurrentSub.Stop = scTiming4 - SceneChange.StartOffset/* - 1*/;
+      Message += "4";
+    }
+
+    // Fork: two scene changes close together (one near the start, one near
+    // the end) could put the start after the end: the subtitle is left as it
+    // was, to be fixed by hand.
+    if (CurrentSub.Start >= CurrentSub.Stop) {
+      CurrentSub.Start = OldStart;
+      CurrentSub.Stop = OldStop;
+    }
+
+    //ScriptLog(Message);
+  }
+};

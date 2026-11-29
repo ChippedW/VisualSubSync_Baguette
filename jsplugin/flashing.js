@@ -44,25 +44,29 @@ VSSPlugin = {
         return msg;
     },
 
+    // Fork: the same conditions as HasError (a scene change must exist: -1
+    // = none), else at the end of the video the start could be set to -1, and
+    // a move that would put the start after the end (or the end before the
+    // start) is not done.
     FixError: function(CurrentSub, PreviousSub, NextSub) {
         var mb = VSSCore.MinimumBlank;
         var mrg = this.ParamStrictMargin.Value - mb;
         var stt = CurrentSub.Start;
         var sc1 = SceneChange.GetNext(stt);
         var sc2 = SceneChange.GetPrevious(stt);
-        if (((sc1 - stt) < mrg) && (sc1 != stt)) {
-            CurrentSub.Start = sc1;
-        } else if (((stt - sc2) < mrg) && (sc2 != stt)) {
+        if ((sc1 > 0) && ((sc1 - stt) < mrg) && (sc1 != stt)) {
+            if (sc1 < CurrentSub.Stop) CurrentSub.Start = sc1;
+        } else if ((sc1 > 0) && ((stt - sc2) < mrg) && (sc2 != stt)) {
             CurrentSub.Start = sc2;
         }
 
         var stt = CurrentSub.Stop;
         var sc1 = SceneChange.GetNext(stt);
         var sc2 = SceneChange.GetPrevious(stt);
-        if (((sc1 - stt) < mrg) && (sc1 != stt)) {
+        if ((sc1 > 0) && ((sc1 - stt) < mrg) && (sc1 - mb != stt) && (sc1 != stt)) {
             CurrentSub.Stop = sc1 - mb;
-        } else if ((stt - sc2) < mrg) {
-            CurrentSub.Stop = sc2 - mb;
+        } else if ((sc2 > 0) && ((stt - sc2) < mrg) && (sc2 - mb != stt)) {
+            if (sc2 - mb > CurrentSub.Start) CurrentSub.Stop = sc2 - mb;
         }
     }
 };

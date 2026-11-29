@@ -202,6 +202,8 @@ type
     function GetPeakFilename : WideString;
     function GetWAVFilename : WideString;
     function ExtractPreciseSceneChange(const VideoFilename : WideString; ParentWnd : HWND) : Boolean;
+    // Fork: the same with scenecut, built in (Preferences > WAV display).
+    function RunSceneCut(const VideoFilename : WideString; ParentWnd : HWND) : Boolean;
     function FindSceneChangeInRange(const VideoFilename : WideString;
       StartMs, StopMs : Integer; ParentWnd : HWND; out FoundMs : Integer) : Boolean;
   end;
@@ -217,7 +219,7 @@ implementation
 {$R *.dfm}
 
 uses WAVExtractFormUnit, MiscToolsUnit, IniFiles, MediaInfoDll, CursorManager,ShellApi,
-     MD5,ClipBrd, Main, SourceFileOperationCancel, Types, PreferencesFormUnit;
+     MD5,ClipBrd, Main, SourceFileOperationCancel, Types, PreferencesFormUnit, SceneCutUnit;
 
 function GetFileSizeEx(hFile: THandle; var FileSize: Int64): BOOL; stdcall;
   external kernel32;
@@ -369,6 +371,9 @@ procedure TVSSProject.LoadFromINIFile(ProjectFilename : WideString);
 var
   ProjectFileIni : TIniFile;
 begin
+    // FIX: full path with "\" (see WideMakeRelativePath): a project opened
+    // as "C:/folder/x.vssprj" saved its files with wrong relative paths.
+    ProjectFilename := ExpandFileName(StringReplace(ProjectFilename, '/', '\', [rfReplaceAll]));
     ProjectFileIni := TIniFile.Create(ProjectFilename);
     Filename := ProjectFilename;
     VideoSource := ProjectFileIni.ReadString('VisualSubsync','VideoSource','');
@@ -1338,7 +1343,7 @@ begin
      PWideChar(WideString('Information')), MB_OK or MB_ICONINFORMATION);
     DeleteFile(NewAudioWavFileName);
    end;
-
+
    Screen.Cursor:=crDefault;
 
   except
@@ -1364,7 +1369,7 @@ begin
       if SourceFileOperationCancel.ExitForced then
        ExitForced := True;
       SourceFileOperationCancel.Free;
-
+
       Screen.Cursor:=crDefault;
 
       if not ExitForced And FileExists(NewVideoFileName) then
@@ -1434,7 +1439,7 @@ begin
       if SourceFileOperationCancel.ExitForced then
        ExitForced := True;
       SourceFileOperationCancel.Free; 
-
+
       Screen.Cursor:=crDefault;
 
       if not ExitForced And FileExists(NewVideoFileName) then
@@ -1663,6 +1668,14 @@ begin
   Result := False;
   ExitForced := False;
 
+  // Fork: scene change detection to the frame (scenecut, built in) when
+  // chosen in the Preferences.
+  if (MainForm.ConfigObject.SceneDetectMethod = 1) then
+  begin
+    Result := RunSceneCut(VideoFilename, ParentWnd);
+    Exit;
+  end;
+
   // Duration, for the progress dialog (same as VideoSourceOperation does).
   DurationMs := 0;
   if (MediaInfoDLL_Load('MediaInfo.dll') = True) then
@@ -1709,8 +1722,11 @@ begin
     // video) must never be mistaken for this run's output.
     if FileExists(TempSCFilePath) then
       DeleteFile(TempSCFilePath);
-    FFMpegPathCommand := Format('-i "%s" -vf select=''gt(scene,0.1)'',metadata=print:file="%s" -an -f null -',
-                                [VideoFilename, TempSCFileName]);
+    // Fork: threshold from the Preferences (VSS 2: 0.1).
+    FFMpegPathCommand := Format('-i "%s" -vf select=''gt(scene,%s)'',metadata=print:file="%s" -an -f null -',
+                                [VideoFilename,
+                                 FormatFloat('0.00', MainForm.ConfigObject.SceneFfmpegThreshold, TFormatSettings.Invariant),
+                                 TempSCFileName]);
 
     MediaInfoHandle := 0;
     if (MediaInfoDLL_Load('MediaInfo.dll') = true) then
@@ -1858,6 +1874,65 @@ begin
   end;
 end;
 
+// Fork: duration (ms) and frame rate of the video, from MediaInfo (0 when
+// unknown). Only used for the progress and as a fallback.
+procedure GetVideoDurationAndRate(const VideoFilename : WideString; out DurationMs : Integer;
+  out FrameRate : Double);
+var MIHandle : Cardinal;
+    S : String;
+begin
+  DurationMs := 0;
+  FrameRate := 0;
+  if MediaInfoDLL_Load('MediaInfo.dll') <> True then
+    Exit;
+  MIHandle := MediaInfo_New();
+  try
+    MediaInfo_Open(MIHandle, PWideChar(VideoFilename));
+    S := MediaInfo_Get(MIHandle, Stream_Video, 0, 'Duration', Info_Text, Info_Name);
+    DurationMs := Round(StrToFloatDef(S, 0, TFormatSettings.Invariant));
+    S := MediaInfo_Get(MIHandle, Stream_Video, 0, 'FrameRate', Info_Text, Info_Name);
+    FrameRate := StrToFloatDef(S, 0, TFormatSettings.Invariant);
+    MediaInfo_Close(MIHandle);
+  finally
+    MediaInfo_Delete(MIHandle);
+  end;
+end;
+
+// Fork: scene changes of the whole video to the frame (flashes rejected),
+// built in: SceneCutUnit, with VSS's own ffmpeg, nothing to install. Writes <video>.scenechange.
+function TProjectForm.RunSceneCut(const VideoFilename : WideString; ParentWnd : HWND) : Boolean;
+var
+  FinalSCFileName, FFMpegPath, ErrorText : String;
+  Cuts : TSceneCutArray;
+  Cancelled : Boolean;
+  DurationMs : Integer;
+  FrameRate : Double;
+begin
+  Result := False;
+  FinalSCFileName := ChangeFileExt(VideoFilename, '.scenechange');
+  FFMpegPath := ExtractFileDir(ParamStr(0)) + '\mkvtoolnix\ffmpeg.exe';
+  GetVideoDurationAndRate(VideoFilename, DurationMs, FrameRate);
+  if not DetectSceneCutsWithProgress(ParentWnd, FFMpegPath, VideoFilename, 0, 0, DurationMs,
+    FrameRate, 'Scene change detection', Cuts, ErrorText, Cancelled) then
+  begin
+    if not Cancelled then
+      MessageBoxW(ParentWnd, PWideChar(WideString('Scene change detection failed.' + #13#10 + ErrorText)),
+        PWideChar(WideString('Error')), MB_OK or MB_ICONERROR);
+    Exit;
+  end;
+  if not WriteSceneChangeFile(FinalSCFileName, Cuts) then
+  begin
+    MessageBoxW(ParentWnd, PWideChar(WideString('Could not write ' + FinalSCFileName)),
+      PWideChar(WideString('Error')), MB_OK or MB_ICONERROR);
+    Exit;
+  end;
+  Result := True;
+  MessageBoxW(ParentWnd,
+    PWideChar(WideString(Format('Operation complete. A scene-change file has been generated ' +
+      '(%d scene changes, to the frame).', [Length(Cuts)]))),
+    PWideChar(WideString('Information')), MB_OK or MB_ICONINFORMATION);
+end;
+
 // FEATURE: "Find scene change in selection" (main window, waveform
 // right-click). Finds the single most likely scene change between StartMs
 // and StopMs: ffmpeg decodes only that range (-ss/-t) and prints the scene
@@ -1880,6 +1955,9 @@ var
     ep, FrameIndex, SeekStartMs : Integer;
     PtsTime, AbsTimeMs, Score, BestTimeMs, BestScore : Extended;
     ExitForced : Boolean;
+    SCCuts : TSceneCutArray;
+    SCError : String;
+    SCCancelled : Boolean;
 begin
   Result := False;
   FoundMs := -1;
@@ -1896,6 +1974,42 @@ begin
     SeekStartMs := 0;
   InvFS := TFormatSettings.Invariant;
   FFMpegPath := uppercase(ExtractFileDir(ParamStr(0)) + '\mkvtoolnix\ffmpeg.exe');
+
+  // Fork: with scenecut chosen in the Preferences, the strongest cut that
+  // scenecut finds in the selection (to the frame, flashes rejected);
+  // 0.5 s more is decoded after the selection, for scenecut's look-ahead.
+  // If scenecut finds none, the VSS 2 way below (best ffmpeg score, with
+  // the minimum score) still catches the weak changes (fades, cards on black).
+  if MainForm.ConfigObject.SceneDetectMethod = 1 then
+  begin
+    Screen.Cursor := crHourglass;
+    try
+      if DetectSceneCuts(FFMpegPath, VideoFilename, SeekStartMs, StopMs + 500 - SeekStartMs, 0,
+        function(Seconds : Double) : Boolean
+        begin
+          Application.ProcessMessages;
+          Result := True;
+        end, SCCuts, SCError, SCCancelled) then
+      begin
+        BestScore := -1;
+        for FrameIndex := 0 to High(SCCuts) do
+          if (SCCuts[FrameIndex].TimeMs >= StartMs) and (SCCuts[FrameIndex].TimeMs <= StopMs) and
+             (SCCuts[FrameIndex].Score > BestScore) then
+          begin
+            BestScore := SCCuts[FrameIndex].Score;
+            FoundMs := SCCuts[FrameIndex].TimeMs;
+          end;
+        if BestScore > 0 then
+        begin
+          Result := True;
+          Exit;
+        end;
+        FoundMs := -1;
+      end;
+    finally
+      Screen.Cursor := crDefault;
+    end;
+  end;
 
   TempFileName := 'vss_findscenechange.temp';
   TempFolder := GetTemporaryFolder;
@@ -1977,7 +2091,8 @@ begin
       finally
         CloseFile(TempFile);
       end;
-      if BestScore > 0 then
+      // Fork: minimum score from the Preferences (0 = always the best).
+      if (BestScore > 0) and (BestScore >= MainForm.ConfigObject.SceneFindMinScore) then
       begin
         FoundMs := Round(BestTimeMs);
         if FoundMs < StartMs then

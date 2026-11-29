@@ -98,18 +98,14 @@ implementation
 {$R *.dfm}
 
 const
-  // 'Σύνολο υποτίτλων στο αρχείο: '
-  S_Total : WideString = #931#973#957#959#955#959' '#965#960#959#964#943#964#955#969#957' '#963#964#959' '#945#961#967#949#943#959': ';
-  // 'Ο αριθμός τμημάτων δεν μπορεί να είναι μεγαλύτερος από τον αριθμό υποτίτλων ('
-  S_TooManyParts1 : WideString = #927' '#945#961#953#952#956#972#962' '#964#956#951#956#940#964#969#957' '#948#949#957' '#956#960#959#961#949#943' '#957#945' '#949#943#957#945#953' '#956#949#947#945#955#973#964#949#961#959#962' '#945#960#972' '#964#959#957' '#945#961#953#952#956#972' '#965#960#959#964#943#964#955#969#957' (';
-  // ').'
+  // Fork: these texts were in Greek (VSS 2); in English like the rest of
+  // the program.
+  S_Total : WideString = 'Subtitles in the file: ';
+  S_TooManyParts1 : WideString = 'The number of parts can''t be more than the number of subtitles (';
   S_TooManyParts2 : WideString = ').';
-  // 'π.χ.: '
-  S_Example : WideString = #960'.'#967'.: ';
-  // '  (και '
-  S_AndMore1 : WideString = '  ('#954#945#953' ';
-  // ' ακόμα αρχεία)'
-  S_AndMore2 : WideString = ' '#945#954#972#956#945' '#945#961#967#949#943#945')';
+  S_Example : WideString = 'e.g.: ';
+  S_AndMore1 : WideString = '  (and ';
+  S_AndMore2 : WideString = ' more files)';
 
 { TSplitSubtitleForm }
 

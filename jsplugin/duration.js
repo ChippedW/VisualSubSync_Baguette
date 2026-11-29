@@ -6,6 +6,8 @@
 // Modified for VisualSubSync 2.0.0.0 (fansubbers.gr), 2026
 
 // LoadScript("common/custom.js"); // Inlined
+// Fork: for Common.getMaxDuration and Common.isTooSlowForSpeed.
+LoadScript("common/common.js");
 
 VSSPlugin = {
   // Plugin constants
@@ -28,13 +30,29 @@ VSSPlugin = {
     "When a too short subtitle can't reach the minimum duration because of\n" +
     "a scene change, let the correction go past the scene change.\n" +
     "It then ends outside the scene change safety zone (the \"Stop\" offset\n" +
-    "in Preferences), never closer to the next subtitle than the blank\n" +
-    "between subtitles, and never past a second scene change.\n" +
+    "in Preferences), and when the Filter inside check is on, after the\n" +
+    "filter zone (the \"Filter\" offset). Not done if that would bring it\n" +
+    "closer to the next subtitle than the blank between subtitles, past a\n" +
+    "second scene change, over the maximum duration, or make it too slow\n" +
+    "for the Speed check: it then stays before the scene change.\n" +
     "0 = Off: stop before the scene change (default)\n" +
     "1 = On" },
 
+  // Fork: from Spirit's duration.js (the SW presets set it).
+  ParamDetectionLevel : { Value : 0, Unit : "(0/1/2/3)", Description :
+    "Detection level.\n" +
+    "0 = Only detect strict limits (default)\n" +
+    "1 = Also detect acceptable limits when not next to a subtitle or a scene change\n" +
+    "2 = Also detect acceptable limits when not next to a scene change\n" +
+    "3 = Detect all acceptable limits\n" +
+    "Acceptable limits = minimum and maximum duration of the common settings." },
+  ParamTolerance : { Value : 1, Unit : "ms", Description :
+    "Tolerance for the detection levels 1 and 2 (default: 1)" },
+
   TooShortMessage : "< {minSeconds} s",
   TooLongMessage : "> {maxSeconds} s",
+  ShortAcceptableMessage : "< {minSeconds} s, ACCEPTABLE",
+  LongAcceptableMessage : "> {maxSeconds} s, ACCEPTABLE",
 
   // HasError method called for each subtitle during the error checking
   // If there is an error on CurrentSub
@@ -50,9 +68,30 @@ VSSPlugin = {
     } else if (duration > this.ParamStrictMaxDuration.Value) {
         return Custom.formatMessage(this.TooLongMessage,
             {maxSeconds: this.ParamStrictMaxDuration.Value / 1000.});
-    } else {
-        return "";
+    } else if (this.ParamDetectionLevel.Value > 0) {
+        // Fork (Spirit): acceptable limits = the common settings.
+        if (duration < VSSCore.MinimumDuration) {
+            var level = this.ParamDetectionLevel.Value;
+            if (level == 1 || level == 2) {
+                // Only when the subtitle could actually be lengthened.
+                var minDuration = Math.max(VSSCore.MinimumDuration,
+                    this.ParamStrictMinDuration.Value);
+                var newStop = Custom.getNonOverlappedStop(
+                    CurrentSub.Start + minDuration,
+                    level == 1 ? NextSub : null,
+                    SceneChange.GetNext(CurrentSub.Stop));
+                if (newStop <= CurrentSub.Stop + this.ParamTolerance.Value) {
+                    return "";
+                }
+            }
+            return Custom.formatMessage(this.ShortAcceptableMessage,
+                {minSeconds: VSSCore.MinimumDuration / 1000.});
+        } else if (duration > VSSCore.MaximumDuration) {
+            return Custom.formatMessage(this.LongAcceptableMessage,
+                {maxSeconds: VSSCore.MaximumDuration / 1000.});
+        }
     }
+    return "";
   },
 
   FixError : function(CurrentSub, PreviousSub, NextSub) {
@@ -62,6 +101,13 @@ VSSPlugin = {
         this.FixShortDuration(CurrentSub, PreviousSub, NextSub);
     } else if (duration > this.ParamStrictMaxDuration.Value) {
         CurrentSub.Stop = CurrentSub.Start + this.ParamStrictMaxDuration.Value;
+    } else if (this.ParamDetectionLevel.Value > 0) {
+        // Fork (Spirit): acceptable limits
+        if (duration < VSSCore.MinimumDuration) {
+            this.FixShortDuration(CurrentSub, PreviousSub, NextSub);
+        } else if (duration > VSSCore.MaximumDuration) {
+            CurrentSub.Stop = CurrentSub.Start + VSSCore.MaximumDuration;
+        }
     }
   },
 
@@ -118,9 +164,21 @@ VSSPlugin = {
         return;
     }
 
-    // Not inside the safety zone after the scene change.
-    if (newStop < nextScene + SceneChange.StopOffset) {
-        newStop = nextScene + SceneChange.StopOffset;
+    // Not inside the safety zone after the scene change. Fork: strictly
+    // after it, and after the filter zone when Filter inside is on. Ending
+    // at the last ms of the safety zone had Scene change (which counts it
+    // as inside) cut the subtitle back before the scene change, and less
+    // than the filter zone after it had Filter inside do it; Duration then
+    // went past it again, forever.
+    var afterScene = SceneChange.StopOffset;
+
+    if (VSSCore.GetPluginParamValue("Filter inside", "Enabled") &&
+        SceneChange.FilterOffset > afterScene)
+    {
+        afterScene = SceneChange.FilterOffset;
+    }
+    if (newStop <= nextScene + afterScene) {
+        newStop = nextScene + afterScene + 1;
     }
 
     // Never closer to the next subtitle than the minimum blank.
@@ -132,6 +190,16 @@ VSSPlugin = {
     var secondScene = SceneChange.GetNext(nextScene + 1);
 
     if (secondScene >= 0 && newStop > secondScene - SceneChange.StartOffset) {
+        return;
+    }
+
+    // Fork: never too long, nor too slow for Speed, which would shorten it
+    // back before the scene change at the next Fix all ("Non." can't stay
+    // 0.5 s on the next shot without being too slow).
+    if (newStop - CurrentSub.Start > Common.getMaxDuration() ||
+        Common.isTooSlowForSpeed(CurrentSub.StrippedText.length,
+        newStop - CurrentSub.Start))
+    {
         return;
     }
 

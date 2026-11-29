@@ -60,7 +60,7 @@ var
 
 implementation
 
-uses Main, StrUtils, Vcl.Themes;
+uses Main, StrUtils, Vcl.Themes, DebugLogUnit;
 
 {$R *.dfm}
 
@@ -160,6 +160,8 @@ var
   i : Integer;
   WholeIsJSError : Boolean;
 begin
+  // Fork: also in the debug log when it is on (plugin errors...)
+  DiagLog('Log: ' + StringReplace(Trim(Msg), #13#10, ' | ', [rfReplaceAll]));
   Lines := TStringList.Create;
   try
     Lines.Text := Msg;

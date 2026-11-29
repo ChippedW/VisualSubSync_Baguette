@@ -25,7 +25,7 @@ interface
 
 uses
   Windows, Messages, SysUtils, Variants, Classes, Graphics, Controls, Forms,
-  Dialogs, ComCtrls,
+  Dialogs, ComCtrls, Math,
   StdCtrls,
   ExtCtrls, TntCompatUnit, WAVDisplayerUnit;
 
@@ -81,7 +81,7 @@ var
   FileSize: Int64;
   AnsiBuffer: array [0 .. 1024 - 1] of AnsiChar;
   TimePosition : LongWord;
-  HH,MM,SS : Integer;
+  HH,MM,SS,P : Integer;
   LoadWAVOK : Boolean;
 
 begin
@@ -98,7 +98,11 @@ begin
     si.dwFlags := STARTF_USESTDHANDLES;
     si.hStdOutput := hWriteStdout;
     si.hStdError := hWriteStdout;
-    Win32Check(CreateProcess(nil, PChar(Command + ' ' + Parameters), nil, nil,
+    // FIX: the program path is quoted. Unquoted, a path with spaces (the
+    // Program Files folder...) was cut at the first space when a file of that
+    // name existed ("C:\Program" for "C:\Program Files\..."): that file was run
+    // instead, or the launch failed with "%1 is not a valid Win32 application".
+    Win32Check(CreateProcess(nil, PChar('"' + Command + '" ' + Parameters), nil, nil,
       True, CREATE_NO_WINDOW, nil, nil, si, pi));
     try
       while True do
@@ -120,14 +124,24 @@ begin
           end;
           AnsiBuffer[BytesRead] := #0;
           OemToAnsi(AnsiBuffer, AnsiBuffer);
-          if Pos('time=', LowerCase(string(AnsiBuffer))) > 0 then
+          // FIX: ffmpeg writes "time=N/A" until it has output a frame (the
+          // recent ffmpeg VSS 2 ships does it at the start of an operation,
+          // and all along when the start is after the end of the video).
+          // StrToInt raised an error there, which skipped the Close below:
+          // the window stayed open for good and Cancel did nothing. Only a
+          // real hh:mm:ss moves the progress bar now.
+          P := Pos('time=', LowerCase(string(AnsiBuffer)));
+          if P > 0 then
             begin
-              HH := StrToInt(copy(string(AnsiBuffer),Pos('time=', LowerCase(string(AnsiBuffer)))+5,2));
-              MM := StrToInt(copy(string(AnsiBuffer),Pos('time=', LowerCase(string(AnsiBuffer)))+8,2));
-              SS := StrToInt(copy(string(AnsiBuffer),Pos('time=', LowerCase(string(AnsiBuffer)))+11,2));
-              TimePosition := (HH*3600+MM*60+SS)*1000;
-              FFMpegOutputProgressBar.Position := Round(TimePosition / TotalDuration * 100);
-              if FFMpegOutputProgressBar.Position > 0 then FFMpegOutputProgressBar.Visible := True;
+              HH := StrToIntDef(copy(string(AnsiBuffer), P + 5, 2), -1);
+              MM := StrToIntDef(copy(string(AnsiBuffer), P + 8, 2), -1);
+              SS := StrToIntDef(copy(string(AnsiBuffer), P + 11, 2), -1);
+              if (HH >= 0) and (MM >= 0) and (SS >= 0) and (TotalDuration > 0) then
+              begin
+                TimePosition := (HH*3600+MM*60+SS)*1000;
+                FFMpegOutputProgressBar.Position := Min(100, Round(TimePosition / TotalDuration * 100));
+                if FFMpegOutputProgressBar.Position > 0 then FFMpegOutputProgressBar.Visible := True;
+              end;
               FFMpegOutputMessage.Caption := string(AnsiBuffer);
             end;
           Application.ProcessMessages;
@@ -206,7 +220,11 @@ begin
     si.dwFlags := STARTF_USESTDHANDLES;
     si.hStdOutput := hWriteStdout;
     si.hStdError := hWriteStdout;
-    Win32Check(CreateProcess(nil, PChar(Command + ' ' + Parameters), nil, nil,
+    // FIX: the program path is quoted. Unquoted, a path with spaces (the
+    // Program Files folder...) was cut at the first space when a file of that
+    // name existed ("C:\Program" for "C:\Program Files\..."): that file was run
+    // instead, or the launch failed with "%1 is not a valid Win32 application".
+    Win32Check(CreateProcess(nil, PChar('"' + Command + '" ' + Parameters), nil, nil,
       True, CREATE_NO_WINDOW, nil, nil, si, pi));
     try
       while True do
@@ -298,7 +316,11 @@ begin
     si.dwFlags := STARTF_USESTDHANDLES;
     si.hStdOutput := hWriteStdout;
     si.hStdError := hWriteStdout;
-    Win32Check(CreateProcess(nil, PChar(SEPath + ' ' + SEPathCommand), nil, nil,
+    // FIX: the program path is quoted. Unquoted, a path with spaces (the
+    // Program Files folder...) was cut at the first space when a file of that
+    // name existed ("C:\Program" for "C:\Program Files\..."): that file was run
+    // instead, or the launch failed with "%1 is not a valid Win32 application".
+    Win32Check(CreateProcess(nil, PChar('"' + SEPath + '" ' + SEPathCommand), nil, nil,
       True, CREATE_NO_WINDOW, nil, nil, si, pi));
     try
       while True do

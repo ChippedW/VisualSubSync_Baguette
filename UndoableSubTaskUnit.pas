@@ -37,6 +37,7 @@ type
     destructor Destroy; override;
     procedure AddSubtitleIndex(Index : Integer);
     procedure SetCapacity(Capacity : Integer);
+    property Count : Integer read FCount;
   end;
 
   TUndoableDelayTask = class(TUndoableTaskIndexed)
@@ -228,6 +229,7 @@ type
 
     procedure AddData(ChangeSubData : TChangeSubData);
     function GetData(Index : Integer) : TChangeSubData;
+    function GetDataAt(i : Integer) : TChangeSubData; // Fork: see TMainForm.SortAfterJSChange
     function GetCount : Integer;
   end;
 
@@ -785,18 +787,19 @@ end;
 
 procedure TChangeSubData.SetOldSubTime(Value: TIntegerDynArray);
 begin
+  // FIX: Copy instead of CopyMemory(@A[0], @B[0]...): with no karaoke times
+  // (the usual case) the array is empty and [0] is out of range ("Range
+  // check error" in a debug build, e.g. Clear Karaoke on a plain subtitle).
   if not FOldSubTimeChanged then
   begin
-    SetLength(FOldSubTime, Length(Value));
-    CopyMemory(@FOldSubTime[0], @Value[0], Length(Value) * SizeOf(Integer));
+    FOldSubTime := Copy(Value);
     FOldSubTimeChanged := True;
   end;
 end;
 
 procedure TChangeSubData.SetNewSubTime(Value: TIntegerDynArray);
 begin
-  SetLength(FNewSubTime, Length(Value));
-  CopyMemory(@FNewSubTime[0], @Value[0], Length(Value) * SizeOf(Integer));
+  FNewSubTime := Copy(Value);
 end;
 
 
@@ -845,6 +848,11 @@ begin
     end;
   end;
   Result := nil;
+end;
+
+function TUndoableMultiChangeTask.GetDataAt(i : Integer) : TChangeSubData;
+begin
+  Result := TChangeSubData(FList[i]);
 end;
 
 function TUndoableMultiChangeTask.GetCount : Integer;

@@ -8,7 +8,7 @@
         <TargetedPlatforms>1</TargetedPlatforms>
         <AppType>Application</AppType>
         <FrameworkType>VCL</FrameworkType>
-        <ProjectVersion>20.1</ProjectVersion>
+        <ProjectVersion>20.3</ProjectVersion>
         <Platform Condition="'$(Platform)'==''">Win32</Platform>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Config)'=='Base' or '$(Base)'!=''">
@@ -59,7 +59,7 @@
         <DCC_SymbolReferenceInfo>1</DCC_SymbolReferenceInfo>
         <DCC_Hints>false</DCC_Hints>
         <DCC_Warnings>false</DCC_Warnings>
-        <DCC_ExeOutput>C:\Program Files (x86)\VisualSubSyncEnh</DCC_ExeOutput>
+        <DCC_ExeOutput>.\bin</DCC_ExeOutput>
         <DCC_DcuOutput>dcu</DCC_DcuOutput>
         <DCC_UnitSearchPath>.\ThirdParty;.\ThirdParty\DirectX-2012;.\ThirdParty\jsbridge;.\ThirdParty\WinSock2;.\ThirdParty\FastMM;.\ThirdParty\DeCAL;.\ThirdParty\Synapse;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <DebugSourcePath>.\ThirdParty;.\ThirdParty\DirectX-2012;.\ThirdParty\jsbridge;.\ThirdParty\WinSock2;.\ThirdParty\FastMM;.\ThirdParty\DeCAL;.\ThirdParty\Synapse;$(DebugSourcePath)</DebugSourcePath>
@@ -71,17 +71,16 @@
         <DCC_Namespace>Vcl;Vcl.Imaging;Vcl.Touch;Vcl.Samples;Vcl.Shell;System;Xml;Data;Datasnap;Web;Soap;Winapi;Xml.Win;System.Win;$(DCC_Namespace)</DCC_Namespace>
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
         <VerInfo_Locale>1033</VerInfo_Locale>
-        <VerInfo_Keys>CompanyName=fansubbers.gr;FileDescription=VisualSubSync Enhanced
-VisualSubSync Enhanced
-VisualSubSync;FileVersion=2.0.0.3;InternalName=VisualSubSync;LegalCopyright=Copyright © 2003-2026 Christophe Paris and contributors;LegalTrademarks=;OriginalFilename=VisualSubSync.exe;ProductName=VisualSubSync;ProductVersion=2.0.0.3;Comments=https://www.fansubbers.gr</VerInfo_Keys>
-        <VerInfo_MajorVer>2</VerInfo_MajorVer>
+        <VerInfo_Keys>CompanyName=fansubbers.gr;FileDescription=VisualSubSync_Baguette;FileVersion=0.9.0.0;InternalName=VisualSubSync_Baguette;LegalCopyright=Copyright © 2003-2026 Christophe Paris and contributors;LegalTrademarks=;OriginalFilename=VisualSubSync_Baguette.exe;ProductName=VisualSubSync_Baguette;ProductVersion=0.9.0.0;Comments=https://www.fansubbers.gr</VerInfo_Keys>
+        <VerInfo_MajorVer>0</VerInfo_MajorVer>
+        <VerInfo_MinorVer>9</VerInfo_MinorVer>
         <Custom_Styles>&quot;Windows10 Dark|VCLSTYLE|$(BDSCOMMONDIR)\Styles\Windows10Dark.vsf&quot;;&quot;Windows10 SlateGray|VCLSTYLE|$(BDSCOMMONDIR)\Styles\Windows10SlateGray.vsf&quot;;&quot;Amethyst Kamri|VCLSTYLE|$(BDSCOMMONDIR)\Styles\AmethystKamri.vsf&quot;</Custom_Styles>
-        <VerInfo_Build>3</VerInfo_Build>
+        <VerInfo_Build>0</VerInfo_Build>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Win32)'!=''">
         <DCC_Namespace>Data.Win;Datasnap.Win;Web.Win;Soap.Win;Bde;$(DCC_Namespace)</DCC_Namespace>
         <BT_BuildType>Debug</BT_BuildType>
-        <VerInfo_Keys>CompanyName=fansubbers.gr;FileDescription=VisualSubSync;FileVersion=2.0.0.3;InternalName=VisualSubSync;LegalCopyright=Copyright © 2003-2026 Christophe Paris and contributors;LegalTrademarks=;OriginalFilename=VisualSubSync.exe;ProductName=VisualSubSync;ProductVersion=2.0.0.3;Comments=https://www.fansubbers.gr;ProgramID=com.embarcadero.$(MSBuildProjectName)</VerInfo_Keys>
+        <VerInfo_Keys>CompanyName=fansubbers.gr;FileDescription=VisualSubSync_Baguette;FileVersion=0.9.0.0;InternalName=VisualSubSync_Baguette;LegalCopyright=Copyright © 2003-2026 Christophe Paris and contributors;LegalTrademarks=;OriginalFilename=VisualSubSync_Baguette.exe;ProductName=VisualSubSync_Baguette;ProductVersion=0.9.0.0;Comments=https://www.fansubbers.gr;ProgramID=com.embarcadero.$(MSBuildProjectName)</VerInfo_Keys>
         <Manifest_File>$(BDS)\bin\default_app.manifest</Manifest_File>
         <Icon_MainIcon>VisualSubSync.ico</Icon_MainIcon>
         <UWP_DelphiLogo44>$(BDS)\bin\Artwork\Windows\UWP\delphi_UwpDefault_44.png</UWP_DelphiLogo44>
@@ -101,9 +100,9 @@ VisualSubSync;FileVersion=2.0.0.3;InternalName=VisualSubSync;LegalCopyright=Copy
         <DCC_SymbolReferenceInfo>0</DCC_SymbolReferenceInfo>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_1_Win32)'!=''">
-        <VerInfo_Keys>CompanyName=fansubbers.gr;FileDescription=VisualSubSync;FileVersion=2.0.0.3;InternalName=VisualSubSync;LegalCopyright=Copyright © 2003-2026 Christophe Paris and contributors;LegalTrademarks=;OriginalFilename=VisualSubSync.exe;ProductName=VisualSubSync;ProductVersion=2.0.0.3;Comments=https://www.fansubbers.gr;ProgramID=com.embarcadero.$(MSBuildProjectName)</VerInfo_Keys>
-        <DCC_ExeOutput>.\Win32\Release\</DCC_ExeOutput>
-        <DCC_UnitSearchPath>.\ThirdParty\KAZip;..\Virtual-TreeView-V8.4\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <VerInfo_Keys>CompanyName=fansubbers.gr;FileDescription=VisualSubSync_Baguette;FileVersion=0.9.0.0;InternalName=VisualSubSync_Baguette;LegalCopyright=Copyright © 2003-2026 Christophe Paris and contributors;LegalTrademarks=;OriginalFilename=VisualSubSync_Baguette.exe;ProductName=VisualSubSync_Baguette;ProductVersion=0.9.0.0;Comments=https://www.fansubbers.gr;ProgramID=com.embarcadero.$(MSBuildProjectName)</VerInfo_Keys>
+        <DCC_ExeOutput>.\bin</DCC_ExeOutput>
+        <DCC_UnitSearchPath>.\ThirdParty\KAZip;.\ThirdParty\VirtualTreeView\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <DCC_MapFile>3</DCC_MapFile>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_2)'!=''">
@@ -113,9 +112,9 @@ VisualSubSync;FileVersion=2.0.0.3;InternalName=VisualSubSync;LegalCopyright=Copy
         <DCC_IntegerOverflowCheck>true</DCC_IntegerOverflowCheck>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_2_Win32)'!=''">
-        <DCC_UnitSearchPath>.\ThirdParty\KAZip;..\Virtual-TreeView-V8.4\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
-        <VerInfo_Keys>CompanyName=fansubbers.gr;FileDescription=VisualSubSync;FileVersion=2.0.0.3;InternalName=VisualSubSync;LegalCopyright=Copyright © 2003-2026 Christophe Paris and contributors;LegalTrademarks=;OriginalFilename=VisualSubSync.exe;ProductName=VisualSubSync;ProductVersion=2.0.0.3;Comments=https://www.fansubbers.gr;ProgramID=com.embarcadero.$(MSBuildProjectName)</VerInfo_Keys>
-        <DCC_ExeOutput>.\Win32\Debug\</DCC_ExeOutput>
+        <DCC_UnitSearchPath>.\ThirdParty\KAZip;.\ThirdParty\VirtualTreeView\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <VerInfo_Keys>CompanyName=fansubbers.gr;FileDescription=VisualSubSync_Baguette;FileVersion=0.9.0.0;InternalName=VisualSubSync_Baguette;LegalCopyright=Copyright © 2003-2026 Christophe Paris and contributors;LegalTrademarks=;OriginalFilename=VisualSubSync_Baguette.exe;ProductName=VisualSubSync_Baguette;ProductVersion=0.9.0.0;Comments=https://www.fansubbers.gr;ProgramID=com.embarcadero.$(MSBuildProjectName)</VerInfo_Keys>
+        <DCC_ExeOutput>.\bin</DCC_ExeOutput>
         <DCC_LargeAddressAware>true</DCC_LargeAddressAware>
     </PropertyGroup>
     <ItemGroup>
@@ -229,6 +228,12 @@ VisualSubSync;FileVersion=2.0.0.3;InternalName=VisualSubSync;LegalCopyright=Copy
         <DCCReference Include="SourceFileOperationCancel.pas">
             <Form>SourceFileOperationCancel</Form>
         </DCCReference>
+        <DCCReference Include="SdhCleanUnit.pas"/>
+        <DCCReference Include="DebugLogUnit.pas"/>
+        <DCCReference Include="PresetManagerUnit.pas"/>
+        <DCCReference Include="ParamHelpUnit.pas"/>
+        <DCCReference Include="AIAgentUnit.pas"/>
+        <DCCReference Include="SceneCutUnit.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

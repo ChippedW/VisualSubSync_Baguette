@@ -88,7 +88,7 @@ begin
   // fixed in the window title - use the clean DisplayVersionString instead
   // ("2.0.0.2"). VersionString itself stays as-is elsewhere, the
   // update-checker needs the padded form.
-  LabelVersion.Caption := 'Version : ' + g_ApplicationVersion.DisplayVersionString;
+  LabelVersion.Caption := 'Version : ' + AppVersionText;
   lblVTV.Hint := 'Virtual TreeView';
   lblVTV.ShowHint := True;
   lblJS.Hint := JS_GetImplementationVersion;

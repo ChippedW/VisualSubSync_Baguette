@@ -262,6 +262,30 @@ object PreferencesForm: TPreferencesForm
           ParentShowHint = False
           ShowHint = True
           TabOrder = 14
+          Visible = False
+        end
+        object chkDebugLog: TCheckBox
+          Left = 16
+          Top = 281
+          Width = 420
+          Height = 17
+          Hint = 
+            'Writes debug.log in the settings folder: actions, windows, error' +
+            ' messages. Nothing is sent anywhere. Turn it on to report a bug' +
+            ', then send the file.'
+          Caption = 'Write a debug log (to send with a bug report)'
+          ParentShowHint = False
+          ShowHint = True
+          TabOrder = 15
+        end
+        object bttOpenDebugLog: TButton
+          Left = 440
+          Top = 279
+          Width = 150
+          Height = 20
+          Caption = 'Show the debug log...'
+          TabOrder = 16
+          OnClick = bttOpenDebugLogClick
         end
         object chkAccentsAssistant: TCheckBox
           Left = 16
@@ -833,6 +857,103 @@ object PreferencesForm: TPreferencesForm
           ParentShowHint = False
           ShowHint = True
           TabOrder = 10
+        end
+        object lblRsTarget: TTntLabel
+          Left = 16
+          Top = 272
+          Width = 450
+          Height = 13
+          Caption = 'Lengthening target when a fix makes a too fast subtitle longer :'
+        end
+        object rbRsVss2: TTntRadioButton
+          Left = 24
+          Top = 292
+          Width = 400
+          Height = 17
+          Caption = 'Based on VSS 2 / Enhanced : RS 23'
+          TabOrder = 11
+          OnClick = rbRsTargetClick
+        end
+        object rbRsSpirit: TTntRadioButton
+          Left = 24
+          Top = 314
+          Width = 400
+          Height = 17
+          Caption = 'Based on the Spirit fork : RS 20 (inside Perfect)'
+          TabOrder = 12
+          OnClick = rbRsTargetClick
+        end
+        object rbRsCustom: TTntRadioButton
+          Left = 24
+          Top = 338
+          Width = 130
+          Height = 17
+          Caption = 'Other value (RS) :'
+          TabOrder = 13
+          OnClick = rbRsTargetClick
+        end
+        object edRsCustom: TTntEdit
+          Left = 176
+          Top = 336
+          Width = 57
+          Height = 21
+          TabOrder = 14
+          Text = '23'
+          OnChange = edRsCustomChange
+        end
+        object rbRsLevel: TTntRadioButton
+          Left = 24
+          Top = 364
+          Width = 130
+          Height = 17
+          Caption = 'Aim at least for :'
+          TabOrder = 15
+          OnClick = rbRsTargetClick
+        end
+        object cbRsLevel: TTntComboBox
+          Left = 176
+          Top = 362
+          Width = 200
+          Height = 21
+          Style = csDropDownList
+          ItemHeight = 13
+          ItemIndex = 0
+          TabOrder = 16
+          Text = 'Perfect (RS 15 to 23)'
+          OnSelect = cbRsLevelSelect
+          Items.Strings = (
+            'Perfect (RS 15 to 23)'
+            'Good (RS 23 to 27)'
+            'A bit fast (RS 27 to 31)'
+            'Fast, acceptable (RS 31 to 35)')
+        end
+        object lblRsTargetHint: TTntLabel
+          Left = 24
+          Top = 392
+          Width = 690
+          Height = 30
+          Anchors = [akLeft, akTop, akRight]
+          AutoSize = False
+          Caption = 
+            'Aiming at a level lengthens the subtitle just enough to enter it' +
+            ', without breaking the other rules (next subtitle, maximum durati' +
+            'on). If the active preset sets a target, it is used instead.'
+          WordWrap = True
+        end
+        object lblRsPresetNote: TTntLabel
+          Left = 24
+          Top = 426
+          Width = 690
+          Height = 30
+          Anchors = [akLeft, akTop, akRight]
+          AutoSize = False
+          Font.Charset = DEFAULT_CHARSET
+          Font.Color = clMaroon
+          Font.Height = -11
+          Font.Name = 'MS Sans Serif'
+          Font.Style = []
+          ParentFont = False
+          WordWrap = True
         end
       end
     end
@@ -1555,7 +1676,7 @@ object PreferencesForm: TPreferencesForm
       Caption = 'WAV display'
       object Bevel6: TBevel
         Left = 0
-        Top = 241
+        Top = 359
         Width = 730
         Height = 4
         Align = alTop
@@ -1563,7 +1684,7 @@ object PreferencesForm: TPreferencesForm
       end
       object Bevel10: TBevel
         Left = 0
-        Top = 121
+        Top = 225
         Width = 730
         Height = 4
         Align = alTop
@@ -1573,7 +1694,7 @@ object PreferencesForm: TPreferencesForm
         Left = 0
         Top = 0
         Width = 730
-        Height = 121
+        Height = 225
         Align = alTop
         Caption = ' Scene change : '
         TabOrder = 0
@@ -1682,10 +1803,69 @@ object PreferencesForm: TPreferencesForm
           TabOrder = 6
           Thousands = False
         end
+        object lblSCDetect: TTntLabel
+          Left = 16
+          Top = 104
+          Width = 300
+          Height = 13
+          Caption = 'Detect the scene changes of the whole video with:'
+        end
+        object rbSCFfmpeg: TRadioButton
+          Left = 24
+          Top = 124
+          Width = 230
+          Height = 17
+          Caption = 'ffmpeg (built in, as in VSS 2), threshold'
+          TabOrder = 7
+        end
+        object edSCThreshold: TEdit
+          Left = 258
+          Top = 122
+          Width = 45
+          Height = 21
+          Hint = 'ffmpeg scene score, 0.01 to 1 (VSS 2: 0.10). Lower finds more scene changes.'
+          ParentShowHint = False
+          ShowHint = True
+          TabOrder = 8
+          Text = '0.10'
+        end
+        object lblSCThreshold: TTntLabel
+          Left = 310
+          Top = 126
+          Width = 250
+          Height = 13
+          Caption = '(0.01 to 1, lower finds more)'
+        end
+        object rbSCScenecut: TRadioButton
+          Left = 24
+          Top = 148
+          Width = 600
+          Height = 17
+          Caption = 'scenecut (built in): to the frame, flashes and light changes rejected'
+          TabOrder = 9
+        end
+        object lblSCFindMinScore: TTntLabel
+          Left = 16
+          Top = 200
+          Width = 330
+          Height = 13
+          Caption = 'Find scene change in selection: minimum score (0 = always the best)'
+        end
+        object edSCFindMinScore: TEdit
+          Left = 352
+          Top = 196
+          Width = 45
+          Height = 21
+          Hint = 'Below this ffmpeg scene score, no scene change is added (0 to 1)'
+          ParentShowHint = False
+          ShowHint = True
+          TabOrder = 13
+          Text = '0.00'
+        end
       end
       object TntGroupBox6: TTntGroupBox
         Left = 0
-        Top = 125
+        Top = 229
         Width = 730
         Height = 130
         Align = alTop
@@ -1776,7 +1956,7 @@ object PreferencesForm: TPreferencesForm
       end
       object TntGroupBox9: TTntGroupBox
         Left = 0
-        Top = 245
+        Top = 363
         Width = 730
         Height = 227
         Align = alClient
@@ -1969,7 +2149,7 @@ object PreferencesForm: TPreferencesForm
         Left = 0
         Top = 0
         Width = 738
-        Height = 55
+        Height = 84
         Align = alTop
         Caption = 'Target language'
         TabOrder = 0
@@ -1994,6 +2174,15 @@ object PreferencesForm: TPreferencesForm
           ItemHeight = 13
           ParentFont = False
           TabOrder = 0
+        end
+        object lblTargetLanguageNote: TTntLabel
+          Left = 15
+          Top = 50
+          Width = 710
+          Height = 28
+          Anchors = [akLeft, akTop, akRight]
+          AutoSize = False
+          WordWrap = True
         end
       end
       object TntGroupBoxOnlineDictSearch: TTntGroupBox

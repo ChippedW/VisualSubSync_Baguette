@@ -163,7 +163,22 @@ end;
 
 procedure TTranslateForm.bttOKClick(Sender: TObject);
 var res : Integer;
+    Ext : WideString;
 begin
+  // FIX: a target file without a subtitle extension could not be written,
+  // but the project was still switched to it (and saved), so it pointed to
+  // a file that does not exist. The dialog now stays open instead.
+  if (TranslateForm.GetTranslateSelectionType = tstAll) then
+  begin
+    Ext := WideLowerCase(WideExtractFileExt(GetTargetFile));
+    if (Ext <> '.srt') and (Ext <> '.ssa') and (Ext <> '.ass') then
+    begin
+      MessageBoxW(Handle, PWideChar(WideString(
+        'The new subtitle file must end with .srt, .ssa or .ass.')),
+        PWideChar(WideString('Translate')), MB_OK or MB_ICONWARNING);
+      Exit;
+    end;
+  end;
   if (TranslateForm.GetTranslateSelectionType = tstAll) and (not GetHasBrowsedForFile)
       and WideFileExists(TranslateForm.GetTargetFile) then
   begin

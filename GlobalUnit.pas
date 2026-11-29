@@ -43,23 +43,33 @@ type
   procedure CheckBackupDirectory;
   procedure CheckDictDirectory;
   procedure Deploy;
+  // Fork: the version shown to the user (window title, About...):
+  // "0.9.0 beta", from the exe's version and APP_VERSION_LABEL.
+  function AppVersionText : string;
 
 const
+  // Fork: '' for a final release.
+  APP_VERSION_LABEL = 'beta';
   // FIX (user data folder, 20/11/2026): name of VSS's own folder in
   // %LOCALAPPDATA%, used by an installed copy (setup / Store).
-  USER_DATA_FOLDER_NAME = 'VisualSubSync2';
+  // Fork (27/11/2026): was 'VisualSubSync2', the folder of VSS 2 itself;
+  // VisualSubSync_Baguette has its own so it never shares settings with
+  // a VSS 2 installed on the same computer.
+  USER_DATA_FOLDER_NAME = 'VisualSubSync_Baguette';
 
 var
   // FIX (user data folder, 20/11/2026): the ONE folder that holds the
   // user's own files (VisualSubSync.ini, perso.dic, the translation
   // memory), with a trailing backslash. Portable copy: next to the exe.
-  // Installed copy (setup / Store): %LOCALAPPDATA%\VisualSubSync2.
+  // Installed copy (setup / Store): %LOCALAPPDATA%\VisualSubSync_Baguette.
   // Decided once at startup - see InitUserDataPath.
   g_UserDataPath : WideString;
   // True when installed by the setup (unins000.exe next to the exe) or
   // from the Microsoft Store.
   g_IsInstalled : Boolean = False;
-  ApplicationName : string = 'VisualSubSync';
+  // Fork: window title and the name the file associations are registered
+  // under (distinct from VSS 2's 'VisualSubSync').
+  ApplicationName : string = 'VisualSubSync_Baguette';
   g_ApplicationVersion : TFileVersion;
   g_GlobalContext : TGlobalContext;
   // Synchronization object from application<->web server threads
@@ -90,7 +100,9 @@ var
   // backups -- which is exactly what happened. The full "Enhanced" name
   // (matching the app's own window title) is different from upstream's
   // short default, so it no longer collides with that specific case.
-  RootAppData : String = 'VisualSubSyncEnhanced';
+  // Fork (27/11/2026): VisualSubSync_Baguette, so the temporary folders
+  // are not those of an installed VSS Enhanced either.
+  RootAppData : String = 'VisualSubSync_Baguette';
   {$ENDIF}
 
 implementation
@@ -106,6 +118,16 @@ begin
     Result := ExtractFileName(CurrentProject.Filename)
   else
     Found := False
+end;
+
+function AppVersionText : string;
+begin
+  Result := g_ApplicationVersion.DisplayVersionString;
+  // 0.9.0.0 -> 0.9.0
+  if (Length(Result) > 6) and (Copy(Result, Length(Result) - 1, 2) = '.0') then
+    Delete(Result, Length(Result) - 1, 2);
+  if APP_VERSION_LABEL <> '' then
+    Result := Result + ' ' + APP_VERSION_LABEL;
 end;
 
 {$IFNDEF enhanced}
@@ -225,84 +247,32 @@ begin
     SysUtils.DeleteFile(Filename);
 end;
 
-// The most recently saved of two files ('' if neither exists).
-function NewestExistingFile(const A, B : WideString) : WideString;
-var DA, DB : TDateTime;
-    HasA, HasB : Boolean;
-begin
-  HasA := FileAge(A, DA);
-  HasB := FileAge(B, DB);
-  if HasA and HasB then
-  begin
-    if DB > DA then
-      Result := B
-    else
-      Result := A;
-  end
-  else if HasA then
-    Result := A
-  else if HasB then
-    Result := B
-  else
-    Result := '';
-end;
-
-// The ini may still point CrispASR at its old folder (moved below).
-procedure UpdateCrispFolderInIni(const OldFolder, NewFolder : WideString);
-var IniFilename : WideString;
-    Ini : TIniFile;
-begin
-  IniFilename := g_UserDataPath + 'VisualSubSync.ini';
-  if not FileExists(IniFilename) then
-    Exit;
-  try
-    // Unicode first, so a path with e.g. a Greek user name is not saved as "?".
-    EnsureUnicodeIniFile(IniFilename);
-    Ini := TIniFile.Create(IniFilename);
-    try
-      if SameText(ExcludeTrailingPathDelimiter(Ini.ReadString('CrispASR', 'Folder', '')),
-                  ExcludeTrailingPathDelimiter(OldFolder)) then
-        Ini.WriteString('CrispASR', 'Folder', ExcludeTrailingPathDelimiter(NewFolder));
-    finally
-      Ini.Free;
-    end;
-  except
-    // Ignore - CrispASR then finds the moved folder by its own search.
-  end;
-end;
-
 // Installed copy only, at every start (cheap once done): moves the user's
-// files from where older versions kept them into g_UserDataPath.
-// Older versions used the folder next to the exe when they could write
-// there, else %APPDATA%\<RootAppData>. Either place may also hold a
-// stale copy (the setup's starter ini, an old "deploy" copy), so the most
-// recently saved one wins. A file already in the new folder is never
-// replaced. Afterwards the old copies are removed, so only ONE of each is
-// left (inside Program Files a standard user cannot remove them - the
-// setup deletes those).
+// files left next to the exe (the setup's starter ini, a copy saved by an
+// older build of this fork) into g_UserDataPath. A file already in the new
+// folder is never replaced, and the old copy is then removed (inside
+// Program Files a standard user cannot remove it - the setup does).
+// Fork (27/11/2026): only the program's OWN folder is looked at. The
+// folders of other VSS programs (%APPDATA%\VisualSubSyncEnhanced,
+// %LOCALAPPDATA%\VisualSubSync2, their CrispASR folder) belong to VSS
+// Enhanced / VSS 2, which may be installed alongside: they are never read,
+// moved or deleted.
 procedure MigrateOldUserData;
-var OldApp, OldRoaming, LocalRoot, OldCrisp, NewCrisp, Src : WideString;
+var OldApp : WideString;
 
   procedure TakeFile(const Name : string);
   begin
-    if not FileExists(g_UserDataPath + Name) then
-    begin
-      Src := NewestExistingFile(OldApp + Name, OldRoaming + Name);
-      if Src <> '' then
-        CopyFileW(PWideChar(Src), PWideChar(g_UserDataPath + Name), True);
-    end;
+    if (not FileExists(g_UserDataPath + Name)) and FileExists(OldApp + Name) then
+      CopyFileW(PWideChar(OldApp + Name), PWideChar(g_UserDataPath + Name), True);
     if FileExists(g_UserDataPath + Name) then
-    begin
       DeleteOldFile(OldApp + Name);
-      DeleteOldFile(OldRoaming + Name);
-    end;
   end;
 
 begin
   OldApp := g_ApplicationPath;
-  OldRoaming := IncludeTrailingPathDelimiter(GetUserApplicationDataFolder);
-  if RootAppData <> '' then
-    OldRoaming := IncludeTrailingPathDelimiter(OldRoaming + RootAppData);
+  // Same folder: nothing to move (cannot happen for an installed copy).
+  if SameText(OldApp, g_UserDataPath) then
+    Exit;
   try
     TakeFile('VisualSubSync.ini');
     TakeFile('perso.dic');
@@ -310,49 +280,23 @@ begin
     TakeFile('StorageStyles.ass');
     // Translation memory: the database and its SQLite companion files
     // (-wal, -shm) must all come from the SAME folder.
-    if not FileExists(g_UserDataPath + 'VSS_TranslationMemory.db') then
+    if (not FileExists(g_UserDataPath + 'VSS_TranslationMemory.db')) and
+      FileExists(OldApp + 'VSS_TranslationMemory.db') then
     begin
-      Src := NewestExistingFile(OldApp + 'VSS_TranslationMemory.db',
-        OldRoaming + 'VSS_TranslationMemory.db');
-      if Src <> '' then
-      begin
-        if FileExists(Src + '-wal') then
-          CopyFileW(PWideChar(Src + '-wal'),
-            PWideChar(g_UserDataPath + 'VSS_TranslationMemory.db-wal'), True);
-        if FileExists(Src + '-shm') then
-          CopyFileW(PWideChar(Src + '-shm'),
-            PWideChar(g_UserDataPath + 'VSS_TranslationMemory.db-shm'), True);
-        CopyFileW(PWideChar(Src), PWideChar(g_UserDataPath + 'VSS_TranslationMemory.db'), True);
-      end;
+      if FileExists(OldApp + 'VSS_TranslationMemory.db-wal') then
+        CopyFileW(PWideChar(OldApp + 'VSS_TranslationMemory.db-wal'),
+          PWideChar(g_UserDataPath + 'VSS_TranslationMemory.db-wal'), True);
+      if FileExists(OldApp + 'VSS_TranslationMemory.db-shm') then
+        CopyFileW(PWideChar(OldApp + 'VSS_TranslationMemory.db-shm'),
+          PWideChar(g_UserDataPath + 'VSS_TranslationMemory.db-shm'), True);
+      CopyFileW(PWideChar(OldApp + 'VSS_TranslationMemory.db'),
+        PWideChar(g_UserDataPath + 'VSS_TranslationMemory.db'), True);
     end;
     if FileExists(g_UserDataPath + 'VSS_TranslationMemory.db') then
     begin
       DeleteOldFile(OldApp + 'VSS_TranslationMemory.db');
       DeleteOldFile(OldApp + 'VSS_TranslationMemory.db-wal');
       DeleteOldFile(OldApp + 'VSS_TranslationMemory.db-shm');
-      DeleteOldFile(OldRoaming + 'VSS_TranslationMemory.db');
-      DeleteOldFile(OldRoaming + 'VSS_TranslationMemory.db-wal');
-      DeleteOldFile(OldRoaming + 'VSS_TranslationMemory.db-shm');
-    end;
-    // Old "Restore configuration" holding folder and the old (now empty)
-    // %APPDATA% folder - RemoveDir only removes an empty folder.
-    if RootAppData <> '' then
-    begin
-      RemoveDir(OldRoaming + 'PendingRestore');
-      RemoveDir(ExcludeTrailingPathDelimiter(OldRoaming));
-    end;
-    // CrispASR (downloaded engine and model, about 2 GB) used to go to
-    // %LOCALAPPDATA%\<RootAppData>\CrispASR: moved in one step (same disk,
-    // nothing is copied), and the ini is pointed at the new place.
-    LocalRoot := GetLocalAppDataFolder;
-    if (LocalRoot <> '') and (RootAppData <> '') then
-    begin
-      OldCrisp := LocalRoot + RootAppData + '\CrispASR';
-      NewCrisp := g_UserDataPath + 'CrispASR';
-      if DirectoryExists(OldCrisp) and not DirectoryExists(NewCrisp) then
-        if MoveFileW(PWideChar(OldCrisp), PWideChar(NewCrisp)) then
-          UpdateCrispFolderInIni(OldCrisp, NewCrisp);
-      RemoveDir(LocalRoot + RootAppData);
     end;
   except
     // Never stop the program from starting because of the move.
@@ -382,7 +326,7 @@ begin
       MigrateOldUserData;
   end;
   // The built-in browser keeps its data (cache, sign-ins) in
-  // %LOCALAPPDATA%\VisualSubSync2\WebView2 for every copy, portable too
+  // %LOCALAPPDATA%\VisualSubSync_Baguette\WebView2 for every copy, portable too
   // (main.dfm, UserDataFolder): make sure the parent folder exists.
   LocalRoot := GetLocalAppDataFolder;
   if LocalRoot <> '' then
@@ -407,9 +351,9 @@ initialization
     IsUniversalAppEnviroment := True;
     RootAppData := '';
   end;
-  if not WideDirectoryExists(WideIncludeTrailingBackslash(GetUserDocumentsFolder) + 'VisualSubSync\Backup\') then
+  if not WideDirectoryExists(WideIncludeTrailingBackslash(GetUserDocumentsFolder) + 'VisualSubSync_Baguette\Backup\') then
    begin
-     WideForceDirectories(WideIncludeTrailingBackslash(GetUserDocumentsFolder) + 'VisualSubSync\Backup\');
+     WideForceDirectories(WideIncludeTrailingBackslash(GetUserDocumentsFolder) + 'VisualSubSync_Baguette\Backup\');
    end;
   {$ELSE}
   IsEnhanced := False;
@@ -425,7 +369,7 @@ initialization
   {$IFNDEF enhanced}
   g_AppDataBackupDirectory := WideIncludeTrailingBackslash(GetUserApplicationDataFolder) + RootAppData + '\Backup\';
   {$ELSE}
-  g_AppDataBackupDirectory := WideIncludeTrailingBackslash(GetUserDocumentsFolder) + 'VisualSubSync\Backup\';
+  g_AppDataBackupDirectory := WideIncludeTrailingBackslash(GetUserDocumentsFolder) + 'VisualSubSync_Baguette\Backup\';
   {$ENDIF}
   CheckBackupDirectory;
   g_PluginPath := g_ApplicationPath + 'jsplugin\';

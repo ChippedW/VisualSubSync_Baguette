@@ -126,6 +126,28 @@ const
 // read from an older ini file that predates this setting -- this keeps
 // existing fansubbers.gr projects behaving exactly as before.
 function GetLanguageInfoByCode(const Code : String) : TLanguageInfo;
+// Fork: "0.1" or "0,1" between Min and Max, else Default.
+function ParseFloatRange(const Text : string; Default, Min, Max : Double) : Double;
+// Fork: lengthening target and language keys of a preset / the app ini
+// (also used by the preset manager, PresetManagerUnit).
+function ReadRsTargetKeys(IniFile : TCustomIniFile; const Section : String;
+  var Mode : Integer; var Value : Double; var Level : Integer) : Boolean;
+procedure WriteRsTargetKeys(IniFile : TCustomIniFile; const Section : String;
+  Mode : Integer; Value : Double; Level : Integer);
+function RsTargetOf(Mode : Integer; Value : Double; Level : Integer) : Double;
+function ReadLanguageCode(IniFile : TCustomIniFile; const Section : String) : String;
+
+// Fork: the 4 settings that the Spirit edition, VSS 2 and VSS Enhanced set
+// differently. Asked at first start (main.pas); the "Spirit / VSS 2 /
+// Enhanced..." button of Preferences sets them again later. Way 0 = Spirit,
+// 1 = VSS 2, 2 = Enhanced; a row with 2 ways has one for VSS 2 and Enhanced.
+const
+  HABIT_ROWS = 4;
+type
+  THabitChoices = array[0..HABIT_ROWS-1] of Integer; // -1: no answer
+function HabitWays(Row : Integer) : Integer;
+procedure WriteHabitKeys(Ini : TCustomIniFile; Row, Way : Integer);
+function AskHabits(var C : THabitChoices; FirstRun : Boolean; const Note : String) : Boolean;
 
 type
   TConfigObject = class
@@ -143,6 +165,36 @@ type
     EnableMouseSnapping : Boolean;
     SpaceKeyModifyTiming : Boolean;
     SpaceKeyCPSTarget : Integer;
+    // Fork: reading speed target used when a plugin lengthens a subtitle
+    // that is too fast. RsTargetMode 0 = one RS value (RsTargetValue),
+    // 1 = aim for at least a level (RsTargetLevel 0..3 = Perfect, Good,
+    // A bit fast, Fast acceptable), i.e. just under the top of that level.
+    // Stored in [Misc] RsTargetMode / RsTargetValue / RsTargetLevel; old
+    // Spirit presets only have [Misc] SpaceKeyRSTargetIndex (0..3), read
+    // as a value (20 / 26.95 / 30.95 / 34.95).
+    RsTargetMode : Integer;
+    RsTargetValue : Double;
+    RsTargetLevel : Integer;
+    // Fork: the active preset (the last one loaded). The language and the
+    // lengthening target it sets take priority over the app settings
+    // ('' / False = the preset does not set them). Remembered in the app
+    // ini, section [ActivePreset].
+    PresetFile : String;
+    // Fork: the app's own value of every setting the active preset
+    // changed ([Section] Key = value as SaveIni writes it), nil when no
+    // preset is active. Used to go back to the app settings (no preset, or
+    // another preset) and to save the app settings, never the preset's.
+    PresetBase : TMemIniFile;
+    // Fork: what the active preset file sets (copied when it is applied).
+    PresetKeys : TMemIniFile;
+    PresetLanguage : String;
+    // Fork: the active preset's spelling dictionary ([General] Dictionary,
+    // as in Spirit's presets), '' = none.
+    PresetDictionary : String;
+    PresetHasRsTarget : Boolean;
+    PresetRsTargetMode : Integer;
+    PresetRsTargetValue : Double;
+    PresetRsTargetLevel : Integer;
     SpaceKeyMinimalDuration : Integer;
     SpaceKeyBlankBetweenSubtitles : Integer;
     MaximumSubtitleDuration : Integer;
@@ -179,6 +231,8 @@ type
     LavPreferredLanguages : String;
     ForceRegisteredCodecs : boolean;
     CheckUpdates : Boolean;
+    // Fork: write debug.log in the settings folder (see DebugLogUnit)
+    DebugLog : Boolean;
     OnLineSearchDict1 : Boolean;
     WordReferenceLanguage : String;
     OnLineSearchDict3 : Boolean;
@@ -194,6 +248,26 @@ type
     ClaudeAPIKey : String;
     ChatGPTAPIKey : String;
     GeminiAPIKey : String;
+    // Fork: AI tab, Claude Code (the user's own sign-in) and
+    // OpenAI-compatible servers (Ollama, LM Studio, OpenRouter...).
+    // [AI] section of the ini. See AIAgentUnit.pas.
+    AIClaudeCodePath : String;   // '' = found automatically
+    AIClaudeCodeModel : String;  // '' = Claude Code's default
+    AIClaudeCodeEffort : String; // '' = Claude Code's default
+    AICodexPath : String;        // '' = found automatically
+    AICodexModel : String;       // '' = Codex's default
+    AICodexEffort : String;      // '' = Codex's default
+    AIServerURL : String;
+    AIServerModel : String;
+    AIServerKey : String;
+    AIProvider : Integer;        // index in the AI panel's list (3 = Claude Code)
+    AIPanelVisible : Boolean;
+    AIPanelWidth : Integer;      // 0 = default
+    // The "AI website" tab (the AI's own site, a general chat that does
+    // not see the project): hidden unless asked for.
+    AIWebsiteTab : Boolean;
+    // Model used with each API key ('' = the default of AIAgentUnit).
+    AIClaudeAPIModel, AIChatGPTAPIModel, AIGeminiAPIModel : string;
     FlippedPicture : Boolean;
     FlippedSubtitles : Boolean;
     AccentsAssistant : Boolean;
@@ -245,6 +319,13 @@ type
     SceneChangeStartOffset : Integer;
     SceneChangeStopOffset : Integer;
     SceneChangeFilterOffset : Integer;
+    // Fork: scene change detection. Method 0 = ffmpeg (built in, VSS 2's),
+    // 1 = scenecut (built in). FfmpegThreshold: ffmpeg's scene score for
+    // the whole video (VSS 2: 0.10). FindMinScore: "Find scene change in
+    // selection" gives up below this score (0 = always the best frame).
+    SceneDetectMethod : Integer;
+    SceneFfmpegThreshold : Double;
+    SceneFindMinScore : Double;
     ShowTextInWAVDisplay : Boolean;
     ShowSpecialTagSubs : Boolean;
     SwapSubVO : Boolean;
@@ -264,11 +345,23 @@ type
     constructor Create;
     destructor Destroy; override;
     procedure SetDefault;
-    procedure SaveIni(IniFile : TIniFile);
-    procedure LoadIni(IniFile : TIniFile; IsPresets : Boolean);
+    procedure SaveIni(IniFile : TCustomIniFile);
+    procedure LoadIni(IniFile : TCustomIniFile; IsPresets : Boolean);
+    procedure ApplyPresetFile(const Path : WideString);
+    procedure RestoreAppSettings;
+    procedure SaveAppSettings(IniFile : TCustomIniFile);
+    function Snapshot : TMemIniFile;
+    procedure KeepChangesAsAppSettings(Before : TMemIniFile);
     procedure SetDefaultHotKeys(ActionList : TTntActionList);
     procedure UpdatePluginList;
     function GetJSPluginInfoByName(Name : WideString) : TJSPluginInfo;
+    function EffectiveRsTarget : Double;
+    function PresetRsTarget : Double;
+    procedure ClearActivePreset;
+    function NearestSpiritRsTargetIndex : Integer;
+    function PresetChangesSetting(const Section, Key : String) : Boolean;
+    function PresetSetsSetting(const Section, Key : String) : Boolean;
+    procedure SetAppValues(Ini : TCustomIniFile);
     procedure ApplyParam(JSPlugin : TJavaScriptPlugin);
   end;
 
@@ -351,6 +444,13 @@ type
     TntLabel12: TTntLabel;
     EditSCFilterOffset: TEdit;
     UpDownSCFilter: TTntUpDown;
+    lblSCDetect: TTntLabel;
+    rbSCFfmpeg: TRadioButton;
+    lblSCThreshold: TTntLabel;
+    edSCThreshold: TEdit;
+    rbSCScenecut: TRadioButton;
+    lblSCFindMinScore: TTntLabel;
+    edSCFindMinScore: TEdit;
     Bevel2: TBevel;
     Bevel3: TBevel;
     Bevel4: TBevel;
@@ -407,6 +507,16 @@ type
     ChkCustomText: TTntCheckBox;
     EditCustomText: TTntEdit;
     chkSplitDivideLines: TTntCheckBox;
+    lblRsTarget: TTntLabel;
+    rbRsVss2: TTntRadioButton;
+    rbRsSpirit: TTntRadioButton;
+    rbRsCustom: TTntRadioButton;
+    edRsCustom: TTntEdit;
+    rbRsLevel: TTntRadioButton;
+    cbRsLevel: TTntComboBox;
+    lblRsTargetHint: TTntLabel;
+    lblRsPresetNote: TTntLabel;
+    lblTargetLanguageNote: TTntLabel;
     Bevel10: TBevel;
     TntGroupBox9: TTntGroupBox;
     TntLabel19: TTntLabel;
@@ -501,6 +611,8 @@ type
     bttClearHotkey: TButton;
     bttResetAllHotkeys: TButton;
     ChkUpdates: TCheckBox;
+    chkDebugLog: TCheckBox;
+    bttOpenDebugLog: TButton;
     chkAccentsAssistant: TCheckBox;
     bttBackupConfiguration: TButton;
     bttRestoreConfiguration: TButton;
@@ -521,8 +633,12 @@ type
     procedure ListHotkeysSelectItem(Sender: TObject; Item: TListItem;
       Selected: Boolean);
     procedure ComboHotkeyModeSelect(Sender: TObject);
+    procedure rbRsTargetClick(Sender: TObject);
+    procedure edRsCustomChange(Sender: TObject);
+    procedure cbRsLevelSelect(Sender: TObject);
     procedure ListHotkeysDeletion(Sender: TObject; Item: TListItem);
     procedure bttOpenBackupDirClick(Sender: TObject);
+    procedure bttOpenDebugLogClick(Sender: TObject);
     procedure ListPluginParamGetText(Sender: TBaseVirtualTree;
       Node: PVirtualNode; Column: TColumnIndex; TextType: TVSTTextType;
       var CellText: string);
@@ -589,6 +705,15 @@ type
     LavVideoDxva2Avaiable : Boolean;
     // FEATURE: "Include Merriam-Webster" - created in code, see FormCreate.
     chkOnLineSearchDictMerriamWebster : TCheckBox;
+    // Fork: the AI tab, created in code (see CreateAIControls).
+    edAIClaudePath, edAICodexPath, edAIServerURL, edAIServerModel,
+      edAIServerKey : TEdit;
+    cbAIProvider, cbAIClaudeModel, cbAIClaudeEffort, cbAICodexModel,
+      cbAICodexEffort : TComboBox;
+    lblAIClaudeStatus, lblAICodexStatus : TLabel;
+    chkAIWebsiteTab : TCheckBox;
+    cbAIClaudeAPIModel, cbAIChatGPTAPIModel, cbAIGeminiAPIModel : TComboBox;
+    sbAI : TScrollBox;
 
     function GetCurrentModeShortCut(HLID : THotkeyListItemData) : TShortCut;
     function GetCurrentModeShortCutFromList : TShortCut;
@@ -596,17 +721,47 @@ type
     procedure SetCurrentModeShortCutFromList(ShortCut : TShortCut);
     procedure WMEndEditing(var Message: TMessage); message WM_ENDEDITING;
     procedure ClearErrorList;
+    procedure CreateAIControls;
+    procedure tsAIShow(Sender : TObject);
+    procedure btnAICheckClick(Sender : TObject);
+    procedure btnAIClaudeSignInClick(Sender : TObject);
+    procedure btnAICodexSignInClick(Sender : TObject);
+    procedure AISignIn(IsCodex : Boolean);
     procedure UpdateAssociationCheckBoxes;
     function CheckRegistryAccess : Boolean;
     procedure UpdateLavVideoCodecHwModeSupported;
     function ExecuteFontDialog : Boolean;
     procedure chkVideoContextMenuClick(Sender : TObject);
+    // Fork: the checks of the language and the checks they change (Italian
+    // and Greek projects).
+    function ListInfo(const Name : string) : TJSPluginInfo;
+    function PrefsTypoBlocked : Boolean;
+    function PrefsLineRiga : Integer;
+    function ParamLockedValue(ParamData : PParamData; out Value : WideString) : Boolean;
+    procedure GroupLanguageChecks;
+    procedure UpdateLanguageLocks;
+    procedure ListPluginParamPaintText(Sender: TBaseVirtualTree; const TargetCanvas: TCanvas;
+      Node: PVirtualNode; Column: TColumnIndex; TextType: TVSTTextType);
+  private
+    // Fork: the "Spirit / VSS 2 / Enhanced..." button (created in code).
+    FConfig : TConfigObject;
+    bttHabits : TButton;
+    procedure bttHabitsClick(Sender : TObject);
+    function FormValue(const Section, Key : String) : String;
+    function HabitAppValue(const Section, Key : String) : String;
+    function CurrentHabit(Row : Integer) : Integer;
+    procedure SetHabitValue(const Section, Key, Value : String);
   public
+    // Fork: the AI tab (AI > AI settings in the main window opens it).
+    tsAI : TTntTabSheet;
     { Public declarations }
     // FEATURE: "Create new VSS project" in the right-click menu of video
     // files - created in code, see FormCreate. Public: main.pas disables
     // it in the Store version, like the other file associations.
     chkVideoContextMenu : TCheckBox;
+    // Fork: app values the button set for settings the active preset sets;
+    // main.pas hands them to TConfigObject.SetAppValues after OK.
+    HabitAppValues : TMemIniFile;
     procedure LoadConfig(Config : TConfigObject);
     procedure SaveConfig(Config : TConfigObject);
     procedure TempSaveWavColors(Config : TConfigObject);
@@ -636,12 +791,239 @@ type
 
   function PreferencesFormInstance : TPreferencesForm;
 
+const
+  // Fork: Spirit's reading speed targets (its "Perfect / Good / A bit fast /
+  // Fast, acceptable" choice, [Misc] SpaceKeyRSTargetIndex 0..3).
+  SPIRIT_RS_TARGETS : array[0..3] of Double = (20, 26.95, 30.95, 34.95);
+  // Fork: "aim for at least a level": just under the top of each RS level
+  // (Perfect < 23, Good < 27, A bit fast < 31, Fast acceptable < 35).
+  RS_LEVEL_TARGETS : array[0..3] of Double = (22.95, 26.95, 30.95, 34.95);
+  RS_LEVEL_NAMES : array[0..3] of string = ('Perfect', 'Good', 'A bit fast', 'Fast, acceptable');
+
 implementation
 
-uses Vcl.Themes, MiscToolsUnit, GlobalUnit, ActnList, Mask, LogWindowFormUnit, FileCtrl,
-  main, Renderer, HTTPSend, DsiWin32, Md5, System.Zip, ShellAPI;
+uses Vcl.Themes, AIAgentUnit, Math, MiscToolsUnit, GlobalUnit, ActnList, Mask, LogWindowFormUnit, FileCtrl,
+  main, Renderer, HTTPSend, DsiWin32, Md5, System.Zip, ShellAPI, DebugLogUnit;
 
 {$R *.dfm}
+
+// Fork: the settings that the Spirit edition, VSS 2 and VSS Enhanced set
+// differently (see HABIT_ROWS). Way 2 is what Enhanced 1.2.33 starts with
+// (its deploy\VisualSubSync.ini).
+const
+  HABIT_TITLE : array[0..HABIT_ROWS-1] of string = (
+    'Lengthening target: the reading speed (RS) a fix aims at when it lengthens a too fast subtitle',
+    'Mouse wheel on the waveform',
+    'Scene changes on the waveform',
+    'Speed check, when no preset sets it');
+  HABIT_COUNT : array[0..HABIT_ROWS-1] of Integer = (2, 3, 2, 3);
+  HABIT_OPTION : array[0..HABIT_ROWS-1, 0..2] of string = (
+    ('RS 20, as in the Spirit edition ("Perfect")',
+     'RS 23, as in VSS 2 and VSS Enhanced', ''),
+    ('Wheel scrolls, Ctrl + wheel zooms (Spirit)',
+     'Wheel zooms, Ctrl + wheel scrolls (VSS 2)',
+     'Wheel scrolls, Alt + wheel zooms (Enhanced)'),
+    ('Shown (Spirit)',
+     'Hidden, shown with the toolbar button (VSS 2 / Enhanced)', ''),
+    ('Checks the reading speed only (in characters/s mode: 25 at most). Says nothing ' +
+     'when a subtitle could stay longer on screen. Its fix never goes past a scene ' +
+     'change. Even very short subtitles ("Oh.", "No") are checked (Spirit)',
+     'Checks the reading speed and the characters/s (30 at most). Adds a note when a ' +
+     'subtitle could stay longer on screen. Its fix may go past a scene change if the ' +
+     'subtitle is still too fast. Subtitles of 3 characters or fewer ("Oh.", "No") are ' +
+     'not checked (VSS 2)',
+     'As in VSS 2, and its fix may also start a subtitle up to 200 ms earlier (Enhanced)'));
+  // Height of each choice (the long ones take three lines).
+  HABIT_HEIGHT : array[0..HABIT_ROWS-1, 0..2] of Integer = (
+    (20, 20, 0), (20, 20, 20), (20, 20, 0), (48, 48, 20));
+
+function HabitWays(Row : Integer) : Integer;
+begin
+  Result := HABIT_COUNT[Row];
+end;
+
+// The keys of one way of one row (Way: 0 .. HabitWays(Row)-1).
+procedure WriteHabitKeys(Ini : TCustomIniFile; Row, Way : Integer);
+var Spirit : Boolean;
+begin
+  case Row of
+    0 : if Way = 0 then
+          WriteRsTargetKeys(Ini, 'Misc', 0, 20, 0)
+        else
+          WriteRsTargetKeys(Ini, 'Misc', 0, 23, 0);
+    1 : case Way of
+          0 : begin
+                Ini.WriteInteger('Mouse', 'WheelTimeScrollModifier', Ord(mwmNone));
+                Ini.WriteInteger('Mouse', 'WheelHZoomModifier', Ord(mwmCtrl));
+              end;
+          2 : begin
+                Ini.WriteInteger('Mouse', 'WheelTimeScrollModifier', Ord(mwmNone));
+                Ini.WriteInteger('Mouse', 'WheelHZoomModifier', Ord(mwmAlt));
+              end;
+        else
+          Ini.WriteInteger('Mouse', 'WheelTimeScrollModifier', Ord(mwmCtrl));
+          Ini.WriteInteger('Mouse', 'WheelHZoomModifier', Ord(mwmNone));
+        end;
+    2 : Ini.WriteBool('WAVDisplay', 'ShowSceneChange', Way = 0);
+    3 : begin
+          // speed.js: its own defaults are Spirit's
+          Spirit := Way = 0;
+          Ini.WriteInteger('Speed', 'ParamMode', Math.IfThen(Spirit, 1, 3));
+          Ini.WriteInteger('Speed', 'ParamMaxCps', Math.IfThen(Spirit, 25, 30));
+          Ini.WriteInteger('Speed', 'ParamOptimize', Math.IfThen(Spirit, 0, 1));
+          Ini.WriteInteger('Speed', 'ParamBreakSceneChanges', Math.IfThen(Spirit, 0, 1));
+          Ini.WriteInteger('Speed', 'ParamIgnoreLinesOf', Math.IfThen(Spirit, 0, 3));
+          Ini.WriteInteger('Speed', 'ParamMaxStartMove', Math.IfThen(Way = 2, 200, 0));
+        end;
+  end;
+end;
+
+type
+  THabitForm = class(TForm)
+  public
+    FirstRun : Boolean;
+    Radio : array[0..HABIT_ROWS-1, 0..2] of TRadioButton;
+    OkButton : TButton;
+    procedure RadioClick(Sender : TObject);
+    procedure AllClick(Sender : TObject);
+    function Choice(Row : Integer) : Integer;
+  end;
+
+function THabitForm.Choice(Row : Integer) : Integer;
+var i : Integer;
+begin
+  Result := -1;
+  for i := 0 to HABIT_COUNT[Row]-1 do
+    if Radio[Row, i].Checked then
+      Result := i;
+end;
+
+// First start: OK once every row has an answer. From Preferences a row left
+// without one is not changed.
+procedure THabitForm.RadioClick(Sender : TObject);
+var Row : Integer;
+    AllSet : Boolean;
+begin
+  AllSet := True;
+  for Row := 0 to HABIT_ROWS-1 do
+    AllSet := AllSet and (Choice(Row) >= 0);
+  OkButton.Enabled := AllSet or not FirstRun;
+end;
+
+// "All as in Spirit" (Tag 0) / "... VSS 2" (Tag 1) / "... Enhanced" (Tag 2).
+procedure THabitForm.AllClick(Sender : TObject);
+var Row : Integer;
+begin
+  for Row := 0 to HABIT_ROWS-1 do
+    Radio[Row, Min(TComponent(Sender).Tag, HABIT_COUNT[Row]-1)].Checked := True;
+  RadioClick(nil);
+end;
+
+// C: the current way of each row (-1: none), the chosen ones on return.
+// False: closed without OK (C unchanged, except at first start).
+function AskHabits(var C : THabitChoices; FirstRun : Boolean; const Note : String) : Boolean;
+var F : THabitForm;
+    L : TLabel;
+    G : TGroupBox;
+    B : TButton;
+    Row, i, Y, H, RY : Integer;
+const
+  // Spirit's is the recommended one, for whoever does not know which to pick.
+  ALL_CAPTION : array[0..2] of string = ('All as in Spirit (recommended)',
+    'All as in VSS 2', 'All as in Enhanced');
+begin
+  F := THabitForm.CreateNew(nil);
+  try
+    F.FirstRun := FirstRun;
+    F.BorderStyle := bsDialog;
+    F.Position := poScreenCenter;
+    F.ClientWidth := 640;
+    L := TLabel.Create(F);
+    L.Parent := F;
+    L.AutoSize := False;
+    L.WordWrap := True;
+    if FirstRun then
+    begin
+      F.Caption := 'First start';
+      F.BorderIcons := [];
+      L.Caption := 'Spirit, VSS 2 and VSS Enhanced each behave differently on these ' +
+        'settings. What you choose becomes the app''s setting (you can change it later in ' +
+        'Preferences). A preset always takes precedence: one that sets other values ' +
+        'replaces them while it is active.';
+    end
+    else
+    begin
+      F.Caption := 'Spirit, VSS 2 or Enhanced';
+      L.Caption := 'Sets these app settings the way Spirit, VSS 2 or VSS Enhanced does; ' +
+        'you can still change each one afterwards. A row left empty is not changed. A ' +
+        'preset always takes precedence: one that sets other values replaces them while ' +
+        'it is active.' + Note;
+    end;
+    H := 48;
+    if Note <> '' then
+      H := 62;
+    L.SetBounds(16, 12, 608, H);
+    Y := 12 + H + 6;
+    for Row := 0 to HABIT_ROWS-1 do
+    begin
+      H := 26;
+      for i := 0 to HABIT_COUNT[Row]-1 do
+        Inc(H, HABIT_HEIGHT[Row, i] + 2);
+      G := TGroupBox.Create(F);
+      G.Parent := F;
+      G.SetBounds(16, Y, 608, H);
+      G.Caption := ' ' + HABIT_TITLE[Row] + ' ';
+      RY := 20;
+      for i := 0 to HABIT_COUNT[Row]-1 do
+      begin
+        F.Radio[Row, i] := TRadioButton.Create(F);
+        F.Radio[Row, i].Parent := G;
+        F.Radio[Row, i].WordWrap := True;
+        F.Radio[Row, i].SetBounds(12, RY, 584, HABIT_HEIGHT[Row, i]);
+        F.Radio[Row, i].Caption := HABIT_OPTION[Row, i];
+        F.Radio[Row, i].Checked := (not FirstRun) and (C[Row] = i);
+        F.Radio[Row, i].OnClick := F.RadioClick;
+        Inc(RY, HABIT_HEIGHT[Row, i] + 2);
+      end;
+      Inc(Y, H + 8);
+    end;
+    for i := 0 to 2 do
+    begin
+      B := TButton.Create(F);
+      B.Parent := F;
+      B.SetBounds(16 + i * 138, Y + 4, 130, 40);
+      B.WordWrap := True;
+      B.Caption := ALL_CAPTION[i];
+      B.Tag := i;
+      B.OnClick := F.AllClick;
+    end;
+    F.OkButton := TButton.Create(F);
+    F.OkButton.Parent := F;
+    F.OkButton.Caption := 'OK';
+    F.OkButton.ModalResult := mrOk;
+    F.OkButton.Default := True;
+    if FirstRun then
+      F.OkButton.SetBounds(534, Y + 9, 90, 30)
+    else
+    begin
+      F.OkButton.SetBounds(436, Y + 9, 90, 30);
+      B := TButton.Create(F);
+      B.Parent := F;
+      B.SetBounds(534, Y + 9, 90, 30);
+      B.Caption := 'Cancel';
+      B.ModalResult := mrCancel;
+      B.Cancel := True;
+    end;
+    F.RadioClick(nil);
+    F.ClientHeight := Y + 58;
+    Result := F.ShowModal = mrOk;
+    if Result or FirstRun then
+      for Row := 0 to HABIT_ROWS-1 do
+        C[Row] := F.Choice(Row);
+  finally
+    F.Free;
+  end;
+end;
 
 function GetLanguageInfoByCode(const Code : String) : TLanguageInfo;
 var
@@ -883,6 +1265,8 @@ begin
   for i:= 0 to ListDefaultHotkeys.Count-1 do
     THotkeyListItemData(ListDefaultHotkeys[i]).Free;
   ListDefaultHotkeys.Free;
+  FreeAndNil(PresetBase);
+  FreeAndNil(PresetKeys);
 
   ClearJSPluginInfoList;
   ListJSPlugin.Free;
@@ -935,6 +1319,10 @@ begin
   EnableMouseSnapping := True;
   SpaceKeyModifyTiming := True;
   SpaceKeyCPSTarget := 18;
+  RsTargetMode := 0;
+  RsTargetValue := 23; // VSS 2 / Enhanced value
+  RsTargetLevel := 0;
+  ClearActivePreset;
   SpaceKeyMinimalDuration := 1000;
   SpaceKeyBlankBetweenSubtitles := 120;
   MaximumSubtitleDuration := 6000;
@@ -978,6 +1366,7 @@ begin
   // FIX (built-in defaults, 20/11/2026): the defaults of the starter ini
   // the setup used to ship are built in now (no ini is shipped any more).
   CheckUpdates := true;
+  DebugLog := False;
   AccentsAssistant := false;
   if GetLayoutShortName = 'IT' then AccentsAssistant := True;
   OnLineSearchDict1 := true;
@@ -985,6 +1374,22 @@ begin
   ClaudeAPIKey := '';
   ChatGPTAPIKey := '';
   GeminiAPIKey := '';
+  AIClaudeCodePath := '';
+  AIClaudeCodeModel := '';
+  AIClaudeCodeEffort := '';
+  AICodexPath := '';
+  AICodexModel := '';
+  AICodexEffort := '';
+  AIProvider := 3;
+  AIPanelVisible := False;
+  AIPanelWidth := 0;
+  AIWebsiteTab := False;
+  AIClaudeAPIModel := '';
+  AIChatGPTAPIModel := '';
+  AIGeminiAPIModel := '';
+  AIServerURL := 'http://localhost:11434/v1'; // Ollama
+  AIServerModel := '';
+  AIServerKey := '';
   OnLineSearchDict3 := false;
   OnLineSearchDict5 := false;
   OnLineSearchDict6 := false; // Glosbe off: WordReference is the default
@@ -1052,6 +1457,9 @@ begin
   SwapSubVO := False;
   DisableVOShowTextInWAVDisplay := False;
   SceneChangeFilterOffset := 250;
+  SceneDetectMethod := 0;
+  SceneFfmpegThreshold := 0.10;
+  SceneFindMinScore := 0;
   EnableShowVideoForNewProject := True;
   EnableDetachedVideoForNewProject := False;
   VideoAlwaysOnTop := True;
@@ -1140,6 +1548,280 @@ end;
 
 //------------------------------------------------------------------------------
 
+// Fork: RS value of a target setting (mode 0 = value, 1 = at least a level).
+function RsTargetOf(Mode : Integer; Value : Double; Level : Integer) : Double;
+begin
+  if (Mode = 1) and (Level >= Low(RS_LEVEL_TARGETS)) and
+     (Level <= High(RS_LEVEL_TARGETS)) then
+    Result := RS_LEVEL_TARGETS[Level]
+  else
+    Result := Value;
+end;
+
+// Fork: reads a lengthening target from Section: the fork keys
+// (RsTargetMode / RsTargetValue / RsTargetLevel), or else Spirit's
+// SpaceKeyRSTargetIndex (0..3, read as a value). False when neither is
+// there (Mode / Value / Level are then left as they were).
+function ReadRsTargetKeys(IniFile : TCustomIniFile; const Section : String;
+  var Mode : Integer; var Value : Double; var Level : Integer) : Boolean;
+var Idx : Integer;
+begin
+  Result := True;
+  if IniFile.ValueExists(Section,'RsTargetMode') or IniFile.ValueExists(Section,'RsTargetValue') then
+  begin
+    Mode := IniFile.ReadInteger(Section,'RsTargetMode',Mode);
+    Value := StrToFloatDef(IniFile.ReadString(Section,'RsTargetValue',''),
+      Value, TFormatSettings.Invariant);
+    Level := IniFile.ReadInteger(Section,'RsTargetLevel',Level);
+  end
+  else if IniFile.ValueExists(Section,'SpaceKeyRSTargetIndex') then
+  begin
+    Idx := IniFile.ReadInteger(Section,'SpaceKeyRSTargetIndex',0);
+    if (Idx < 0) or (Idx > 3) then
+      Idx := 0;
+    Mode := 0;
+    Value := SPIRIT_RS_TARGETS[Idx];
+  end
+  else
+    Result := False;
+  if (Mode < 0) or (Mode > 1) then
+    Mode := 0;
+  if (Level < 0) or (Level > 3) then
+    Level := 0;
+  if (Value < 5) or (Value > 60) then
+    Value := 23;
+end;
+
+procedure WriteRsTargetKeys(IniFile : TCustomIniFile; const Section : String;
+  Mode : Integer; Value : Double; Level : Integer);
+begin
+  IniFile.WriteInteger(Section,'RsTargetMode',Mode);
+  IniFile.WriteString(Section,'RsTargetValue',FloatToStr(Value, TFormatSettings.Invariant));
+  IniFile.WriteInteger(Section,'RsTargetLevel',Level);
+end;
+
+// Fork: language code set in Section (key TargetLanguage), '' if none or
+// not a supported language.
+function ReadLanguageCode(IniFile : TCustomIniFile; const Section : String) : String;
+begin
+  Result := Trim(IniFile.ReadString(Section,'TargetLanguage',''));
+  if (Result = '') or not SameText(GetLanguageInfoByCode(Result).Code, Result) then
+    Result := ''
+  else
+    Result := UpperCase(Result);
+end;
+
+// Fork: reading speed the fixes aim for when lengthening a too fast
+// subtitle: the active preset's target if it sets one, else the app's.
+function TConfigObject.EffectiveRsTarget : Double;
+begin
+  if PresetHasRsTarget then
+    Result := PresetRsTarget
+  else
+    Result := RsTargetOf(RsTargetMode, RsTargetValue, RsTargetLevel);
+end;
+
+function TConfigObject.PresetRsTarget : Double;
+begin
+  Result := RsTargetOf(PresetRsTargetMode, PresetRsTargetValue, PresetRsTargetLevel);
+end;
+
+// Fork: the app settings and the active preset are kept apart. A preset
+// takes priority for what it sets, only while it is active; with no preset
+// (none chosen, "No active preset", a project without one) the app settings
+// apply, never what a preset loaded before left behind. Before (as in VSS,
+// Enhanced and Spirit) a preset overwrote the app settings, and what it set
+// stayed after it, also in the saved app settings.
+procedure CopyIniValues(Src, Dst : TCustomIniFile);
+var Secs, Keys : TStringList;
+    i, j : Integer;
+begin
+  Secs := TStringList.Create;
+  Keys := TStringList.Create;
+  try
+    Src.ReadSections(Secs);
+    for i := 0 to Secs.Count - 1 do
+    begin
+      Src.ReadSection(Secs[i], Keys);
+      for j := 0 to Keys.Count - 1 do
+        Dst.WriteString(Secs[i], Keys[j], Src.ReadString(Secs[i], Keys[j], ''));
+    end;
+  finally
+    Keys.Free;
+    Secs.Free;
+  end;
+end;
+
+// Back to the app settings: the settings the active preset changed get the
+// app's values again; the rest (changed meanwhile in Preferences, the
+// toolbar...) stays as it is.
+procedure TConfigObject.RestoreAppSettings;
+var Cur : TMemIniFile;
+begin
+  FreeAndNil(PresetKeys);
+  if not Assigned(PresetBase) then
+  begin
+    ClearActivePreset;
+    Exit;
+  end;
+  Cur := TMemIniFile.Create('');
+  try
+    SaveIni(Cur);
+    CopyIniValues(PresetBase, Cur);
+    Cur.EraseSection('ActivePreset');
+    LoadIni(Cur, False); // also forgets the active preset
+  finally
+    Cur.Free;
+    FreeAndNil(PresetBase);
+  end;
+end;
+
+// The app settings, then the preset on top. Remembers the app's value of
+// every setting the preset changes.
+procedure TConfigObject.ApplyPresetFile(const Path : WideString);
+var Before, After : TMemIniFile;
+    Preset : TIniFile;
+    Secs, Keys : TStringList;
+    i, j : Integer;
+begin
+  RestoreAppSettings;
+  Before := TMemIniFile.Create('');
+  After := TMemIniFile.Create('');
+  Preset := TIniFile.Create(Path);
+  Secs := TStringList.Create;
+  Keys := TStringList.Create;
+  try
+    SaveIni(Before);
+    LoadIni(Preset, True);
+    SaveIni(After);
+    PresetBase := TMemIniFile.Create('');
+    PresetKeys := TMemIniFile.Create('');
+    CopyIniValues(Preset, PresetKeys);
+    Before.ReadSections(Secs);
+    for i := 0 to Secs.Count - 1 do
+    begin
+      if SameText(Secs[i], 'ActivePreset') then
+        Continue;
+      Before.ReadSection(Secs[i], Keys);
+      for j := 0 to Keys.Count - 1 do
+        if Before.ReadString(Secs[i], Keys[j], '') <> After.ReadString(Secs[i], Keys[j], '') then
+          PresetBase.WriteString(Secs[i], Keys[j], Before.ReadString(Secs[i], Keys[j], ''));
+    end;
+  finally
+    Keys.Free;
+    Secs.Free;
+    Preset.Free;
+    After.Free;
+    Before.Free;
+  end;
+end;
+
+// The settings to save: the app's, not the active preset's.
+procedure TConfigObject.SaveAppSettings(IniFile : TCustomIniFile);
+begin
+  SaveIni(IniFile);
+  if Assigned(PresetBase) then
+    CopyIniValues(PresetBase, IniFile);
+end;
+
+// All the settings as they are now (to compare with them later).
+function TConfigObject.Snapshot : TMemIniFile;
+begin
+  Result := TMemIniFile.Create('');
+  SaveIni(Result);
+end;
+
+// A setting the active preset sets but changed since Before (in Preferences):
+// the user chose it, so it becomes the app's value (it is saved, and stays
+// when the preset is left).
+procedure TConfigObject.KeepChangesAsAppSettings(Before : TMemIniFile);
+var Now : TMemIniFile;
+    Secs, Keys : TStringList;
+    i, j : Integer;
+begin
+  if not Assigned(PresetBase) then
+    Exit;
+  Now := Snapshot;
+  Secs := TStringList.Create;
+  Keys := TStringList.Create;
+  try
+    PresetBase.ReadSections(Secs);
+    for i := 0 to Secs.Count - 1 do
+    begin
+      PresetBase.ReadSection(Secs[i], Keys);
+      for j := 0 to Keys.Count - 1 do
+        if Before.ReadString(Secs[i], Keys[j], '') <> Now.ReadString(Secs[i], Keys[j], '') then
+          PresetBase.DeleteKey(Secs[i], Keys[j]);
+    end;
+  finally
+    Keys.Free;
+    Secs.Free;
+    Now.Free;
+  end;
+end;
+
+function TConfigObject.PresetChangesSetting(const Section, Key : String) : Boolean;
+begin
+  Result := Assigned(PresetBase) and PresetBase.ValueExists(Section, Key);
+end;
+
+function TConfigObject.PresetSetsSetting(const Section, Key : String) : Boolean;
+begin
+  Result := Assigned(PresetKeys) and PresetKeys.ValueExists(Section, Key);
+end;
+
+// Fork: new app values for settings the active preset sets (the "Spirit /
+// VSS 2 / Enhanced..." button of Preferences). The preset's values stay in
+// use; these are saved and come back when the preset is left.
+procedure TConfigObject.SetAppValues(Ini : TCustomIniFile);
+var Secs, Keys : TStringList;
+    i, j : Integer;
+begin
+  if not Assigned(PresetBase) then
+    Exit;
+  Secs := TStringList.Create;
+  Keys := TStringList.Create;
+  try
+    Ini.ReadSections(Secs);
+    for i := 0 to Secs.Count - 1 do
+    begin
+      Ini.ReadSection(Secs[i], Keys);
+      for j := 0 to Keys.Count - 1 do
+        if PresetSetsSetting(Secs[i], Keys[j]) then
+          PresetBase.WriteString(Secs[i], Keys[j], Ini.ReadString(Secs[i], Keys[j], ''));
+    end;
+  finally
+    Keys.Free;
+    Secs.Free;
+  end;
+end;
+
+procedure TConfigObject.ClearActivePreset;
+begin
+  PresetFile := '';
+  PresetLanguage := '';
+  PresetDictionary := '';
+  PresetHasRsTarget := False;
+  PresetRsTargetMode := 0;
+  PresetRsTargetValue := 23;
+  PresetRsTargetLevel := 0;
+end;
+
+// Fork: closest Spirit target index (0..3), kept for Spirit's plugins and
+// written as [Misc] SpaceKeyRSTargetIndex so old Spirit builds still read it.
+function TConfigObject.NearestSpiritRsTargetIndex : Integer;
+var i : Integer;
+    Target : Double;
+begin
+  Target := EffectiveRsTarget;
+  Result := 0;
+  for i := 1 to High(SPIRIT_RS_TARGETS) do
+    if Abs(SPIRIT_RS_TARGETS[i] - Target) < Abs(SPIRIT_RS_TARGETS[Result] - Target) then
+      Result := i;
+end;
+
+//------------------------------------------------------------------------------
+
 procedure TConfigObject.SetDefaultHotKeys(ActionList : TTntActionList);
 var i : integer;
     Action : TTntAction;
@@ -1170,7 +1852,7 @@ end;
 
 //------------------------------------------------------------------------------
 
-procedure TConfigObject.SaveIni(IniFile : TIniFile);
+procedure TConfigObject.SaveIni(IniFile : TCustomIniFile);
 var i, j : integer;
     HLID : THotkeyListItemData;
     JSPluginInfo : TJSPluginInfo;
@@ -1182,6 +1864,9 @@ begin
   IniFile.WriteBool('Misc','EnableToggleCreation',EnableToggleCreation);
   IniFile.WriteBool('Misc','SpaceKeyModifyTiming',SpaceKeyModifyTiming);
   IniFile.WriteInteger('Misc','SpaceKeyCPSTarget',SpaceKeyCPSTarget);
+  WriteRsTargetKeys(IniFile,'Misc',RsTargetMode,RsTargetValue,RsTargetLevel);
+  // Spirit key, so an exported preset still sets a close target there.
+  IniFile.WriteInteger('Misc','SpaceKeyRSTargetIndex',NearestSpiritRsTargetIndex);
   IniFile.WriteInteger('Misc','SpaceKeyMinimalDuration',SpaceKeyMinimalDuration);
   IniFile.WriteBool('Misc','EnableMouseAntiOverlapping',EnableMouseAntiOverlapping);
   IniFile.WriteBool('Misc','EnableMouseSnapping',EnableMouseSnapping);
@@ -1214,11 +1899,28 @@ begin
   IniFile.WriteString('Misc','LavPreferredLanguages',LavPreferredLanguages);
   IniFile.WriteBool('Misc','ForceRegisteredCodecs',ForceRegisteredCodecs);
   IniFile.WriteBool('Misc','CheckUpdates',CheckUpdates);
+  IniFile.WriteBool('Misc','DebugLog',DebugLog);
   IniFile.WriteBool('Misc','OnLineSearchDict1',OnLineSearchDict1);
   IniFile.WriteString('Misc','WordReferenceLanguage',WordReferenceLanguage);
   IniFile.WriteString('Misc','ClaudeAPIKey',ClaudeAPIKey);
   IniFile.WriteString('Misc','ChatGPTAPIKey',ChatGPTAPIKey);
   IniFile.WriteString('Misc','GeminiAPIKey',GeminiAPIKey);
+  IniFile.WriteString('AI','ClaudeCodePath',AIClaudeCodePath);
+  IniFile.WriteString('AI','ClaudeCodeModel',AIClaudeCodeModel);
+  IniFile.WriteString('AI','ClaudeCodeEffort',AIClaudeCodeEffort);
+  IniFile.WriteString('AI','CodexPath',AICodexPath);
+  IniFile.WriteString('AI','CodexModel',AICodexModel);
+  IniFile.WriteString('AI','CodexEffort',AICodexEffort);
+  IniFile.WriteInteger('AI','Provider',AIProvider);
+  IniFile.WriteBool('AI','PanelVisible',AIPanelVisible);
+  IniFile.WriteInteger('AI','PanelWidth',AIPanelWidth);
+  IniFile.WriteBool('AI','WebsiteTab',AIWebsiteTab);
+  IniFile.WriteString('AI','ClaudeAPIModel',AIClaudeAPIModel);
+  IniFile.WriteString('AI','ChatGPTAPIModel',AIChatGPTAPIModel);
+  IniFile.WriteString('AI','GeminiAPIModel',AIGeminiAPIModel);
+  IniFile.WriteString('AI','ServerURL',AIServerURL);
+  IniFile.WriteString('AI','ServerModel',AIServerModel);
+  IniFile.WriteString('AI','ServerKey',AIServerKey);
   IniFile.WriteBool('Misc','OnLineSearchDict3',OnLineSearchDict3);
   IniFile.WriteBool('Misc','OnLineSearchDict5',OnLineSearchDict5);
   IniFile.WriteBool('Misc','OnLineSearchDict6',OnLineSearchDict6);
@@ -1227,6 +1929,19 @@ begin
   IniFile.WriteString('Misc','TextColorCustomColors',TextColorCustomColors);
   IniFile.WriteInteger('Misc','TranslationAlternativesCount',TranslationAlternativesCount);
   IniFile.WriteString('Misc','TargetLanguage',TargetLanguage);
+  // Fork: active preset
+  IniFile.EraseSection('ActivePreset');
+  if PresetFile <> '' then
+  begin
+    IniFile.WriteString('ActivePreset','File',PresetFile);
+    if PresetLanguage <> '' then
+      IniFile.WriteString('ActivePreset','TargetLanguage',PresetLanguage);
+    if PresetDictionary <> '' then
+      IniFile.WriteString('ActivePreset','Dictionary',PresetDictionary);
+    if PresetHasRsTarget then
+      WriteRsTargetKeys(IniFile,'ActivePreset',PresetRsTargetMode,
+        PresetRsTargetValue,PresetRsTargetLevel);
+  end;
   IniFile.WriteString('Misc','LinkDictionaries',LinkDictionaries);
   IniFile.WriteString('Misc','CustomText',CustomText);
   IniFile.WriteBool('Misc','SplitDivideLines',SplitDivideLines);
@@ -1318,6 +2033,11 @@ begin
   IniFile.WriteInteger('WAVDisplay', 'SceneChangeStartOffset', SceneChangeStartOffset);
   IniFile.WriteInteger('WAVDisplay', 'SceneChangeStopOffset', SceneChangeStopOffset);
   IniFile.WriteInteger('WAVDisplay', 'SceneChangeFilterOffset', SceneChangeFilterOffset);
+  IniFile.WriteInteger('SceneDetection', 'Method', SceneDetectMethod);
+  IniFile.WriteString('SceneDetection', 'FfmpegThreshold',
+    FormatFloat('0.00', SceneFfmpegThreshold, TFormatSettings.Invariant));
+  IniFile.WriteString('SceneDetection', 'FindMinScore',
+    FormatFloat('0.00', SceneFindMinScore, TFormatSettings.Invariant));
   IniFile.WriteBool('WAVDisplay', 'ShowTextInWAVDisplay', ShowTextInWAVDisplay);
   IniFile.WriteBool('WAVDisplay', 'ShowSpecialTagSubs', ShowSpecialTagSubs);
   IniFile.WriteBool('WAVDisplay', 'SwapSubVO', SwapSubVO);
@@ -1352,7 +2072,7 @@ end;
 
 //------------------------------------------------------------------------------
 
-procedure TConfigObject.LoadIni(IniFile : TIniFile; IsPresets : Boolean);
+procedure TConfigObject.LoadIni(IniFile : TCustomIniFile; IsPresets : Boolean);
 var i, j, IntValue : integer;
     HLID : THotkeyListItemData;
     JSPluginInfo : TJSPluginInfo;
@@ -1365,6 +2085,32 @@ begin
   EnableToggleCreation := IniFile.ReadBool('Misc','EnableToggleCreation',EnableToggleCreation);
   SpaceKeyModifyTiming := IniFile.ReadBool('Misc','SpaceKeyModifyTiming',SpaceKeyModifyTiming);
   SpaceKeyCPSTarget := IniFile.ReadInteger('Misc','SpaceKeyCPSTarget',SpaceKeyCPSTarget);
+  // Fork: lengthening target and language. A preset sets the active
+  // preset's values (they take priority over the app settings, which stay
+  // as they are); a preset without them leaves the app settings in charge.
+  // Old Spirit presets: [Misc] SpaceKeyRSTargetIndex, read as a value.
+  if IsPresets then
+  begin
+    ClearActivePreset;
+    PresetFile := ExtractFileName(IniFile.FileName);
+    PresetHasRsTarget := ReadRsTargetKeys(IniFile,'Misc',PresetRsTargetMode,
+      PresetRsTargetValue,PresetRsTargetLevel);
+    PresetLanguage := ReadLanguageCode(IniFile,'Misc');
+    PresetDictionary := IniFile.ReadString('General','Dictionary','');
+  end
+  else
+  begin
+    ReadRsTargetKeys(IniFile,'Misc',RsTargetMode,RsTargetValue,RsTargetLevel);
+    ClearActivePreset;
+    PresetFile := IniFile.ReadString('ActivePreset','File','');
+    if PresetFile <> '' then
+    begin
+      PresetHasRsTarget := ReadRsTargetKeys(IniFile,'ActivePreset',PresetRsTargetMode,
+        PresetRsTargetValue,PresetRsTargetLevel);
+      PresetLanguage := ReadLanguageCode(IniFile,'ActivePreset');
+      PresetDictionary := IniFile.ReadString('ActivePreset','Dictionary','');
+    end;
+  end;
   SpaceKeyMinimalDuration := IniFile.ReadInteger('Misc','SpaceKeyMinimalDuration',SpaceKeyMinimalDuration);
   EnableMouseAntiOverlapping := IniFile.ReadBool('Misc','EnableMouseAntiOverlapping',EnableMouseAntiOverlapping);
   EnableMouseSnapping := IniFile.ReadBool('Misc','EnableMouseSnapping',EnableMouseSnapping);
@@ -1399,11 +2145,28 @@ begin
   ForceRegisteredCodecs := IniFile.ReadBool('Misc','ForceRegisteredCodecs',ForceRegisteredCodecs);
   if LocalLavCodecInstalled = False then ForceRegisteredCodecs := True;
   CheckUpdates := IniFile.ReadBool('Misc','CheckUpdates',CheckUpdates);
+  DebugLog := IniFile.ReadBool('Misc','DebugLog',DebugLog);
   OnLineSearchDict1 := IniFile.ReadBool('Misc','OnLineSearchDict1',OnLineSearchDict1);
   WordReferenceLanguage := IniFile.ReadString('Misc','WordReferenceLanguage',WordReferenceLanguage);
   ClaudeAPIKey := IniFile.ReadString('Misc','ClaudeAPIKey',ClaudeAPIKey);
   ChatGPTAPIKey := IniFile.ReadString('Misc','ChatGPTAPIKey',ChatGPTAPIKey);
   GeminiAPIKey := IniFile.ReadString('Misc','GeminiAPIKey',GeminiAPIKey);
+  AIClaudeCodePath := IniFile.ReadString('AI','ClaudeCodePath',AIClaudeCodePath);
+  AIClaudeCodeModel := IniFile.ReadString('AI','ClaudeCodeModel',AIClaudeCodeModel);
+  AIClaudeCodeEffort := IniFile.ReadString('AI','ClaudeCodeEffort',AIClaudeCodeEffort);
+  AICodexPath := IniFile.ReadString('AI','CodexPath',AICodexPath);
+  AICodexModel := IniFile.ReadString('AI','CodexModel',AICodexModel);
+  AICodexEffort := IniFile.ReadString('AI','CodexEffort',AICodexEffort);
+  AIProvider := IniFile.ReadInteger('AI','Provider',AIProvider);
+  AIPanelVisible := IniFile.ReadBool('AI','PanelVisible',AIPanelVisible);
+  AIPanelWidth := IniFile.ReadInteger('AI','PanelWidth',AIPanelWidth);
+  AIWebsiteTab := IniFile.ReadBool('AI','WebsiteTab',AIWebsiteTab);
+  AIClaudeAPIModel := IniFile.ReadString('AI','ClaudeAPIModel',AIClaudeAPIModel);
+  AIChatGPTAPIModel := IniFile.ReadString('AI','ChatGPTAPIModel',AIChatGPTAPIModel);
+  AIGeminiAPIModel := IniFile.ReadString('AI','GeminiAPIModel',AIGeminiAPIModel);
+  AIServerURL := IniFile.ReadString('AI','ServerURL',AIServerURL);
+  AIServerModel := IniFile.ReadString('AI','ServerModel',AIServerModel);
+  AIServerKey := IniFile.ReadString('AI','ServerKey',AIServerKey);
   OnLineSearchDict3 := IniFile.ReadBool('Misc','OnLineSearchDict3',OnLineSearchDict3);
   OnLineSearchDict5 := IniFile.ReadBool('Misc','OnLineSearchDict5',OnLineSearchDict5);
   OnLineSearchDict6 := IniFile.ReadBool('Misc','OnLineSearchDict6',OnLineSearchDict6);
@@ -1413,9 +2176,14 @@ begin
   TranslationAlternativesCount := IniFile.ReadInteger('Misc','TranslationAlternativesCount',TranslationAlternativesCount);
   if (TranslationAlternativesCount < 1) or (TranslationAlternativesCount > 5) then
     TranslationAlternativesCount := 3;
-  TargetLanguage := IniFile.ReadString('Misc','TargetLanguage',TargetLanguage);
-  if SameText(GetLanguageInfoByCode(TargetLanguage).Code, TargetLanguage) = False then
-    TargetLanguage := 'EL'; // unrecognized code (e.g. corrupted ini) -- fall back
+  // Fork: a preset's language goes to the active preset (see above); the
+  // app setting is only read from the app ini.
+  if not IsPresets then
+  begin
+    TargetLanguage := IniFile.ReadString('Misc','TargetLanguage',TargetLanguage);
+    if SameText(GetLanguageInfoByCode(TargetLanguage).Code, TargetLanguage) = False then
+      TargetLanguage := 'EL'; // unrecognized code (e.g. corrupted ini) -- fall back
+  end;
   LinkDictionaries := IniFile.ReadString('Misc','LinkDictionaries',LinkDictionaries);
   CustomText := IniFile.ReadString('Misc','CustomText',CustomText);
   SplitDivideLines := IniFile.ReadBool('Misc','SplitDivideLines',SplitDivideLines);
@@ -1549,6 +2317,13 @@ begin
   SceneChangeStartOffset := IniFile.ReadInteger('WAVDisplay','SceneChangeStartOffset',SceneChangeStartOffset);
   SceneChangeStopOffset := IniFile.ReadInteger('WAVDisplay','SceneChangeStopOffset',SceneChangeStopOffset);
   SceneChangeFilterOffset := IniFile.ReadInteger('WAVDisplay','SceneChangeFilterOffset',SceneChangeFilterOffset);
+  SceneDetectMethod := IniFile.ReadInteger('SceneDetection', 'Method', SceneDetectMethod);
+  if (SceneDetectMethod < 0) or (SceneDetectMethod > 1) then
+    SceneDetectMethod := 0;
+  SceneFfmpegThreshold := ParseFloatRange(IniFile.ReadString('SceneDetection',
+    'FfmpegThreshold', ''), SceneFfmpegThreshold, 0.01, 1);
+  SceneFindMinScore := ParseFloatRange(IniFile.ReadString('SceneDetection',
+    'FindMinScore', ''), SceneFindMinScore, 0, 1);
   ShowTextInWAVDisplay := IniFile.ReadBool('WAVDisplay', 'ShowTextInWAVDisplay', ShowTextInWAVDisplay);
   ShowSpecialTagSubs := IniFile.ReadBool('WAVDisplay', 'ShowSpecialTagSubs', ShowSpecialTagSubs);
   SwapSubVO := IniFile.ReadBool('WAVDisplay', 'SwapSubVO', SwapSubVO);
@@ -1575,7 +2350,7 @@ begin
 
   // Mod String
   ModString := IniFile.ReadString('Misc','ModString',ModString);
-  if ModString > '' then ApplicationName := 'VisualSubSync ' + ModString;
+  if ModString > '' then ApplicationName := 'VisualSubSync_Baguette ' + ModString;
   // FIX: removed the {$IFDEF enhanced} block that unconditionally forced
   // ApplicationName to 'VisualSubSync Enhanced' on every settings load.
   // This silently overrode the project's own branding decision (plain
@@ -1585,7 +2360,9 @@ begin
   // but this line then quietly replaced it. ApplicationName now simply
   // keeps whatever it already was (GlobalUnit.pas's 'VisualSubSync'
   // default, or the ModString override above if the user has set one).
-  {$ifdef DEBUG}ApplicationName := ApplicationName + ' [DEBUG VERSION]';{$endif}
+  // FIX (fork): added once only (settings are loaded again by Preferences).
+  {$ifdef DEBUG}if Pos(' [DEBUG VERSION]', ApplicationName) = 0 then
+    ApplicationName := ApplicationName + ' [DEBUG VERSION]';{$endif}
 end;
 
 // =============================================================================
@@ -1628,6 +2405,8 @@ var i : integer;
     ListItem : TTntListItem;
     JSPluginInfoSrc, JSPluginInfoDst  : TJSPluginInfo;
 begin
+  FConfig := Config;
+  HabitAppValues.Clear;
   // Target language -- drives AI prompt wording and ANSI codepage detection
   cbbTargetLanguage.Items.Clear;
   for i := 0 to SUPPORTED_LANGUAGES_COUNT - 1 do
@@ -1639,6 +2418,15 @@ begin
       cbbTargetLanguage.ItemIndex := i;
       Break;
     end;
+  // Fork: order = active preset, then project, then this setting.
+  if Config.PresetLanguage <> '' then
+    lblTargetLanguageNote.Caption := 'The active preset (' + Config.PresetFile +
+      ') sets ' + GetLanguageInfoByCode(Config.PresetLanguage).NameEnglish +
+      '. It is used instead of the project''s language and of this setting.'
+  else
+    lblTargetLanguageNote.Caption := 'Used when neither the active preset ' +
+      'nor the project (Project properties) sets a language. The language ' +
+      'also turns on the Greek and Italian only checks.';
 
   // Misc
   chkSwapSubList.Checked := Config.SwapSubtitlesList;
@@ -1648,6 +2436,26 @@ begin
   chkEnableMouseSnapping.Checked := Config.EnableMouseSnapping;
   chkSpaceKeyModifyTiming.Checked := Config.SpaceKeyModifyTiming;
   UpDownCPSTarget.Position := Config.SpaceKeyCPSTarget;
+  // Fork: lengthening target
+  edRsCustom.Text := FloatToStr(Config.RsTargetValue);
+  cbRsLevel.ItemIndex := Config.RsTargetLevel;
+  if Config.RsTargetMode = 1 then
+    rbRsLevel.Checked := True
+  else if Abs(Config.RsTargetValue - 23) < 0.001 then
+    rbRsVss2.Checked := True
+  else if Abs(Config.RsTargetValue - 20) < 0.001 then
+    rbRsSpirit.Checked := True
+  else
+    rbRsCustom.Checked := True;
+  if Config.PresetHasRsTarget then
+    lblRsPresetNote.Caption := 'The active preset (' + Config.PresetFile +
+      ') sets RS ' + FormatFloat('0.##', Config.PresetRsTarget) +
+      '. It is used instead of this setting ("No active preset" in the Presets menu to go back to it).'
+  else if Config.PresetFile <> '' then
+    lblRsPresetNote.Caption := 'The active preset (' + Config.PresetFile +
+      ') does not set a target: this setting is used.'
+  else
+    lblRsPresetNote.Caption := '';
   UpDownMinimalDuration.Position := Config.SpaceKeyMinimalDuration;
   UpDownBlankBetweenSub.Position := Config.SpaceKeyBlankBetweenSubtitles;
   UpDownMaximumDuration.Position := Config.MaximumSubtitleDuration;
@@ -1722,6 +2530,7 @@ begin
     ChkForceRegisteredCodecs.Enabled := False;
    end;
   ChkUpdates.Checked := Config.CheckUpdates;
+  chkDebugLog.Checked := Config.DebugLog;
   {$IFDEF enhanced}
   if IsUniversalAppEnviroment = true then
   begin
@@ -1737,6 +2546,23 @@ begin
   editClaudeAPIKey.Text := Config.ClaudeAPIKey;
   editChatGPTAPIKey.Text := Config.ChatGPTAPIKey;
   editGeminiAPIKey.Text := Config.GeminiAPIKey;
+  edAIClaudePath.Text := Config.AIClaudeCodePath;
+  cbAIClaudeModel.Text := Config.AIClaudeCodeModel;
+  cbAIClaudeEffort.ItemIndex := Max(0, cbAIClaudeEffort.Items.IndexOf(Config.AIClaudeCodeEffort));
+  edAICodexPath.Text := Config.AICodexPath;
+  cbAICodexModel.Text := Config.AICodexModel;
+  cbAICodexEffort.ItemIndex := Max(0, cbAICodexEffort.Items.IndexOf(Config.AICodexEffort));
+  if (Config.AIProvider >= 0) and (Config.AIProvider < cbAIProvider.Items.Count) then
+    cbAIProvider.ItemIndex := Config.AIProvider
+  else
+    cbAIProvider.ItemIndex := 3;
+  chkAIWebsiteTab.Checked := Config.AIWebsiteTab;
+  cbAIClaudeAPIModel.Text := Config.AIClaudeAPIModel;
+  cbAIChatGPTAPIModel.Text := Config.AIChatGPTAPIModel;
+  cbAIGeminiAPIModel.Text := Config.AIGeminiAPIModel;
+  edAIServerURL.Text := Config.AIServerURL;
+  edAIServerModel.Text := Config.AIServerModel;
+  edAIServerKey.Text := Config.AIServerKey;
   cbbTranslationAlternativesCount.ItemIndex := cbbTranslationAlternativesCount.Items.IndexOf(IntToStr(Config.TranslationAlternativesCount));
   if cbbTranslationAlternativesCount.ItemIndex < 0 then
     cbbTranslationAlternativesCount.ItemIndex := 2; // '3', matches TConfigObject.SetDefault
@@ -1785,15 +2611,22 @@ begin
   begin
     // We do a local copy
     JSPluginInfoSrc := Config.ListJSPlugin[i];
+    // Fork: VSS 2 checks already covered by a Spirit check are not listed
+    if IsHiddenDuplicatePlugin(JSPluginInfoSrc.Filename) then
+      Continue;
     JSPluginInfoDst := TJSPluginInfo.Create;
     JSPluginInfoDst.Assign(JSPluginInfoSrc);
-    ListErrorChecking.AddItem(JSPluginInfoDst.Name, JSPluginInfoDst);
+    ListErrorChecking.AddItem(JSPluginInfoDst.Name +
+      PluginOriginTag(JSPluginInfoDst.Filename), JSPluginInfoDst);
   end;
   ListErrorChecking.Sorted := False;
+  GroupLanguageChecks;
   // Do the checking now cause sorting would have messed up the order 
   for i:=0 to ListErrorChecking.Items.Count-1 do
   begin
     JSPluginInfoSrc := TJSPluginInfo(ListErrorChecking.Items.Objects[i]);
+    if not Assigned(JSPluginInfoSrc) then
+      Continue; // Fork: a heading
     ListErrorChecking.Checked[i] := JSPluginInfoSrc.Enabled;
     // FIX: grey out Italian-only (ITASA) plugins when the target language
     // is not Italian - they are skipped at run time anyway (main.pas).
@@ -1801,10 +2634,14 @@ begin
     ListErrorChecking.ItemEnabled[i] :=
       MainForm.IsPluginAllowedForProject(JSPluginInfoSrc.Filename);
   end;
+  UpdateLanguageLocks;
+  ListPluginParam.OnPaintText := ListPluginParamPaintText;
   // Select the first item
   if (ListErrorChecking.Items.Count > 0) then
   begin
     ListErrorChecking.ItemIndex := 0;
+    if ListErrorChecking.Header[0] and (ListErrorChecking.Items.Count > 1) then
+      ListErrorChecking.ItemIndex := 1;
     ListErrorCheckingClick(nil);
   end;
 
@@ -1856,6 +2693,10 @@ begin
   UpDownSCStart.Position := Config.SceneChangeStartOffset;
   UpDownSCStop.Position := Config.SceneChangeStopOffset;
   UpDownSCFilter.Position := Config.SceneChangeFilterOffset;
+  rbSCFfmpeg.Checked := Config.SceneDetectMethod = 0;
+  rbSCScenecut.Checked := Config.SceneDetectMethod = 1;
+  edSCThreshold.Text := FormatFloat('0.00', Config.SceneFfmpegThreshold);
+  edSCFindMinScore.Text := FormatFloat('0.00', Config.SceneFindMinScore);
   chkShowTextInWAVDisplay.Checked := Config.ShowTextInWAVDisplay;
   chkShowSpecialTagSubs.Checked := Config.ShowSpecialTagSubs;
   chkSwapSubVO.Checked := Config.SwapSubVO;
@@ -1881,6 +2722,25 @@ end;
 
 //------------------------------------------------------------------------------
 
+// Fork: "0.1" or "0,1" between Min and Max, else Default.
+function ParseFloatRange(const Text : string; Default, Min, Max : Double) : Double;
+begin
+  Result := StrToFloatDef(StringReplace(Trim(Text), ',', '.', []), -1,
+    TFormatSettings.Invariant);
+  if (Trim(Text) = '') or (Result < Min) or (Result > Max) then
+    Result := Default;
+end;
+
+// Fork: lengthening target. Accepts "23", "22.5" or "22,5"; outside RS 5..60
+// keeps the previous value.
+function ParseRsTarget(const Text : string; Default : Double) : Double;
+begin
+  Result := StrToFloatDef(StringReplace(Trim(Text), ',', '.', []), -1,
+    TFormatSettings.Invariant);
+  if (Result < 5) or (Result > 60) then
+    Result := Default;
+end;
+
 procedure TPreferencesForm.SaveConfig(Config : TConfigObject);
 var i : integer;
     HLID : THotkeyListItemData;
@@ -1898,6 +2758,21 @@ begin
   Config.EnableMouseSnapping := chkEnableMouseSnapping.Checked;
   Config.SpaceKeyModifyTiming := chkSpaceKeyModifyTiming.Checked;
   Config.SpaceKeyCPSTarget := UpDownCPSTarget.Position;
+  // Fork: lengthening target
+  Config.RsTargetLevel := cbRsLevel.ItemIndex;
+  if Config.RsTargetLevel < 0 then Config.RsTargetLevel := 0;
+  if rbRsLevel.Checked then
+    Config.RsTargetMode := 1
+  else
+  begin
+    Config.RsTargetMode := 0;
+    if rbRsVss2.Checked then
+      Config.RsTargetValue := 23
+    else if rbRsSpirit.Checked then
+      Config.RsTargetValue := 20
+    else
+      Config.RsTargetValue := ParseRsTarget(edRsCustom.Text, Config.RsTargetValue);
+  end;
   Config.SpaceKeyMinimalDuration := UpDownMinimalDuration.Position;
   Config.SpaceKeyBlankBetweenSubtitles := UpDownBlankBetweenSub.Position;
   Config.MaximumSubtitleDuration := UpDownMaximumDuration.Position;
@@ -1943,11 +2818,33 @@ begin
   Config.LavPreferredLanguages := EditLavPreferredLanguages.Text;
   Config.ForceRegisteredCodecs := ChkForceRegisteredCodecs.Checked;
   Config.CheckUpdates := ChkUpdates.Checked;
+  Config.DebugLog := chkDebugLog.Checked;
   Config.OnLineSearchDict1 := ChkOnLineSearchDict1.Checked;
   Config.WordReferenceLanguage := cbbWordReferenceLanguage.Text;
   Config.ClaudeAPIKey := editClaudeAPIKey.Text;
   Config.ChatGPTAPIKey := editChatGPTAPIKey.Text;
   Config.GeminiAPIKey := editGeminiAPIKey.Text;
+  Config.AIClaudeCodePath := Trim(edAIClaudePath.Text);
+  Config.AIClaudeCodeModel := Trim(cbAIClaudeModel.Text);
+  if cbAIClaudeEffort.ItemIndex > 0 then
+    Config.AIClaudeCodeEffort := cbAIClaudeEffort.Text
+  else
+    Config.AIClaudeCodeEffort := '';
+  Config.AICodexPath := Trim(edAICodexPath.Text);
+  Config.AICodexModel := Trim(cbAICodexModel.Text);
+  if cbAICodexEffort.ItemIndex > 0 then
+    Config.AICodexEffort := cbAICodexEffort.Text
+  else
+    Config.AICodexEffort := '';
+  if cbAIProvider.ItemIndex >= 0 then
+    Config.AIProvider := cbAIProvider.ItemIndex;
+  Config.AIWebsiteTab := chkAIWebsiteTab.Checked;
+  Config.AIClaudeAPIModel := Trim(cbAIClaudeAPIModel.Text);
+  Config.AIChatGPTAPIModel := Trim(cbAIChatGPTAPIModel.Text);
+  Config.AIGeminiAPIModel := Trim(cbAIGeminiAPIModel.Text);
+  Config.AIServerURL := Trim(edAIServerURL.Text);
+  Config.AIServerModel := Trim(edAIServerModel.Text);
+  Config.AIServerKey := Trim(edAIServerKey.Text);
   if cbbTranslationAlternativesCount.ItemIndex >= 0 then
     Config.TranslationAlternativesCount := StrToIntDef(cbbTranslationAlternativesCount.Text, 3);
   //if not(lowercase(MainForm.ConfigObject.ModString) = 'for Italiansubs') then
@@ -1972,8 +2869,13 @@ begin
   for i:=0 to ListErrorChecking.Items.Count-1 do
   begin
     JSPluginInfoSrc := TJSPluginInfo(ListErrorChecking.Items.Objects[i]);
-    JSPluginInfoDst := Config.ListJSPlugin[i];
-    JSPluginInfoDst.Assign(JSPluginInfoSrc);
+    if not Assigned(JSPluginInfoSrc) then
+      Continue; // Fork: a heading
+    // Fork: matched by name (the list is sorted and skips hidden checks,
+    // so its order is not the config's)
+    JSPluginInfoDst := Config.GetJSPluginInfoByName(JSPluginInfoSrc.Name);
+    if Assigned(JSPluginInfoDst) then
+      JSPluginInfoDst.Assign(JSPluginInfoSrc);
   end;
 
   // Hotkeys
@@ -2011,6 +2913,14 @@ begin
   Config.SceneChangeStartOffset := UpDownSCStart.Position;
   Config.SceneChangeStopOffset := UpDownSCStop.Position;
   Config.SceneChangeFilterOffset := UpDownSCFilter.Position;
+  if rbSCScenecut.Checked then
+    Config.SceneDetectMethod := 1
+  else
+    Config.SceneDetectMethod := 0;
+  Config.SceneFfmpegThreshold := ParseFloatRange(edSCThreshold.Text,
+    Config.SceneFfmpegThreshold, 0.01, 1);
+  Config.SceneFindMinScore := ParseFloatRange(edSCFindMinScore.Text,
+    Config.SceneFindMinScore, 0, 1);
   Config.ShowTextInWAVDisplay := chkShowTextInWAVDisplay.Checked;
   Config.ShowSpecialTagSubs := chkShowSpecialTagSubs.Checked;
   Config.SwapSubVO := chkSwapSubVO.Checked;
@@ -2068,14 +2978,30 @@ var i : Integer;
     paramData : PParamData;
     pNode : PVirtualNode;
 begin
+  if (ListErrorChecking.ItemIndex <> -1) and
+    not Assigned(ListErrorChecking.Items.Objects[ListErrorChecking.ItemIndex]) then
+  begin
+    // Fork: a heading
+    ListPluginParam.Clear;
+    lbErrorDescription.Caption := '';
+    Exit;
+  end;
   if ListErrorChecking.ItemIndex <> -1 then
   begin
     JSPluginInfo := TJSPluginInfo(ListErrorChecking.Items.Objects[ListErrorChecking.ItemIndex]);
     ShapeErrorColor.Brush.Color := JSPluginInfo.Color;
     lbErrorDescription.Caption := JSPluginInfo.Description;
+    // Fork: Typography and Line on Italian and Greek projects with the
+    // checks of the language.
+    if SameText(JSPluginInfo.Name, 'Typography') and PrefsTypoBlocked then
+      lbErrorDescription.Caption := LangTypographyNote(MainForm.TargetLanguageCode) +
+        lbErrorDescription.Caption
+    else if SameText(JSPluginInfo.Name, 'Line') and (PrefsLineRiga > 0) then
+      lbErrorDescription.Caption := LangLineNote(MainForm.TargetLanguageCode, PrefsLineRiga) +
+        lbErrorDescription.Caption
     // FIX: explain why an Italian-only (ITASA) plugin is greyed out
-    if not MainForm.IsPluginAllowedForProject(JSPluginInfo.Filename) then
-      lbErrorDescription.Caption := '(Italian projects only) ' +
+    else if not MainForm.IsPluginAllowedForProject(JSPluginInfo.Filename) then
+      lbErrorDescription.Caption := LanguageOnlyPluginNote(JSPluginInfo.Filename) +
         lbErrorDescription.Caption;
     ListPluginParam.Clear;
     for i:=0 to JSPluginInfo.ParamList.Count-1 do
@@ -2098,11 +3024,140 @@ end;
 procedure TPreferencesForm.ListErrorCheckingClickCheck(Sender: TObject);
 var JSPluginInfo : TJSPluginInfo;
 begin
-  if ListErrorChecking.ItemIndex <> -1 then
+  if (ListErrorChecking.ItemIndex <> -1) and
+    Assigned(ListErrorChecking.Items.Objects[ListErrorChecking.ItemIndex]) then
   begin
     JSPluginInfo := TJSPluginInfo(ListErrorChecking.Items.Objects[ListErrorChecking.ItemIndex]);
     JSPluginInfo.Enabled := ListErrorChecking.Checked[ListErrorChecking.ItemIndex];
+    // Fork: a check of the language ticked or unticked changes Typography
+    // and Line.
+    UpdateLanguageLocks;
   end;
+end;
+
+// Fork: the Prefs' copy of a check.
+function TPreferencesForm.ListInfo(const Name : string) : TJSPluginInfo;
+var i : Integer;
+begin
+  Result := nil;
+  for i := 0 to ListErrorChecking.Items.Count - 1 do
+    if Assigned(ListErrorChecking.Items.Objects[i]) and
+      SameText(TJSPluginInfo(ListErrorChecking.Items.Objects[i]).Name, Name) then
+      Exit(TJSPluginInfo(ListErrorChecking.Items.Objects[i]));
+end;
+
+// Fork: Italian project and ITASA - Common errors ticked here, or Greek
+// project and the Greek check: Typography does not run (see TMainForm.
+// LangBlocksTypography). Its tick is kept, for the other languages.
+function TPreferencesForm.PrefsTypoBlocked : Boolean;
+var Info : TJSPluginInfo;
+begin
+  Result := False;
+  if LangTypographyBlocker(MainForm.TargetLanguageCode) = '' then
+    Exit;
+  Info := ListInfo(LangTypographyBlocker(MainForm.TargetLanguageCode));
+  Result := Assigned(Info) and Info.Enabled;
+end;
+
+// Fork: Italian project and ITASA - Row splitter ticked here, or Greek
+// project and the Greek check with its line length: that maximum per line,
+// which Line follows. Else 0.
+function TPreferencesForm.PrefsLineRiga : Integer;
+var Info : TJSPluginInfo;
+    i : Integer;
+    Leader, MaxParam, SwitchParam : string;
+    P : PJSPluginParam;
+begin
+  Result := 0;
+  Leader := LangLineLeader(MainForm.TargetLanguageCode, MaxParam, SwitchParam);
+  if Leader = '' then
+    Exit;
+  Info := ListInfo(Leader);
+  if not (Assigned(Info) and Info.Enabled) then
+    Exit;
+  for i := 0 to Info.ParamList.Count - 1 do
+  begin
+    P := PJSPluginParam(Info.ParamList[i]);
+    if (SwitchParam <> '') and SameText(P.Name, SwitchParam) and
+      (StrToIntDef(GetParamValueAsWideString(P), 1) = 0) then
+      Exit(0);
+    if SameText(P.Name, MaxParam) then
+      Result := StrToIntDef(GetParamValueAsWideString(P), 0);
+  end;
+  if Result < 0 then
+    Result := 0;
+end;
+
+// Fork: a setting of Line shown with the value of the check of the
+// language, greyed.
+function TPreferencesForm.ParamLockedValue(ParamData : PParamData; out Value : WideString) : Boolean;
+var Info : TJSPluginInfo;
+    R : Integer;
+begin
+  Result := False;
+  if (ListErrorChecking.ItemIndex < 0) or not Assigned(ParamData) then
+    Exit;
+  Info := TJSPluginInfo(ListErrorChecking.Items.Objects[ListErrorChecking.ItemIndex]);
+  if not (Assigned(Info) and SameText(Info.Name, 'Line')) then
+    Exit;
+  R := PrefsLineRiga;
+  Result := (R > 0) and LangLineValue(MainForm.TargetLanguageCode, ParamData.Param.Name, R, Value);
+end;
+
+// Fork: on an Italian or Greek project, the checks of the language,
+// Typography and Line first, under a heading, then the other checks under
+// another one.
+procedure TPreferencesForm.GroupLanguageChecks;
+var g, i, Dest : Integer;
+    Group : TArray<string>;
+begin
+  Group := LangGroup(MainForm.TargetLanguageCode);
+  if Length(Group) = 0 then
+    Exit;
+  Dest := 0;
+  for g := 0 to High(Group) do
+    for i := Dest to ListErrorChecking.Items.Count - 1 do
+      if SameText(TJSPluginInfo(ListErrorChecking.Items.Objects[i]).Name, Group[g]) then
+      begin
+        ListErrorChecking.Items.Move(i, Dest);
+        Inc(Dest);
+        Break;
+      end;
+  ListErrorChecking.Items.InsertObject(0, LangGroupHeading(MainForm.TargetLanguageCode), nil);
+  ListErrorChecking.Items.InsertObject(Dest + 1, 'Other checks', nil);
+  ListErrorChecking.Header[0] := True;
+  ListErrorChecking.Header[Dest + 1] := True;
+end;
+
+// Fork: Typography greyed while the check of the language is ticked
+// (Italian, Greek project), and the settings shown again if they changed.
+procedure TPreferencesForm.UpdateLanguageLocks;
+var i : Integer;
+    Info : TJSPluginInfo;
+begin
+  for i := 0 to ListErrorChecking.Items.Count - 1 do
+  begin
+    Info := TJSPluginInfo(ListErrorChecking.Items.Objects[i]);
+    if Assigned(Info) and SameText(Info.Name, 'Typography') then
+      // (not IsPluginAllowedForProject: it reads the saved settings, not
+      // the ticks of this window)
+      ListErrorChecking.ItemEnabled[i] := not PrefsTypoBlocked;
+  end;
+  if ListErrorChecking.ItemIndex >= 0 then
+  begin
+    Info := TJSPluginInfo(ListErrorChecking.Items.Objects[ListErrorChecking.ItemIndex]);
+    if Assigned(Info) and (SameText(Info.Name, 'Typography') or SameText(Info.Name, 'Line')) then
+      ListErrorCheckingClick(nil);
+  end;
+end;
+
+procedure TPreferencesForm.ListPluginParamPaintText(Sender: TBaseVirtualTree;
+  const TargetCanvas: TCanvas; Node: PVirtualNode; Column: TColumnIndex;
+  TextType: TVSTTextType);
+var V : WideString;
+begin
+  if ParamLockedValue(PPParamData(Sender.GetNodeData(Node))^, V) then
+    TargetCanvas.Font.Color := clGrayText;
 end;
 
 //------------------------------------------------------------------------------
@@ -2171,6 +3226,29 @@ end;
 
 //------------------------------------------------------------------------------
 
+
+procedure TPreferencesForm.rbRsTargetClick(Sender: TObject);
+begin
+  // Clicking a known value shows it in the custom box too.
+  if rbRsVss2.Checked then
+    edRsCustom.Text := '23'
+  else if rbRsSpirit.Checked then
+    edRsCustom.Text := '20';
+end;
+
+procedure TPreferencesForm.edRsCustomChange(Sender: TObject);
+begin
+  if edRsCustom.Focused then
+    rbRsCustom.Checked := True;
+end;
+
+procedure TPreferencesForm.cbRsLevelSelect(Sender: TObject);
+begin
+  rbRsLevel.Checked := True;
+end;
+
+//------------------------------------------------------------------------------
+
 procedure TPreferencesForm.ComboHotkeyModeSelect(Sender: TObject);
 begin
   HotKey1.HotKey := GetCurrentModeShortCutFromList;
@@ -2191,6 +3269,20 @@ begin
   CheckBackupDirectory;
   ShellExecute(Handle, 'explore', PWideChar(g_BackupDirectory), nil,
     nil, SW_SHOWNORMAL);
+end;
+
+// Fork: shows debug.log in the Explorer (selected), to send it with a bug
+// report; the settings folder when there is no log yet.
+procedure TPreferencesForm.bttOpenDebugLogClick(Sender: TObject);
+var LogFile : string;
+begin
+  LogFile := DiagLogFileOf(g_UserDataPath);
+  if FileExists(LogFile) then
+    ShellExecute(Handle, 'open', 'explorer.exe',
+      PWideChar('/select,"' + LogFile + '"'), nil, SW_SHOWNORMAL)
+  else
+    ShellExecute(Handle, 'explore', PWideChar(string(g_UserDataPath)), nil,
+      nil, SW_SHOWNORMAL);
 end;
 
 //------------------------------------------------------------------------------
@@ -2216,13 +3308,17 @@ procedure TPreferencesForm.ListPluginParamGetText(Sender: TBaseVirtualTree;
   var CellText: string);
 var
   ParamData: PParamData;
+  LockedValue : WideString;
 begin
   if (TextType = ttNormal) then
   begin
     ParamData := PPParamData(Sender.GetNodeData(Node))^;
     case Column of
       0: CellText := ParamData.Param.Name;
-      1: CellText := ParamData.ValueAsString;
+      1: if not ParamLockedValue(ParamData, LockedValue) then
+           CellText := ParamData.ValueAsString
+         else
+           CellText := LockedValue;
       2: CellText := ParamData.Param.UnitStr;
     end;
   end;
@@ -2234,11 +3330,13 @@ procedure TPreferencesForm.ListPluginParamEditing(Sender: TBaseVirtualTree;
   Node: PVirtualNode; Column: TColumnIndex; var Allowed: Boolean);
 var
   ParamData: PParamData;
+  LockedValue : WideString;
 begin
   with Sender do
   begin
     ParamData := PPParamData(GetNodeData(Node))^;
-    Allowed := (Column = 1) and (ParamData.Param.ParamType <> jsptUnknown);
+    Allowed := (Column = 1) and (ParamData.Param.ParamType <> jsptUnknown) and
+      not ParamLockedValue(ParamData, LockedValue);
   end;
 end;
 
@@ -2566,6 +3664,8 @@ begin
   for i := 0 to ListErrorChecking.Count-1 do
   begin
     JSPluginInfo := TJSPluginInfo(ListErrorChecking.Items.Objects[i]);
+    if not Assigned(JSPluginInfo) then
+      Continue; // Fork: a heading
     ListErrorChecking.Checked[i] := True;
     JSPluginInfo.Enabled := True;
   end;
@@ -2580,6 +3680,8 @@ begin
   for i := 0 to ListErrorChecking.Count-1 do
   begin
     JSPluginInfo := TJSPluginInfo(ListErrorChecking.Items.Objects[i]);
+    if not Assigned(JSPluginInfo) then
+      Continue; // Fork: a heading
     ListErrorChecking.Checked[i] := False;
     JSPluginInfo.Enabled := False;
   end;
@@ -2775,12 +3877,212 @@ end;
 procedure TPreferencesForm.FormDestroy(Sender: TObject);
 begin
  ClearErrorList;
+ FreeAndNil(HabitAppValues);
+end;
+
+// Fork: the value of a habit key (WriteHabitKeys) shown in this window.
+function TPreferencesForm.FormValue(const Section, Key : String) : String;
+var i, j : Integer;
+    Info : TJSPluginInfo;
+begin
+  Result := '';
+  if SameText(Section, 'Mouse') and SameText(Key, 'WheelTimeScrollModifier') then
+    Result := IntToStr(ComboWheelTimeScrollModifier.ItemIndex)
+  else if SameText(Section, 'Mouse') and SameText(Key, 'WheelHZoomModifier') then
+    Result := IntToStr(ComboWheelHZoomModifier.ItemIndex)
+  else if SameText(Section, 'WAVDisplay') and SameText(Key, 'ShowSceneChange') then
+    Result := IntToStr(Ord(chkSceneChange.Checked))
+  else
+    for i := 0 to ListErrorChecking.Items.Count-1 do
+    begin
+      Info := TJSPluginInfo(ListErrorChecking.Items.Objects[i]);
+      if Assigned(Info) and SameText(Info.Name, Section) then
+        for j := 0 to Info.ParamList.Count-1 do
+          if SameText(PJSPluginParam(Info.ParamList[j]).Name, Key) then
+            Result := GetParamValueAsWideString(PJSPluginParam(Info.ParamList[j]));
+    end;
+end;
+
+// The app's value (not the active preset's) of a habit key.
+function TPreferencesForm.HabitAppValue(const Section, Key : String) : String;
+begin
+  if HabitAppValues.ValueExists(Section, Key) then
+    Result := HabitAppValues.ReadString(Section, Key, '')
+  else if Assigned(FConfig) and FConfig.PresetChangesSetting(Section, Key) then
+    Result := FConfig.PresetBase.ReadString(Section, Key, '')
+  else
+    Result := FormValue(Section, Key);
+end;
+
+function SameHabitValue(const A, B : String) : Boolean;
+var FA, FB : Double;
+begin
+  if TryStrToFloat(StringReplace(A, ',', '.', []), FA, TFormatSettings.Invariant) and
+     TryStrToFloat(StringReplace(B, ',', '.', []), FB, TFormatSettings.Invariant) then
+    Result := SameValue(FA, FB)
+  else
+    Result := SameText(Trim(A), Trim(B));
+end;
+
+// The way the app setting of a row is set now, -1 if none of them.
+function TPreferencesForm.CurrentHabit(Row : Integer) : Integer;
+var Ini : TMemIniFile;
+    Secs, Keys : TStringList;
+    Way, i, j : Integer;
+    Same : Boolean;
+begin
+  Result := -1;
+  if Row = 0 then
+  begin
+    if rbRsSpirit.Checked then
+      Result := 0
+    else if rbRsVss2.Checked then
+      Result := 1;
+    Exit;
+  end;
+  Ini := TMemIniFile.Create('');
+  Secs := TStringList.Create;
+  Keys := TStringList.Create;
+  try
+    for Way := 0 to HabitWays(Row)-1 do
+    begin
+      Ini.Clear;
+      WriteHabitKeys(Ini, Row, Way);
+      Same := True;
+      Ini.ReadSections(Secs);
+      for i := 0 to Secs.Count-1 do
+      begin
+        Ini.ReadSection(Secs[i], Keys);
+        for j := 0 to Keys.Count-1 do
+          Same := Same and SameHabitValue(Ini.ReadString(Secs[i], Keys[j], ''),
+            HabitAppValue(Secs[i], Keys[j]));
+      end;
+      if Same then
+      begin
+        Result := Way;
+        Break;
+      end;
+    end;
+  finally
+    Keys.Free;
+    Secs.Free;
+    Ini.Free;
+  end;
+end;
+
+// A setting the active preset sets: only the app's value changes (kept in
+// HabitAppValues), the preset's stays in use. Else the control here.
+procedure TPreferencesForm.SetHabitValue(const Section, Key, Value : String);
+var i, j : Integer;
+    Info : TJSPluginInfo;
+begin
+  if Assigned(FConfig) and FConfig.PresetSetsSetting(Section, Key) then
+  begin
+    HabitAppValues.WriteString(Section, Key, Value);
+    Exit;
+  end;
+  if SameText(Section, 'Mouse') and SameText(Key, 'WheelTimeScrollModifier') then
+    ComboWheelTimeScrollModifier.ItemIndex := StrToIntDef(Value, 0)
+  else if SameText(Section, 'Mouse') and SameText(Key, 'WheelHZoomModifier') then
+    ComboWheelHZoomModifier.ItemIndex := StrToIntDef(Value, 0)
+  else if SameText(Section, 'WAVDisplay') and SameText(Key, 'ShowSceneChange') then
+    chkSceneChange.Checked := Value = '1'
+  else
+    for i := 0 to ListErrorChecking.Items.Count-1 do
+    begin
+      Info := TJSPluginInfo(ListErrorChecking.Items.Objects[i]);
+      if Assigned(Info) and SameText(Info.Name, Section) then
+        for j := 0 to Info.ParamList.Count-1 do
+          if SameText(PJSPluginParam(Info.ParamList[j]).Name, Key) then
+            SetParamValueAsWideString(PJSPluginParam(Info.ParamList[j]), Value);
+    end;
+end;
+
+// Fork: sets the 4 settings of the first start window again, with the same
+// window. Changes the controls here (Cancel still cancels everything).
+procedure TPreferencesForm.bttHabitsClick(Sender : TObject);
+var C : THabitChoices;
+    Ini : TMemIniFile;
+    Secs, Keys : TStringList;
+    Row, Way, i, j : Integer;
+    Note : String;
+    PresetSets : Boolean;
+begin
+  ListPluginParam.EndEditNode;
+  Ini := TMemIniFile.Create('');
+  Secs := TStringList.Create;
+  Keys := TStringList.Create;
+  try
+    PresetSets := Assigned(FConfig) and FConfig.PresetHasRsTarget;
+    for Row := 1 to HABIT_ROWS-1 do
+      for Way := 0 to HabitWays(Row)-1 do
+      begin
+        Ini.Clear;
+        WriteHabitKeys(Ini, Row, Way);
+        Ini.ReadSections(Secs);
+        for i := 0 to Secs.Count-1 do
+        begin
+          Ini.ReadSection(Secs[i], Keys);
+          for j := 0 to Keys.Count-1 do
+            PresetSets := PresetSets or (Assigned(FConfig) and
+              FConfig.PresetSetsSetting(Secs[i], Keys[j]));
+        end;
+      end;
+    Note := '';
+    if PresetSets then
+      Note := ' The active preset (' + FConfig.PresetFile + ') sets some of them: ' +
+        'it stays in use, your choice applies without it.';
+    for Row := 0 to HABIT_ROWS-1 do
+      C[Row] := CurrentHabit(Row);
+    if not AskHabits(C, False, Note) then
+      Exit;
+    for Row := 0 to HABIT_ROWS-1 do
+    begin
+      if C[Row] < 0 then
+        Continue;
+      if Row = 0 then
+      begin
+        if C[0] = 0 then
+          rbRsSpirit.Checked := True
+        else
+          rbRsVss2.Checked := True;
+        rbRsTargetClick(nil);
+        Continue;
+      end;
+      Ini.Clear;
+      WriteHabitKeys(Ini, Row, C[Row]);
+      Ini.ReadSections(Secs);
+      for i := 0 to Secs.Count-1 do
+      begin
+        Ini.ReadSection(Secs[i], Keys);
+        for j := 0 to Keys.Count-1 do
+          SetHabitValue(Secs[i], Keys[j], Ini.ReadString(Secs[i], Keys[j], ''));
+      end;
+    end;
+    // The check settings shown may have changed.
+    if ListErrorChecking.ItemIndex <> -1 then
+      ListErrorCheckingClick(nil);
+  finally
+    Keys.Free;
+    Secs.Free;
+    Ini.Free;
+  end;
 end;
 
 procedure TPreferencesForm.FormCreate(Sender: TObject);
 var RowStep : Integer;
 begin
   PageControlPreferences.ActivePage := tsGeneral;
+  // Fork: the "Spirit / VSS 2 / Enhanced..." button, bottom left.
+  HabitAppValues := TMemIniFile.Create('');
+  bttHabits := TButton.Create(Self);
+  bttHabits.Parent := Panel1;
+  bttHabits.SetBounds(0, 9, 190, 25);
+  bttHabits.Caption := 'Spirit / VSS 2 / Enhanced...';
+  bttHabits.Hint := 'Set the settings that Spirit, VSS 2 and VSS Enhanced each set ' +
+    'differently (asked at first start)';
+  bttHabits.ShowHint := True;
+  bttHabits.OnClick := bttHabitsClick;
   // The web server menu is hidden in the main window, so its settings
   // (port, compression) are hidden too, together with the spacer below
   // them; the other General groups (alTop) move up on their own. The
@@ -2832,6 +4134,302 @@ begin
   chkVideoContextMenu.ShowHint := True;
   chkVideoContextMenu.TabOrder := chkAssociateExtVSSPRJ.TabOrder + 1;
   chkVideoContextMenu.OnClick := chkVideoContextMenuClick;
+
+  CreateAIControls;
+end;
+
+// Fork: the "AI" tab (created in code, the .dfm stays unchanged): the AI
+// used by the AI panel, and for Claude and ChatGPT with the user's own
+// subscription the program, the sign-in, the model and the effort. Sizes
+// come from the existing (DPI-scaled) controls. VSS 2's API keys stay in
+// the Dictionary tab, as in VSS 2.
+procedure TPreferencesForm.CreateAIControls;
+var RowH, LabelW, X, Y, EditW, GroupW, BtnW : Integer;
+    Group : TGroupBox;
+    L : TLabel;
+
+  function AddGroup(const ACaption : string; ATop, ARows : Integer) : TGroupBox;
+  begin
+    Result := TGroupBox.Create(Self);
+    Result.Parent := sbAI;
+    Result.Caption := ACaption;
+    Result.SetBounds(X, ATop, GroupW, RowH * ARows + RowH div 2);
+    // Fixed width (GroupW leaves room for the scroll bar): anchored to the
+    // right, the groups above shrank when the scroll bar appeared.
+    Result.Anchors := [akLeft, akTop];
+  end;
+
+  function AddLabel(const ACaption : string; ALeft, ATop : Integer) : TLabel;
+  begin
+    Result := TLabel.Create(Self);
+    Result.Parent := Group;
+    Result.Caption := ACaption;
+    Result.Left := ALeft;
+    Result.Top := ATop + 3;
+  end;
+
+  function AddEdit(ALeft, ATop, AWidth : Integer; const AHint : string) : TEdit;
+  begin
+    Result := TEdit.Create(Self);
+    Result.Parent := Group;
+    Result.SetBounds(ALeft, ATop, AWidth, editClaudeAPIKey.Height);
+    Result.Hint := AHint;
+    Result.ShowHint := True;
+  end;
+
+  function AddCombo(ALeft, ATop, AWidth : Integer; AStyle : TComboBoxStyle;
+    const AItems : array of string; const AHint : string) : TComboBox;
+  var s : string;
+  begin
+    Result := TComboBox.Create(Self);
+    Result.Parent := Group;
+    Result.Style := AStyle;
+    Result.SetBounds(ALeft, ATop, AWidth, editClaudeAPIKey.Height);
+    for s in AItems do
+      Result.Items.Add(s);
+    Result.Hint := AHint;
+    Result.ShowHint := True;
+  end;
+
+  function AddButton(const ACaption : string; ALeft, ATop : Integer; AOnClick : TNotifyEvent) : TButton;
+  begin
+    Result := TButton.Create(Self);
+    Result.Parent := Group;
+    Result.Caption := ACaption;
+    Result.SetBounds(ALeft, ATop - 1, BtnW, editClaudeAPIKey.Height + 2);
+    Result.OnClick := AOnClick;
+  end;
+
+begin
+  RowH := editClaudeAPIKey.Height + MulDiv(8, editClaudeAPIKey.Height, 21);
+  LabelW := MulDiv(110, editClaudeAPIKey.Width, 320);
+  X := MulDiv(8, editClaudeAPIKey.Width, 320);
+  EditW := editClaudeAPIKey.Width;
+  BtnW := MulDiv(80, editClaudeAPIKey.Width, 320);
+  GroupW := TntGroupBoxOnlineDictSearch.Width;
+
+  tsAI := TTntTabSheet.Create(Self);
+  tsAI.PageControl := PageControlPreferences;
+  tsAI.Caption := 'AI';
+  tsAI.OnShow := tsAIShow;
+  // More than fits in the window: the tab scrolls.
+  sbAI := TScrollBox.Create(Self);
+  sbAI.Parent := tsAI;
+  sbAI.Align := alClient;
+  sbAI.BorderStyle := bsNone;
+  sbAI.VertScrollBar.Tracking := True;
+  sbAI.HorzScrollBar.Visible := False;
+  GroupW := GroupW - GetSystemMetrics(SM_CXVSCROLL) - 2 * X;
+
+  // The AI used
+  Y := X;
+  Group := AddGroup('AI used by the AI panel (AI menu)', Y, 4);
+  AddLabel('AI:', X, RowH - RowH div 4);
+  cbAIProvider := AddCombo(X + LabelW, RowH - RowH div 4, EditW, csDropDownList,
+    ['Claude (API key, paid separately)', 'ChatGPT (API key, paid separately)', 'Gemini (API key)',
+     'Claude (your subscription, Claude Code)', 'Server (Ollama, LM Studio, OpenRouter...)',
+     'ChatGPT (your subscription, Codex)'],
+    'Also in the list at the top of the AI panel.');
+  L := AddLabel('With "your subscription", the AI uses your own Claude or ChatGPT account, through its ' +
+    'official program (Claude Code, Codex), at no extra cost; VSS sees no password and stores no key. ' +
+    'An API key is paid separately, per use, to Anthropic, OpenAI or Google: it is not included in ' +
+    'the Claude or ChatGPT subscriptions (Gemini''s API has a limited free tier). The API keys are ' +
+    'in the Dictionary tab, as in VSS 2; with a key the AI does all the same as with a subscription, ' +
+    'except searching the web for Get context.', X, RowH * 2 - RowH div 4);
+  L.WordWrap := True;
+  L.AutoSize := False;
+  L.SetBounds(X, RowH * 2 - RowH div 4 + 3, GroupW - 2 * X, RowH * 2);
+
+  // Claude
+  Inc(Y, Group.Height + X);
+  Group := AddGroup('Claude, with your Claude subscription (Claude Code)', Y, 4);
+  AddLabel('Program:', X, RowH - RowH div 4);
+  edAIClaudePath := AddEdit(X + LabelW, RowH - RowH div 4, EditW,
+    'claude.exe. Empty: found by itself (%USERPROFILE%\.local\bin, npm, PATH).'#13#10 +
+    'Not installed? claude.com/claude-code');
+  AddLabel('(empty: found by itself)', X + LabelW + EditW + X, RowH - RowH div 4);
+  AddLabel('Account:', X, RowH * 2 - RowH div 4);
+  lblAIClaudeStatus := AddLabel('', X + LabelW, RowH * 2 - RowH div 4);
+  AddButton('Sign in...', GroupW - 2 * BtnW - 2 * X, RowH * 2 - RowH div 4, btnAIClaudeSignInClick);
+  AddButton('Check', GroupW - BtnW - X, RowH * 2 - RowH div 4, btnAICheckClick);
+  AddLabel('Model:', X, RowH * 3 - RowH div 4);
+  cbAIClaudeModel := AddCombo(X + LabelW, RowH * 3 - RowH div 4, EditW div 2, csDropDown,
+    ['', 'fable', 'opus', 'sonnet', 'haiku'],
+    'Empty: Claude Code''s own default. Or a model name, e.g. sonnet, opus, haiku.');
+  AddLabel('Effort:', X + LabelW + EditW div 2 + X, RowH * 3 - RowH div 4);
+  cbAIClaudeEffort := AddCombo(X + LabelW + EditW div 2 + X + LabelW div 2, RowH * 3 - RowH div 4,
+    EditW div 3, csDropDownList, ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
+    'How long the AI thinks. Higher: better on hard lines, slower, uses more of your plan.');
+
+  // ChatGPT
+  Inc(Y, Group.Height + X);
+  Group := AddGroup('ChatGPT, with your ChatGPT subscription (Codex)', Y, 4);
+  AddLabel('Program:', X, RowH - RowH div 4);
+  edAICodexPath := AddEdit(X + LabelW, RowH - RowH div 4, EditW,
+    'codex.exe. Empty: found by itself (the Codex app, npm, PATH).'#13#10 +
+    'Not installed? The Codex app (openai.com/codex), or "npm install -g @openai/codex".');
+  AddLabel('(empty: found by itself)', X + LabelW + EditW + X, RowH - RowH div 4);
+  AddLabel('Account:', X, RowH * 2 - RowH div 4);
+  lblAICodexStatus := AddLabel('', X + LabelW, RowH * 2 - RowH div 4);
+  AddButton('Sign in...', GroupW - 2 * BtnW - 2 * X, RowH * 2 - RowH div 4, btnAICodexSignInClick);
+  AddButton('Check', GroupW - BtnW - X, RowH * 2 - RowH div 4, btnAICheckClick);
+  AddLabel('Model:', X, RowH * 3 - RowH div 4);
+  cbAICodexModel := AddCombo(X + LabelW, RowH * 3 - RowH div 4, EditW div 2, csDropDown,
+    [''], 'Empty: Codex''s own default. The list is the one Codex offers to your account.');
+  AddLabel('Effort:', X + LabelW + EditW div 2 + X, RowH * 3 - RowH div 4);
+  cbAICodexEffort := AddCombo(X + LabelW + EditW div 2 + X + LabelW div 2, RowH * 3 - RowH div 4,
+    EditW div 3, csDropDownList, ['default', 'low', 'medium', 'high', 'xhigh'],
+    'How long the AI thinks. Higher: better on hard lines, slower, uses more of your plan.');
+
+  // Server
+  Inc(Y, Group.Height + X);
+  Group := AddGroup('Server compatible with OpenAI (local: Ollama, LM Studio; online: OpenRouter...)', Y, 3);
+  AddLabel('Address:', X, RowH - RowH div 4);
+  edAIServerURL := AddEdit(X + LabelW, RowH - RowH div 4, EditW,
+    'Address up to /v1. Ollama: http://localhost:11434/v1  LM Studio: http://localhost:1234/v1'#13#10 +
+    'OpenRouter: https://openrouter.ai/api/v1');
+  AddLabel('Model:', X, RowH * 2 - RowH div 4);
+  edAIServerModel := AddEdit(X + LabelW, RowH * 2 - RowH div 4, EditW div 2,
+    'The model name on that server (e.g. llama3.1, mistral-nemo, openai/gpt-4o-mini).');
+  AddLabel('Key (optional):', X + LabelW + EditW div 2 + X, RowH * 2 - RowH div 4);
+  edAIServerKey := AddEdit(X + LabelW + EditW div 2 + X + LabelW, RowH * 2 - RowH div 4,
+    EditW div 2, 'Only for an online server (OpenRouter...). Not needed for a local one. ' +
+    'An online server is paid to that service, separately.');
+  edAIServerKey.PasswordChar := '*';
+
+  // With an API key: the model of each one.
+  Inc(Y, Group.Height + X);
+  Group := AddGroup('Claude, ChatGPT, Gemini with an API key (paid separately, per use; the keys ' +
+    'are in the Dictionary tab)', Y, 3);
+  AddLabel('Claude model:', X, RowH - RowH div 4);
+  cbAIClaudeAPIModel := AddCombo(X + LabelW, RowH - RowH div 4, EditW div 2, csDropDown,
+    ['', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
+    'Empty: ' + AI_API_DEFAULT_MODEL[0] + '. Or any model name of the Claude API.');
+  AddLabel('ChatGPT model:', X + LabelW + EditW div 2 + X, RowH - RowH div 4);
+  cbAIChatGPTAPIModel := AddCombo(X + LabelW + EditW div 2 + X + LabelW, RowH - RowH div 4,
+    EditW div 2, csDropDown, ['', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna'],
+    'Empty: ' + AI_API_DEFAULT_MODEL[1] + '. Or any model name of the OpenAI API.');
+  AddLabel('Gemini model:', X, RowH * 2 - RowH div 4);
+  cbAIGeminiAPIModel := AddCombo(X + LabelW, RowH * 2 - RowH div 4, EditW div 2, csDropDown,
+    ['', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-argon', 'gemini-4-carbon'],
+    'Empty: ' + AI_API_DEFAULT_MODEL[2] + '. Or any model name of the Gemini API.');
+  AddLabel('(empty: the default model)', X + LabelW + EditW div 2 + X, RowH * 2 - RowH div 4);
+
+  // The "AI website" tab: off unless asked for.
+  Inc(Y, Group.Height + X);
+  Group := AddGroup('AI website tab', Y, 1);
+  chkAIWebsiteTab := TCheckBox.Create(Self);
+  chkAIWebsiteTab.Parent := Group;
+  chkAIWebsiteTab.SetBounds(X, RowH - RowH div 4, GroupW - 2 * X, editClaudeAPIKey.Height);
+  chkAIWebsiteTab.Caption := 'Show the "AI website" tab (the website of ChatGPT, Claude or Gemini ' +
+    'in a small browser: a general chat, which does not see the project)';
+  chkAIWebsiteTab.Hint := 'Off by default: the AI panel works on the subtitles, this tab is a ' +
+    'general chat.';
+  chkAIWebsiteTab.ShowHint := True;
+
+  // Dictionary tab: say it there too.
+  L := TLabel.Create(Self);
+  L.Parent := editGeminiAPIKey.Parent;
+  L.Caption := 'API keys: paid separately, per use (not included in the Claude or ChatGPT subscriptions). ' +
+    'Model, and AI with your subscription: AI tab.';
+  L.WordWrap := True;
+  L.AutoSize := False;
+  L.Font.Color := clGrayText;
+  L.SetBounds(LabelClaudeAPIKey.Left, cbbTranslationAlternativesCount.Top + cbbTranslationAlternativesCount.Height + 4,
+    editClaudeAPIKey.Left + editClaudeAPIKey.Width - LabelClaudeAPIKey.Left, RowH * 3 div 2);
+  editClaudeAPIKey.Hint := 'Anthropic API key (console.anthropic.com). Paid separately, per use: ' +
+    'not included in the Claude subscriptions.';
+  editChatGPTAPIKey.Hint := 'OpenAI API key (platform.openai.com). Paid separately, per use: ' +
+    'not included in the ChatGPT subscriptions.';
+  editGeminiAPIKey.Hint := 'Google Gemini API key (aistudio.google.com). Limited free tier, then paid per use.';
+  editClaudeAPIKey.ShowHint := True;
+  editChatGPTAPIKey.ShowHint := True;
+  editGeminiAPIKey.ShowHint := True;
+end;
+
+procedure TPreferencesForm.tsAIShow(Sender : TObject);
+var M : TArray<string>;
+    s, Cur : string;
+begin
+  // The models Codex offers to this account
+  Cur := cbAICodexModel.Text;
+  cbAICodexModel.Items.Clear;
+  cbAICodexModel.Items.Add('');
+  M := CodexModels;
+  for s in M do
+    cbAICodexModel.Items.Add(s);
+  cbAICodexModel.Text := Cur;
+  btnAICheckClick(nil);
+end;
+
+// Asks both programs whether they are signed in, in a thread (it takes a
+// second or two), and shows it.
+procedure TPreferencesForm.btnAICheckClick(Sender : TObject);
+var ClaudeExe, CodexExe : string;
+begin
+  ClaudeExe := FindClaudeCode(Trim(edAIClaudePath.Text));
+  CodexExe := FindCodex(Trim(edAICodexPath.Text));
+  if ClaudeExe = '' then
+    lblAIClaudeStatus.Caption := 'Claude Code is not installed (claude.com/claude-code)'
+  else
+    lblAIClaudeStatus.Caption := 'Checking...';
+  if CodexExe = '' then
+    lblAICodexStatus.Caption := 'Codex is not installed (the Codex app, or npm install -g @openai/codex)'
+  else
+    lblAICodexStatus.Caption := 'Checking...';
+  TThread.CreateAnonymousThread(
+    procedure
+    var S1, S2 : string;
+        B : Boolean;
+    begin
+      S1 := '';
+      S2 := '';
+      if ClaudeExe <> '' then
+        S1 := AIAccountStatus(ClaudeExe, False, B);
+      if CodexExe <> '' then
+        S2 := AIAccountStatus(CodexExe, True, B);
+      TThread.Queue(nil,
+        procedure
+        begin
+          if S1 <> '' then
+            lblAIClaudeStatus.Caption := S1;
+          if S2 <> '' then
+            lblAICodexStatus.Caption := S2;
+        end);
+    end).Start;
+end;
+
+// Signing in happens in the program's own window (it opens the browser):
+// VSS never sees the password. "Check" afterwards.
+procedure TPreferencesForm.AISignIn(IsCodex : Boolean);
+var Exe : string;
+begin
+  if IsCodex then
+    Exe := FindCodex(Trim(edAICodexPath.Text))
+  else
+    Exe := FindClaudeCode(Trim(edAIClaudePath.Text));
+  if Exe = '' then
+  begin
+    if IsCodex then
+      ShowMessage('Codex is not installed. Install the Codex app (openai.com/codex), or ' +
+        '"npm install -g @openai/codex", then sign in here.')
+    else
+      ShowMessage('Claude Code is not installed. Install it (claude.com/claude-code), then sign in here.');
+    Exit;
+  end;
+  ShellExecute(Handle, 'open', 'cmd.exe', PChar('/k "' + AISignInCommand(Exe, IsCodex) + '"'), nil, SW_SHOWNORMAL);
+  ShowMessage('Sign in in the window that opened (it opens your browser).' + #13#10 +
+    'Then close it and click "Check".');
+end;
+
+procedure TPreferencesForm.btnAIClaudeSignInClick(Sender : TObject);
+begin
+  AISignIn(False);
+end;
+
+procedure TPreferencesForm.btnAICodexSignInClick(Sender : TObject);
+begin
+  AISignIn(True);
 end;
 
 procedure TPreferencesForm.FormActivate(Sender: TObject);

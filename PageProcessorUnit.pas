@@ -105,7 +105,9 @@ begin
     if (Length(s) = 0) then
       s := START_FIELD_MARK + Name + END_FIELD_MARK;
   end;
-  OutputStream.Write(s[1], Length(s));
+  // FIX (Unicode port, fork): written as UTF-8 (the pages are UTF-8);
+  // Write(s[1], Length(s)) wrote half of the UTF-16 text.
+  StreamWriteUTF8(OutputStream, s);
 end;
 
 //------------------------------------------------------------------------------
@@ -138,14 +140,13 @@ begin
     if (Pos2 <> -1) then
     begin
       InputStream.Seek(Pos1, soFromBeginning);
-      SetLength(fieldname, Pos2-Pos1);
-      InputStream.Read(fieldname[1], Pos2-Pos1);
+      fieldname := StreamReadAnsi(InputStream, Pos2-Pos1);
       Pos2 := Pos2 + END_FIELD_MARK_LEN;
       ProcessField(fieldname, OutputStream, Context);
     end
     else
     begin
-      OutputStream.Write(START_FIELD_MARK, START_FIELD_MARK_LEN);
+      StreamWriteUTF8(OutputStream, START_FIELD_MARK);
       Pos2 := Pos1;
     end;
   end;
@@ -190,8 +191,7 @@ begin
     if (Pos2 <> -1) then
     begin
       InputStream.Seek(Pos1, soFromBeginning);
-      SetLength(blockname, Pos2-Pos1);
-      InputStream.Read(blockname[1], Pos2-Pos1);
+      blockname := StreamReadAnsi(InputStream, Pos2-Pos1);
       Pos2 := Pos2 + Length('$-->');
       // Read block
       blockend := '<!--$TMPL_'+ blockname + '_END$-->';
@@ -225,7 +225,7 @@ begin
         else
         begin
           ErrorMsg := 'ERROR : Unkown block ' + blockname;
-          OutputStream.Write(ErrorMsg[1], Length(ErrorMsg));
+          StreamWriteUTF8(OutputStream, ErrorMsg);
           Break;
         end;
         Pos1 := Pos1 + Length(blockend);
@@ -236,7 +236,7 @@ begin
         // blockend for blockname at Pos2 not found
         ErrorMsg := 'ERROR : "'+ blockend + '" not found for block "' + blockname +
           '" at pos ' + IntToStr(Pos2);
-        OutputStream.Write(ErrorMsg[1], Length(ErrorMsg));
+        StreamWriteUTF8(OutputStream, ErrorMsg);
         Break;
       end;
     end
@@ -244,7 +244,7 @@ begin
     begin
       // end of '<!--$TMPL_' at Pos1 not found
       ErrorMsg := 'ERROR : End of "<!--$TMPL_" not found at pos ' + IntToStr(Pos1);
-      OutputStream.Write(ErrorMsg[1], Length(ErrorMsg));
+      StreamWriteUTF8(OutputStream, ErrorMsg);
       Break;
     end;
   end;

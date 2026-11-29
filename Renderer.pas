@@ -1354,6 +1354,11 @@ end;
 function TDShowRenderer.PlayRange(Start, Stop : Cardinal; Loop : Boolean) : Boolean;
 var StopDummy : Int64;
 begin
+  Result := False;
+  // Fork: nothing to play when the graph is not open (e.g. just after the
+  // project properties were changed): before, an access violation.
+  if not Assigned(FMediaControl) or not Assigned(FMediaSeeking) then
+    Exit;
   // First stop the graph in case it's running
   FMediaControl.Stop;
   if Assigned(FWaitThread) then
@@ -1387,6 +1392,8 @@ end;
 procedure TDShowRenderer.Pause;
 var FilterState : TFilterState;
 begin
+  if not Assigned(FMediaControl) then
+    Exit;
   FilterState := State_Stopped;
   FMediaControl.GetState(1000, FilterState);
   if FilterState = State_Running then
@@ -1460,6 +1467,9 @@ end;
 function TDShowRenderer.GetPosition : Cardinal;
 var CurrentTime : Int64;
 begin
+  Result := 0;
+  if not Assigned(FMediaSeeking) then
+    Exit;
   FMediaSeeking.GetCurrentPosition(CurrentTime);
   if (CurrentTime < 0) then
   begin

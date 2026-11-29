@@ -27,6 +27,23 @@ fansubbers.gr Community
   - Project: https://www.fansubbers.gr
   - License: GNU General Public License v2 (GPLv2)
 
+Spirit Edition
+--------------
+Spirit
+  - "A Mod of VisualSubSync": the checks, presets (SW2 / SW3 / SW4), columns
+    and tools brought into this version (scene change tools, Line, Typography,
+    Filter inside, Sticky blank, Speed, Rating / Pixels / Blank columns...)
+  - Repository: https://bitbucket.org/spirit/visualsubsync
+  - License: GNU General Public License v2 (GPLv2)
+  - Some of its plugins by Nathbot and thyresias (credited in each file)
+
+This Fork (VisualSubSync_Baguette)
+----------------------------------
+  - VisualSubSync 2.0.0.0 with the Spirit edition, plus its own features
+    (see CHANGES.md); the files it changed say so ("Fork:" comments)
+  - Repository: https://github.com/ChippedW/VisualSubSync_Baguette
+  - License: GNU General Public License v2 (GPLv2)
+
 Third-Party Components & Libraries
 -----------------------------------
 
@@ -72,6 +89,11 @@ Spell Check Dictionaries
 Various language dictionaries included:
   - English (en_US, en_GB, en_AU, en_CA)
   - French (fr_FR)
+  - French (fr-classique) - Grammalecte French spelling dictionaries v7.7,
+    Olivier R., https://grammalecte.net/ - Mozilla Public License 2.0
+    (see dict\README_dict_fr.txt)
+  - French (fr-moderne) - Dicollecte French spelling dictionaries v5.6,
+    Olivier R. - Mozilla Public License 2.0 (shipped by the Spirit edition)
   - German (de_DE)
   - Italian (it_IT)
   - Greek (el_GR)

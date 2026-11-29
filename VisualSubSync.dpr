@@ -67,6 +67,12 @@ uses
   MD5 in 'ThirdParty\MD5.pas',
   MidasLib,
   SourceFileOperationCancel in 'SourceFileOperationCancel.pas' {SourceFileOperationCancel},
+  SdhCleanUnit in 'SdhCleanUnit.pas',
+  DebugLogUnit in 'DebugLogUnit.pas',
+  PresetManagerUnit in 'PresetManagerUnit.pas',
+  ParamHelpUnit in 'ParamHelpUnit.pas',
+  AIAgentUnit in 'AIAgentUnit.pas',
+  SceneCutUnit in 'SceneCutUnit.pas',
   Vcl.Themes,
   Vcl.Styles;
 
@@ -88,7 +94,7 @@ begin
   // TntSystem.InstallTntSystemUpdates([tsFixImplicitCodePage]);
   // EDIT : this is breaking UTF-8 support, we do the conversion using GetACP (see WC2MB and MC2WC in MiscUnit)
 
-  Application.Title := 'VisualSubSync';
+  Application.Title := 'VisualSubSync_Baguette';
   TntCompatUnit.RegisterTntCompatClasses;
   Application.CreateForm(TMainForm, MainForm);
   Application.CreateForm(TProjectForm, ProjectForm);

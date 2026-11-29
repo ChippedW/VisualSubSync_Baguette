@@ -106,6 +106,7 @@ type
     ctts : array of TMP4CttsEnty; // composition offset
 
     edts : array of TMP4Elst; // edit list
+    movieTimescale : UInt64; // mvhd timescale (edit list durations)
   public
     function buildSamplesTable : Boolean;
   end;
@@ -118,6 +119,7 @@ type
     FLevelCount : Integer;
     FTracks : TList;
     FCurrentTrack : TMP4Track;
+    FMovieTimescale : UInt64;
 
     function ParseMoov : Boolean;
     function ParseTrak : Boolean;
@@ -223,10 +225,12 @@ asm
   BSWAP  EAX
 end;
 
+// FIX (fork): explicit casts, so values with the top bit set don't raise a
+// range check error (and a negative LongInt is not sign-extended).
 function Swap64(Value: UInt64): UInt64;
 begin
-  Result:= Swap32(LongWord(Value));
-  Result:= (Result shl 32) or Swap32(LongWord(Value shr 32));
+  Result:= Cardinal(Swap32(LongInt(LongWord(Value))));
+  Result:= (Result shl 32) or Cardinal(Swap32(LongInt(LongWord(Value shr 32))));
 end;
 
 constructor TMP4Box.Create(MP4File : TMP4File);
@@ -248,17 +252,25 @@ begin
 end;
 
 function TMP4Box.ReadBoxHeader : Boolean;
+var RawName : AnsiString;
+    RawLen : Cardinal;
 begin
   Result := False;
   Position := FMP4File.FFileReader.Tell;
 
-  if FMP4File.FFileReader.Read(Len, 4) <> 4 then
+  // FIX (fork): the 32-bit size goes into a 32-bit variable. Read into Len
+  // (64 bits), its upper half kept the previous box's value.
+  if FMP4File.FFileReader.Read(RawLen, 4) <> 4 then
     Exit;
-  Len := Swap32(Len);
+  Len := Cardinal(Swap32(LongInt(RawLen)));
 
-  SetLength(Name, 4);
-  if FMP4File.FFileReader.Read(Name[1], 4) <> 4 then
+  // FIX (Unicode port, fork): the 4 bytes of the box name go into an
+  // AnsiString. Read into a string (2 bytes a char), 'moov' came out as 2
+  // garbage chars and no box was ever recognised.
+  SetLength(RawName, 4);
+  if FMP4File.FFileReader.Read(RawName[1], 4) <> 4 then
     Exit;
+  Name := string(RawName);
 
   if (Len = 1) then
   begin
@@ -297,7 +309,7 @@ end;
 function TMP4Box.ReadUINT32(const Name : string) : Cardinal;
 begin
   Read(Result, 4);
-  Result := Swap32(Result);
+  Result := Cardinal(Swap32(LongInt(Result)));
 end;
 
 function TMP4Box.ReadUINT16(const Name : string ) : Word;
@@ -325,6 +337,8 @@ var i, j, k : Integer;
     chunkSPC : array of Cardinal;
     nbChunk, samplesPerChunk, samplePos : Cardinal;
     accuOffset : UInt64;
+    emptyTicks, shiftTicks : Int64;
+    firstEdit : Integer;
 begin
   SetLength(samples, Length(stsz));
   // Set samples size
@@ -335,7 +349,8 @@ begin
   // Set samples sync point
   for i := 0 to Length(stss) - 1 do
   begin
-    samples[stss[i] - 1].Sync := True;
+    if (stss[i] >= 1) and (stss[i] <= Cardinal(Length(samples))) then
+      samples[stss[i] - 1].Sync := True;
   end;
   
   if (Length(stsc) = 1) and (stsc[0].samples_per_chunk = 1) then
@@ -349,27 +364,40 @@ begin
   else
   begin
     // Build a table with the number of samples for each chunk
+    // FIX (fork): the last stsc entry applies to all the remaining chunks
+    // (only one chunk got it, the others had 0 samples), the loop counter is
+    // not read after its loop any more, and "count - 1" on a Cardinal of 0
+    // no longer overflows.
     SetLength(chunkSPC, Length(stco));
     k := 0;
     for i := 1 to Length(stsc) - 1 do // Start at second element
     begin
       nbChunk := stsc[i].first_chunk - stsc[i - 1].first_chunk;
       samplesPerChunk := stsc[i - 1].samples_per_chunk;
-      for j := 0 to nbChunk - 1 do
+      for j := 1 to Integer(nbChunk) do
       begin
+        if k >= Length(chunkSPC) then
+          Break;
         chunkSPC[k] := samplesPerChunk;
         Inc(k);
       end;
-    end;   
-    chunkSPC[k] := stsc[i - 1].samples_per_chunk;
+    end;
+    if Length(stsc) > 0 then
+      while k < Length(chunkSPC) do
+      begin
+        chunkSPC[k] := stsc[High(stsc)].samples_per_chunk;
+        Inc(k);
+      end;
 
     // Calculate position of each samples
     k := 0;
     for i := 0 to Length(stco) - 1 do
     begin
       samplePos := stco[i];
-      for j := 0 to chunkSPC[i] - 1 do
+      for j := 1 to Integer(chunkSPC[i]) do
       begin
+        if k >= Length(samples) then
+          Break;
         samples[k].Position := samplePos;
         Inc(samplePos, samples[k].Len);
         Inc(k);
@@ -383,8 +411,10 @@ begin
   k := 0;
   for i :=0 to Length(stts) - 1 do
   begin
-    for j := 0 to stts[i].sample_count - 1 do
+    for j := 1 to Integer(stts[i].sample_count) do
     begin
+      if k >= Length(samples) then
+        Break;
       samples[k].DecodingTime := accuOffset;
       samples[k].DecodeDelta := stts[i].sample_delta;
       Inc(accuOffset, stts[i].sample_delta);
@@ -396,8 +426,10 @@ begin
   k := 0;
   for i :=0 to Length(ctts) - 1 do
   begin
-    for j := 0 to ctts[i].sample_count - 1 do
+    for j := 1 to Integer(ctts[i].sample_count) do
     begin
+      if k >= Length(samples) then
+        Break;
       samples[k].CompositionTime := samples[k].DecodingTime + ctts[i].sample_offset;
       samples[k].CompositionOffset := ctts[i].sample_offset;
       Inc(k);
@@ -405,13 +437,41 @@ begin
   end;
 
   // Some very basic edit list support
+  // FIX (fork): empty edits (media_time = -1, e.g. what ffmpeg writes for a
+  // video starting a bit late) are not the media start: they delay the
+  // track by their duration. The media start is the first real edit's
+  // media_time. Before, a -1 shifted everything by the B-frame delay (MP4
+  // keyframes 60 ms late or so on a video with B-frames).
   if Length(edts) > 0 then
   begin
-    if (edts[0].media_time <> 0) and (edts[0].media_rate_integer = 1) then
+    emptyTicks := 0;
+    firstEdit := -1;
+    for i := 0 to Length(edts) - 1 do
+    begin
+      if edts[i].media_time = -1 then
+      begin
+        if movieTimescale > 0 then
+          Inc(emptyTicks, Int64(edts[i].segment_duration) * Int64(timescale) div Int64(movieTimescale));
+      end
+      else
+      begin
+        firstEdit := i;
+        Break;
+      end;
+    end;
+    if (firstEdit >= 0) and (edts[firstEdit].media_rate_integer = 1) then
+      shiftTicks := edts[firstEdit].media_time - emptyTicks
+    else
+      shiftTicks := -emptyTicks;
+    if shiftTicks <> 0 then
     begin
       for i := 0 to Length(samples) - 1 do
       begin
-        samples[i].CompositionTime := samples[i].CompositionTime - edts[0].media_time;
+        // no wrap-around below 0
+        if Int64(samples[i].CompositionTime) > shiftTicks then
+          samples[i].CompositionTime := UInt64(Int64(samples[i].CompositionTime) - shiftTicks)
+        else
+          samples[i].CompositionTime := 0;
       end;
     end;
   end;
@@ -490,7 +550,8 @@ begin
   for trackIdx := 0 to FTracks.Count-1 do
   begin
     track := FTracks.Items[trackIdx];
-    track.buildSamplesTable; 
+    track.movieTimescale := FMovieTimescale;
+    track.buildSamplesTable;
     FLogWriter.AddTextLine(Format('track: %d, type: %s,  timescale: %d, duration: %d',
       [trackIdx, track.handlerType, track.timescale, track.duration]));
 
@@ -584,6 +645,7 @@ end;
 
 function TMP4File.ParseMoov : Boolean;
 var MP4Box : TMP4Box;
+    version : Byte;
 begin
   FLogWriter.AddTextLine('>>');
   MP4Box := TMP4Box.Create(Self);
@@ -596,6 +658,18 @@ begin
       if ParseTrak = False then
         Break;
       DecLevel;
+    end
+    else if (MP4Box.Name = 'mvhd') then
+    begin
+      // FIX (fork): the movie timescale, for the edit list durations
+      MP4Box.Read(version, 1, 'mvhd.version');
+      MP4Box.Skip(3); // flags
+      if version = 1 then
+        MP4Box.Skip(16) // creation_time, modification_time (64 bits)
+      else
+        MP4Box.Skip(8);
+      FMovieTimescale := MP4Box.ReadUINT32('mvhd.timescale');
+      MP4Box.SkipData;
     end
     else
       MP4Box.SkipData;
@@ -649,6 +723,7 @@ end;
 function TMP4File.ParseMdia : Boolean;
 var MP4Box : TMP4Box;
     version : Byte;
+    RawType : AnsiString;
 begin
   FLogWriter.AddTextLine('>>');
   MP4Box := TMP4Box.Create(Self);
@@ -665,9 +740,11 @@ begin
     else if (MP4Box.Name = 'hdlr') then
     begin
       MP4Box.Skip(8); // Skip version, flags, pre_defined
-      SetLength(FCurrentTrack.handlerType, 4);
-       // vide, soun, hint, meta
-      MP4Box.Read(FCurrentTrack.handlerType[1], 4, 'handler_type');
+      // vide, soun, hint, meta. FIX (Unicode port, fork): 4 bytes, read
+      // into an AnsiString (see ReadBoxHeader).
+      SetLength(RawType, 4);
+      MP4Box.Read(RawType[1], 4, 'handler_type');
+      FCurrentTrack.handlerType := string(RawType);
       MP4Box.SkipData;
     end
     else if (MP4Box.Name = 'mdhd') then

@@ -460,7 +460,9 @@ VSSPlugin = {
 		
 		//<+[<>a-zA-Z"#= 0123456789]+>
 		//<+[</>a-z]+>
-		if (this.ParamCheckStartWithCapital.Value ==1) {
+		// Fork: a dialogue line (dash) is a new speaker, so a new sentence: it keeps
+		// its capital even after an ellipsis ("Εεε..." then "-Τα λέμε" gave "-τα λέμε").
+		if (false && this.ParamCheckStartWithCapital.Value ==1) {
 			if (this.ParamCheckSpaceAfterDash.Value ==1) {
 				if(SubText.match(/^- [A-ZΑ-ΩΆΈΊΌΎΏΉ]/g) || SubText.match(/^<+[<>a-zA-Z"#= 0123456789]+>- [A-ZΑ-ΩΆΈΊΌΎΏΉ]/g)
 					|| SubText.match(/^-<+[<>a-zA-Z"#= 0123456789]+> [A-ZΑ-ΩΆΈΊΌΎΏΉ]/g)
@@ -1174,7 +1176,9 @@ for (var i = 0; i < this.Rules.length; i++) {
 			}
 
 				
-		if (this.ParamCheckStartWithCapital.Value ==1) {
+		// Fork: a dialogue line (dash) is a new speaker, so a new sentence: it keeps
+		// its capital even after an ellipsis ("Εεε..." then "-Τα λέμε" gave "-τα λέμε").
+		if (false && this.ParamCheckStartWithCapital.Value ==1) {
 			if (this.ParamCheckSpaceAfterDash.Value ==1) {
 				if(SubText.match(/^- [A-ZΑ-ΩΆΈΊΌΎΏΉ]/)){
 					if(PreviousSub != null && (PreviousSub.Text.match(/\.{3}$/g)

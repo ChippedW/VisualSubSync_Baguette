@@ -23,6 +23,8 @@ uses
   FireDAC.UI.Intf, FireDAC.Phys.Intf, FireDAC.Stan.Def,
   FireDAC.Stan.Pool, FireDAC.Stan.Async, FireDAC.Phys,
   FireDAC.Phys.SQLite, FireDAC.Phys.SQLiteDef,
+  // Fork: SQLite linked into the exe (no sqlite3.dll to ship).
+  FireDAC.Phys.SQLiteWrapper.Stat,
   FireDAC.Comp.Client, FireDAC.Stan.Param, FireDAC.DApt,
   FireDAC.VCLUI.Wait, Xml.XMLDoc, Xml.XMLIntf;
 
@@ -481,7 +483,7 @@ function TMCalculateIdealDurationMs(const TranslatedText : WideString) : Integer
 implementation
 
 uses
-  System.Generics.Collections, System.DateUtils;
+  System.Generics.Collections, System.DateUtils, Data.DB, DebugLogUnit;
 
 //------------------------------------------------------------------------------
 // Internal: open a fresh, private connection to the given .db file.
@@ -1224,7 +1226,13 @@ begin
       Qry.ParamByName('src').AsWideString := TrimmedSource;
       Qry.ParamByName('trn').AsWideString := TrimmedTranslated;
       if TrimmedCategory = '' then
-        Qry.ParamByName('cat').Clear // stored as NULL, not an empty string
+        // Stored as NULL, not an empty string. FIX: the type must be set,
+        // else FireDAC refuses a cleared parameter ("data type is unknown")
+        // and every term without a category failed to save.
+        begin
+          Qry.ParamByName('cat').DataType := ftWideString;
+          Qry.ParamByName('cat').Clear;
+        end
       else
         Qry.ParamByName('cat').AsWideString := TrimmedCategory;
       Qry.ParamByName('ser').AsWideString := TrimmedSeries;
@@ -1235,7 +1243,12 @@ begin
       except
         // Same as TMAddNomenclatureEntry: a duplicate SourceTerm+SeriesName
         // must come back as Result := False, not an uncaught exception.
-        Result := False;
+        // The reason goes to the debug log (Preferences > General).
+        on E : Exception do
+        begin
+          DiagLog('TMAddTerminologyEntry: ' + E.Message);
+          Result := False;
+        end;
       end;
     finally
       Qry.Free;
@@ -2147,7 +2160,11 @@ begin
       Qry.ParamByName('src').AsWideString := TrimmedSource;
       Qry.ParamByName('trn').AsWideString := TrimmedTranslated;
       if TrimmedCategory = '' then
-        Qry.ParamByName('cat').Clear
+        begin
+          // FIX: see TMAddTerminologyEntry ("data type is unknown").
+          Qry.ParamByName('cat').DataType := ftWideString;
+          Qry.ParamByName('cat').Clear;
+        end
       else
         Qry.ParamByName('cat').AsWideString := TrimmedCategory;
       Qry.ParamByName('ser').AsWideString := TrimmedSeries;
@@ -2156,7 +2173,11 @@ begin
         Qry.ExecSQL;
         Result := True;
       except
-        Result := False;
+        on E : Exception do
+        begin
+          DiagLog('TMModifyTerminologyEntry: ' + E.Message);
+          Result := False;
+        end;
       end;
     finally
       Qry.Free;

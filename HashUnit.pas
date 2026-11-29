@@ -91,14 +91,18 @@ const
 
 //CRC algorithm courtesy of Earl F. Glynn ...
 //(http://www.efg2.com/Lab/Mathematics/CRC.htm)
-function CalcCRC32(p: pchar; length: integer): dword;
+// FIX (Unicode port, fork): over every BYTE of the text. With a PChar
+// (2 bytes a char) only the low byte of each char was used, so lines that
+// differ only by a Greek or Cyrillic letter (U+03B1 / U+00B1...) had the same
+// hash in the subtitle diff.
+function CalcCRC32(p: PByte; length: integer): dword;
 var
   i: integer;
 begin
   result := $FFFFFFFF;
   for i := 0 to length-1 do
   begin
-    result := (result shr 8) xor table[ pbyte(p)^ xor (result and $000000ff) ];
+    result := (result shr 8) xor table[ p^ xor (result and $000000ff) ];
     inc(p);
   end;
   result := not result;
@@ -129,7 +133,7 @@ begin
   end;
   if IgnoreCase then s := AnsiLowerCase(s);
   //return result as a pointer to save typecasting later...
-  result := pointer(CalcCRC32(pchar(s), length(s)));
+  result := pointer(CalcCRC32(PByte(s), length(s) * SizeOf(Char)));
 end;
 //---------------------------------------------------------------------
 

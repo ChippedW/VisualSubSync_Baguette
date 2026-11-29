@@ -37,7 +37,13 @@ var ItasaTyposRules1 = new Array(
 	{ re : / \x24/, msg : "Invalid character: -$-", replaceby : " dollari"},
 	{ re : /([^ ])\x24/, msg : "Invalid character: -$-", replaceby : "$1 dollari"},
 	{ re : /\u2019/, msg : "Invalid character: -\u2019-", replaceby : "'"},
-	{ re : /\u2026/, msg : "Invalid character: -\u2026-", replaceby : "..."}
+	{ re : /\u2026/, msg : "Invalid character: -\u2026-", replaceby : "..."},
+	// Fork: the other typographic signs too, instead of the "^" of the rule
+	// "Invalid character" below (which no longer replaces anything).
+	{ re : /\u2018/, msg : "Invalid character: -\u2018-", replaceby : "'"},
+	{ re : /[\u201C\u201D\u00AB\u00BB]/, msg : "Invalid character: quotation mark", replaceby : "\""},
+	{ re : /[\u2013\u2014]/, msg : "Invalid character: long dash", replaceby : "-"},
+	{ re : /\u00A0/, msg : "Invalid character: non-breaking space", replaceby : " "}
 );
 
 var ItasaTyposRules2a = new Array(
@@ -53,11 +59,11 @@ var ItasaTyposRules2a = new Array(
 	{ re : /ì/, msg : "Accented letter", replaceby: "i'"},
 	{ re : /ò/, msg : "Accented letter", replaceby: "o'"},
 	{ re : /ù/, msg : "Accented letter", replaceby: "u'"},
-	{ re : /[^A-Za-z0-9Ø\.,;:\-_()!"%&£=\?'\+#@\*\\\/ \n\r<>\[\]\{\}]/, msg : "Invalid character", replaceby : "^"}
+	{ re : /[^A-Za-z0-9Ø\.,;:\-_()!"%&£=\?'\+#@\*\\\/ \n\r<>\[\]\{\}]/, msg : "Invalid character (to correct by hand)"}
 );
 
 var ItasaTyposRules2b = new Array(
-	{ re : /[^A-Za-z0-9àáèéìíòóùúÀÁÈÉÌÍÒÓÙÚØ\.,;:\-_()!"%&£=\?'\+#@\*\\\/ \n\r<>\[\]\{\}]/, msg : "Invalid character", replaceby : "^"}
+	{ re : /[^A-Za-z0-9àáèéìíòóùúÀÁÈÉÌÍÒÓÙÚØ\.,;:\-_()!"%&£=\?'\+#@\*\\\/ \n\r<>\[\]\{\}]/, msg : "Invalid character (to correct by hand)"}
 );
 
 var ItasaTyposRules3 = new Array(

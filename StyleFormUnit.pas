@@ -509,13 +509,7 @@ begin
     // Two lines, same as a common real bilingual/wrapped subtitle would
     // be - lets the opaque-box sizing below actually demonstrate the
     // multi-line case instead of only ever seeing a single-line box.
-    // Written as explicit Unicode code points rather than a literal Greek
-    // string - a raw UTF-8 Greek literal in the .pas source depends on
-    // the file being read back with the right encoding (needs a UTF-8
-    // BOM, or the compiler/editor can silently misread it as the system
-    // ANSI codepage and mangle it). Code points compile correctly
-    // regardless of how the source file itself ends up saved.
-    Lines.Add(#$0394#$03B5#$03AF#$03B3#$03BC#$03B1' '#$03C5#$03C0#$03BF#$03C4#$03AF#$03C4#$03BB#$03BF#$03C5);
+    Lines.Add('Sample subtitle'); // Fork: was a Greek text (VSS 2)
     Lines.Add('Sample Text');
     SetLength(LineWidths, Lines.Count);
 

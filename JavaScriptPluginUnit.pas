@@ -56,6 +56,10 @@ type
     procedure SetStop(Value : Integer);
     procedure SetText(Value : WideString);
     procedure SetSubtitle(Value : TSubtitleRange);
+    function GetDelete : Boolean;
+    procedure SetDelete(Value : Boolean);
+    function GetStartOrigin : Integer;
+    procedure SetStartOrigin(Value : Integer);
   public
     constructor Create;
     property OnChangeStart : TSubtitleRangeJSWrapperChangeStartEvent read FOnChangeStart write FOnChangeStart;
@@ -67,6 +71,10 @@ type
     property Stop : Integer read GetStop write SetStop;
     property Text : WideString read GetText write SetText;
     property StrippedText : WideString read GetStrippedText write SetText;
+    // Fork: set to true in FixError to delete this subtitle (see g_JSDeleteRequests).
+    property Delete : Boolean read GetDelete write SetDelete;
+    // Fork: see TSubtitleRange.SpeedStartOrigin (0 = none).
+    property StartOrigin : Integer read GetStartOrigin write SetStartOrigin;
   end;
 
   TSceneChangeWrapper = class(TObject)
@@ -109,6 +117,8 @@ type
 
     FMinimumBlank : Integer;
     FCpsTarget : Integer;
+    FRsTargetIndex : Integer;
+    FRsTargetX100 : Integer;
     FMinimumDuration : Integer;
     FMaximumDuration : Integer;
 
@@ -139,6 +149,9 @@ type
     procedure Set_LAST_CORE_COL_IDX(Value : Integer);
 
     procedure SetCpsTarget(Value : Integer);
+    procedure SetRsTargetIndex(Value : Integer);
+    procedure SetRsTargetX100(Value : Integer);
+    function GetIsUnicode : Boolean;
     procedure SetMinimumDuration(Value : Integer);
     procedure SetMaximumDuration(Value : Integer);
     procedure SetMinimumBlank(Value : Integer);
@@ -164,6 +177,10 @@ type
 
     function GetSubCount : Integer;
     function GetSubAt(Index : Integer) : TSubtitleRangeJSWrapper;
+
+    // Fork: VO subtitles, read only (0-based, sorted by time).
+    function GetVOCount : Integer;
+    function GetVOAt(Index : Integer) : TSubtitleRangeJSWrapper;
 
     function GetFirst : TSubtitleRangeJSWrapper;
     function GetNext(Sub : TSubtitleRangeJSWrapper) : TSubtitleRangeJSWrapper;
@@ -211,6 +228,13 @@ type
     property LAST_CORE_COL_IDX : Integer read FLAST_CORE_COL_IDX;
 
     property CpsTarget : Integer read FCpsTarget;
+    // Fork (Spirit): reading speed target index (0..3 = RS 20 / 26.95 /
+    // 30.95 / 34.95, see jsplugin/common/common.js getTargetDuration).
+    property RsTargetIndex : Integer read FRsTargetIndex;
+    // Fork: lengthening RS target x 100 (the JS bridge has no floats).
+    property RsTargetX100 : Integer read FRsTargetX100;
+    // Fork (Spirit): True when the subtitle file is saved as UTF-8.
+    property IsUnicode : Boolean read GetIsUnicode;
     property MinimumDuration : Integer read FMinimumDuration;
     property MaximumDuration : Integer read FMaximumDuration;
     property MinimumBlank : Integer read FMinimumBlank;
@@ -326,6 +350,8 @@ type
     FNotifySelectionModificationFunc : TJSFunction;
     FNotifyRangeStartDblClickFunc : TJSFunction;
     FNotifyRangeStopDblClickFunc : TJSFunction;
+    // Fork (Spirit): OnSplitSubtitle, called after a split
+    FNotifySplitSubtitleFunc : TJSFunction;
     FCurrentSub, FPreviousSub, FNextSub : TSubtitleRangeJSWrapper;
     FCurrentSubJS, FPreviousSubJS, FNextSubJS : TJSObject;
     FVSSPluginObject : TJSObject;
@@ -370,6 +396,7 @@ type
     function NotifySelectionModification(CurrentSub, PreviousSub, NextSub : TSubtitleRange) : WideString;
     function NotifyRangeStartDblClick(CurrentSub, PreviousSub, NextSub : TSubtitleRange) : WideString;
     function NotifyRangeStopDblClick(CurrentSub, PreviousSub, NextSub : TSubtitleRange) : WideString;
+    function NotifySplitSubtitle(CurrentSub, PreviousSub, NextSub : TSubtitleRange) : WideString;
 
     function GetColumnTitle(Index : Integer) : WideString;
     function GetColumnSize(Index : Integer) : Integer;
@@ -424,10 +451,16 @@ type
 var
   g_SceneChangeWrapper : TSceneChangeWrapper;
   g_VSSCoreWrapper : TVSSCoreWrapper;
+  // Fork: subtitles a plugin's FixError asked to delete ("CurrentSub.Delete =
+  // true"). Only collected while g_JSDeleteAllowed is True (inside
+  // TMainForm.FixErrorInList); the deletion itself is done by main.pas once
+  // every fix has run, after a confirmation, in the same undo step.
+  g_JSDeleteAllowed : Boolean = False;
+  g_JSDeleteRequests : TList = nil;
 
 implementation
 
-uses SysUtils, Windows, WAVDisplayerUnit, MiscToolsUnit, GlobalUnit;
+uses SysUtils, Windows, WAVDisplayerUnit, MiscToolsUnit, GlobalUnit, ParamHelpUnit;
 
 function IsValidSubRange(Sub : TSubtitleRange) : Boolean;
 begin
@@ -602,6 +635,40 @@ begin
     FSubtitleRange.Text := Value;
     FStrippedTextProcessed := False;
   end;
+end;
+
+function TSubtitleRangeJSWrapper.GetStartOrigin : Integer;
+begin
+  if Assigned(FSubtitleRange) then
+    Result := FSubtitleRange.SpeedStartOrigin
+  else
+    Result := 0;
+end;
+
+procedure TSubtitleRangeJSWrapper.SetStartOrigin(Value : Integer);
+begin
+  if Assigned(FSubtitleRange) then
+    FSubtitleRange.SpeedStartOrigin := Value;
+end;
+
+function TSubtitleRangeJSWrapper.GetDelete : Boolean;
+begin
+  Result := g_JSDeleteAllowed and Assigned(g_JSDeleteRequests) and
+    (g_JSDeleteRequests.IndexOf(FSubtitleRange) >= 0);
+end;
+
+procedure TSubtitleRangeJSWrapper.SetDelete(Value : Boolean);
+var i : Integer;
+begin
+  // Ignored outside a fix (error checking, JS actions...).
+  if (not g_JSDeleteAllowed) or (not Assigned(g_JSDeleteRequests)) or
+    (not Assigned(FSubtitleRange)) then
+    Exit;
+  i := g_JSDeleteRequests.IndexOf(FSubtitleRange);
+  if Value and (i < 0) then
+    g_JSDeleteRequests.Add(FSubtitleRange)
+  else if (not Value) and (i >= 0) then
+    g_JSDeleteRequests.Delete(i);
 end;
 
 procedure TSubtitleRangeJSWrapper.SetSubtitle(Value : TSubtitleRange);
@@ -981,6 +1048,9 @@ begin
       begin
         pPluginParam.Description := Desc;
       end;
+      // Fork: a clearer explanation kept in the app (ParamHelpUnit), for the
+      // settings whose own description is unclear or missing.
+      ClearParamDescription(FName, pPluginParam.Name, pPluginParam.Description);
       case ParamObject.TypeOf('Value') of
         JSTYPE_NUMBER:
           if (ParamObject.IsInteger('Value')) then
@@ -1211,6 +1281,7 @@ begin
   FNotifySelectionModificationFunc := nil;
   FNotifyRangeStartDblClickFunc := nil;
   FNotifyRangeStopDblClickFunc := nil;
+  FNotifySplitSubtitleFunc := nil;
 
   FCoreColumnsCount := 0;
   FExtraColumnsCount := 0;
@@ -1238,6 +1309,8 @@ begin
     FreeAndNil(FNotifyRangeStartDblClickFunc);
   if Assigned(FNotifyRangeStopDblClickFunc) then
     FreeAndNil(FNotifyRangeStopDblClickFunc);
+  if Assigned(FNotifySplitSubtitleFunc) then
+    FreeAndNil(FNotifySplitSubtitleFunc);
     
   if Assigned(FGetColumnBGColor) then
     FreeAndNil(FGetColumnBGColor);
@@ -1345,6 +1418,20 @@ end;
 
 //------------------------------------------------------------------------------
 
+// Fork (Spirit): lets the general plugin divide the text and put the cut on
+// a scene change after "Split subtitle".
+function TSimpleJavascriptWrapper.NotifySplitSubtitle(CurrentSub,
+  PreviousSub, NextSub : TSubtitleRange) : WideString;
+begin
+  if Assigned(FNotifySplitSubtitleFunc) then
+  begin
+    FillParamArray(CurrentSub, PreviousSub, NextSub);
+    FNotifySplitSubtitleFunc.Call(FParamArray, Result);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+
 function TSimpleJavascriptWrapper.LoadScript(Filename : WideString) : Boolean;
 var JSFunction : TJSFunction;
     i : Integer;
@@ -1366,6 +1453,7 @@ begin
     FNotifySelectionModificationFunc := FVSSPluginObject.GetFunction('OnSelectedSubtitle');
     FNotifyRangeStartDblClickFunc := FVSSPluginObject.GetFunction('OnRangeStartDblClick');
     FNotifyRangeStopDblClickFunc := FVSSPluginObject.GetFunction('OnRangeStopDblClick');
+    FNotifySplitSubtitleFunc := FVSSPluginObject.GetFunction('OnSplitSubtitle');
 
     JSFunction := FVSSPluginObject.GetFunction('GetExtraColumnsCount');
     if Assigned(JSFunction) then
@@ -1791,6 +1879,21 @@ begin
   FCpsTarget := Value;
 end;
 
+procedure TVSSCoreWrapper.SetRsTargetIndex(Value : Integer);
+begin
+  FRsTargetIndex := Value;
+end;
+
+procedure TVSSCoreWrapper.SetRsTargetX100(Value : Integer);
+begin
+  FRsTargetX100 := Value;
+end;
+
+function TVSSCoreWrapper.GetIsUnicode : Boolean;
+begin
+  Result := Assigned(FVSSCoreEngine) and FVSSCoreEngine.IsSubtitleUnicode;
+end;
+
 procedure TVSSCoreWrapper.SetMinimumDuration(Value : Integer);
 begin
   FMinimumDuration := Value;
@@ -1826,6 +1929,8 @@ begin
   VSSCoreJSObj.SetMethodInfo('GetSubCount', 0, rtInteger);
   VSSCoreJSObj.SetMethodInfo('GetSelectedCount', 0, rtInteger);
   VSSCoreJSObj.SetMethodInfo('GetSubAt', 1, rtObject);
+  VSSCoreJSObj.SetMethodInfo('GetVOCount', 0, rtInteger);
+  VSSCoreJSObj.SetMethodInfo('GetVOAt', 1, rtObject);
 
   VSSCoreJSObj.SetMethodInfo('GetFirst', 0, rtObject);
   VSSCoreJSObj.SetMethodInfo('GetNext', 1, rtObject);
@@ -1976,6 +2081,20 @@ begin
     Exit;
   end;
   Result := MakeWrappedSub(TSubtitleRange(g_GlobalContext.SubList[Index]));
+end;
+
+function TVSSCoreWrapper.GetVOCount : Integer;
+begin
+  Result := FVSSCoreEngine.GetVOCount;
+end;
+
+function TVSSCoreWrapper.GetVOAt(Index : Integer) : TSubtitleRangeJSWrapper;
+var SubtitleRange : TSubtitleRange;
+begin
+  Result := nil;
+  SubtitleRange := FVSSCoreEngine.GetVOAt(Index);
+  if Assigned(SubtitleRange) then
+    Result := MakeWrappedSub(SubtitleRange);
 end;
 
 function TVSSCoreWrapper.GetFirst : TSubtitleRangeJSWrapper;

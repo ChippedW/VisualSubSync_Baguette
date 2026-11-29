@@ -213,6 +213,21 @@ begin
   msg := msg +#10 +'Message: ' +message +#10'Line: ' +IntToStr(report^.lineno);
 end;
 
+// A Delphi exception raised while a script calls into the program (a
+// property set or read, a method call) must not go up through the frames of
+// the JavaScript engine (js3215R.dll): it left the engine broken, and every
+// script run after it crashed (access violations in js3215R.dll) until the
+// program was restarted. It is turned into a script error instead, which
+// stops that script and is reported like any other.
+procedure ReportDelphiException(cx: PJSContext; E: Exception);
+var
+  msg: UTF8String;
+begin
+  // JS_ReportError takes an 8-bit printf format (char*): '%' doubled
+  msg := UTF8String(StringReplace(E.ClassName + ': ' + E.Message, '%', '%%', [rfReplaceAll]));
+  JS_ReportError(cx, PChar(Pointer(PAnsiChar(msg))));
+end;
+
 function IntfBridge_AddProperty(cx: PJSContext; obj: PJSObject; id: jsval; vp: pjsval): JSBool; cdecl;
 begin
   Result := JS_TRUE;
@@ -244,6 +259,7 @@ var
   delphiobj: TJSObject;
   str: TBridgeString;
 begin
+  try // see ReportDelphiException
   jsobj := GetDelphiObject(cx, obj);
   if (jsobj = nil) then
     raise Exception.Create('Unable to find TObject instance.');
@@ -257,6 +273,13 @@ begin
   Result := JS_TRUE;
   if (delphiobj.HasNativeProperty(jsobj, str, false)) then
     vp^ := delphiobj.GetNativeProperty(jsobj, str)
+  except
+    on E: Exception do
+    begin
+      ReportDelphiException(cx, E);
+      Result := JS_FALSE;
+    end;
+  end;
 end;
 
 function IntfBridge_ResolveOp(cx: PJSContext; obj: PJSObject; id: jsval): JSBool; cdecl;
@@ -272,6 +295,7 @@ var
   paramName: TBridgeString;
   msg : String;
 begin
+  try // see ReportDelphiException
   jsobj := GetDelphiObject(cx, obj);
   if (jsobj = nil) then
     raise Exception.Create('Unable to find TObject instance.');
@@ -292,9 +316,16 @@ begin
     JS_ReportError(cx, PChar(msg));
     Result := JS_FALSE;
   end;
+  except
+    on E: Exception do
+    begin
+      ReportDelphiException(cx, E);
+      Result := JS_FALSE;
+    end;
+  end;
 end;
 
-function IntfBridge_MethodCall(cx: PJSContext; obj: PJSObject; argc: uintN; argv: pjsval; rval: pjsval): JSBool; cdecl;
+function MethodCallUnsafe(cx: PJSContext; obj: PJSObject; argc: uintN; argv: pjsval; rval: pjsval): JSBool; cdecl; // kept cdecl: its asm reads the parameters from the stack
 type
   TParm = record
     case Integer of
@@ -553,6 +584,19 @@ begin
   SetLength(arglist, 0);
   SetLength(strlist, 0);
   Result := JS_TRUE;
+end;
+
+function IntfBridge_MethodCall(cx: PJSContext; obj: PJSObject; argc: uintN; argv: pjsval; rval: pjsval): JSBool; cdecl;
+begin
+  try // see ReportDelphiException
+    Result := MethodCallUnsafe(cx, obj, argc, argv, rval);
+  except
+    on E: Exception do
+    begin
+      ReportDelphiException(cx, E);
+      Result := JS_FALSE;
+    end;
+  end;
 end;
 
 function  ArrayBridge_AddProperty(cx: PJSContext; obj: PJSObject; id: jsval; vp: pjsval): JSBool; cdecl;

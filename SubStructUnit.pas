@@ -58,6 +58,11 @@ type
 
     Node : PVirtualNode; // TSubtitleRange and tree node are linked both way
 
+    // Fork: start before the Speed fix first moved it earlier (0 = never
+    // moved), so that its Max start move is a limit in total and not again
+    // at every Fix all. Kept in memory only, not saved, not copied by Assign.
+    SpeedStartOrigin : Integer;
+
     procedure Assign(const Range : TRange); override;
     procedure SaveToStream(Stream : TStream); override;
     procedure LoadFromStream(Stream : TStream); override;
@@ -115,6 +120,16 @@ type
     // e.g. only for Italian-target projects - instead of applying rules
     // meant for one language to subtitles in another.
     function GetTargetLanguage : WideString;
+
+    // Fork (Spirit): True when the current subtitle file is saved as
+    // Unicode (UTF-8). Exposed to JS plugins as VSSCore.IsUnicode.
+    function IsSubtitleUnicode : Boolean;
+
+    // Fork: read-only access to the VO subtitles (the "VO" file of the
+    // project), sorted by time. Exposed to JS plugins as
+    // VSSCore.GetVOCount() / VSSCore.GetVOAt(i). 0 when there is no VO.
+    function GetVOCount : Integer;
+    function GetVOAt(Index : Integer) : TSubtitleRange;
 
   end;
 

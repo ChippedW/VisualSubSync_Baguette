@@ -281,7 +281,7 @@ begin
 
   OldFont := SelectObject(DC, BoldFont);
 
-  Msg := pErrorData.GlobalMsg;
+  Msg := pErrorData.GlobalMsg + PluginOriginTag(pErrorData.Filename);
   if pErrorData.ContextMsg <> '' then
     Msg := Msg + ' (' + pErrorData.ContextMsg +')';
   GetTextExtentPoint32W(DC, PWideChar(Msg), Length(Msg), xysize);

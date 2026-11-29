@@ -32,7 +32,7 @@ object SplitSubtitleForm: TSplitSubtitleForm
     Width = 260
     Height = 16
     AutoSize = False
-    Caption = #913#961#953#952#956#972#962' '#964#956#951#956#940#964#969#957' ('#943#963#949#962' '#963#949' '#947#961#945#956#956#941#962')'#58
+    Caption = 'Number of parts (equal in lines):'
   end
   object lblBaseName: TTntLabel
     Left = 16
@@ -40,7 +40,7 @@ object SplitSubtitleForm: TSplitSubtitleForm
     Width = 260
     Height = 16
     AutoSize = False
-    Caption = #908#957#959#956#945' '#945#961#967#949#943#969#957'/'#966#945#954#941#955#959#965':'
+    Caption = 'Name of the files / folder:'
   end
   object lblPreview: TTntLabel
     Left = 16
