@@ -48,7 +48,7 @@ Tested before the release:
 
 #### From Spirit
 
-- **Spirit's 12 checks**, with their settings: overlapping and minimum blank, scene change, filter inside, speed, series of fast subtitles, sticky blank, and more. VSS 2's 4 checks that did the same thing are hidden.
+- **Spirit's 12 checks**, with their settings: overlapping and minimum blank, scene change, filter inside, speed, series of fast subtitles, sticky blank, and more. VSS 2's 4 checks that did the same thing are hidden: Spirit's do the same work and more (unbalanced lines, subtitles that do not need two lines, badly placed tags, one scene change safety zone for every check...).
 - **The SW2 / SW3 / SW4 presets** (UK / US × English / French).
 - **Spirit's columns**: Rating, Pixels and Blank.
 - **Spirit's double-click** on a subtitle's start or end on the waveform, and its scene change handling when splitting.

@@ -13,7 +13,8 @@ Christophe Paris (ToffParis)
 Enhanced Version
 ----------------
 Red5goahead
-  - Developer of VisualSubSync Enhanced (1.x versions)
+  - Developer of VisualSubSync Enhanced (1.x versions), with Kickaha, Nixxo
+    and Rock3r (Italiansubs.net)
   - Repository: https://github.com/Red5goahead/VisualSubSync-Enhanced
   - Extended features: filter graphs, LAV codecs, resync tools, etc.
   - License: GNU General Public License v2 (GPLv2)
@@ -21,6 +22,7 @@ Red5goahead
 Current Edition (2.0.0.0)
 -------------------------
 fansubbers.gr Community
+  - Contributors: trias, Antonis, Guilbert, nathbot
   - Modern port to Delphi 12.1
   - Windows 10/11 compatibility and optimization
   - Greek language support and localization
@@ -35,12 +37,13 @@ Spirit
     Filter inside, Sticky blank, Speed, Rating / Pixels / Blank columns...)
   - Repository: https://bitbucket.org/spirit/visualsubsync
   - License: GNU General Public License v2 (GPLv2)
-  - Some of its plugins by Nathbot and thyresias (credited in each file)
+  - Authors of its check plugins (credited in each file): Spirit, Nathbot,
+    Thyresias, Toff (Christophe Paris), Dapitch666, Kickaha, Rock3r, trias
 
 This Fork (VisualSubSync_Baguette)
 ----------------------------------
   - VisualSubSync 2.0.0.0 with the Spirit edition, plus its own features
-    (see CHANGES.md); the files it changed say so ("Fork:" comments)
+    (see CHANGES.md, which lists what it changed in each part)
   - Repository: https://github.com/ChippedW/VisualSubSync_Baguette
   - License: GNU General Public License v2 (GPLv2)
 

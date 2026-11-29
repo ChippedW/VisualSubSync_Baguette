@@ -941,6 +941,7 @@ type
     // .dfm change), see CreateExtractPreciseSCMenuItems.
     pmiExtractPreciseSC : TTntMenuItem;
     MenuItemExtractPreciseSC : TTntMenuItem;
+    MenuItemCurrentSettings : TTntMenuItem;
     pmiFindSCInSelection : TTntMenuItem;
     // Fork: Checks menu items created in code (see CreateChecksMenuItems).
     MenuItemChecksDetectSC : TTntMenuItem;
@@ -961,6 +962,7 @@ type
     MenuItemAIShowPanel : TTntMenuItem;
     FAIBusy : Boolean;
     FAIContextHint : string;
+    FAIModelUsed : string;  // FEATURE: "claude-opus-5-5 (Claude Code)", '' = not known
     // FEATURE: "No VO (sign/caption)" - created in code (no .dfm change),
     // see CreateNoVOMenuItems.
     pmiMemoSubtitleVONoVO : TTntMenuItem;
@@ -1061,6 +1063,8 @@ type
     ToggleStartSubtitleTime : Integer;
     SubtitleFileHeader : WideString;
     SubtitleFileFooter : WideString;
+    // FIX: the "Comment:" lines of a loaded .ass / .ssa, written back on save
+    SubtitleFileComments : WideString;
     VideoPreviewNeedSubtitleUpdate : Boolean;
     DisableVideoUpdatePreview : Boolean;
 
@@ -1426,6 +1430,10 @@ type
     procedure ApplyPluginParams(JPlugin : TJavaScriptPlugin);
     // Fork: GetTargetLanguage, for the Preferences.
     function TargetLanguageCode : WideString;
+    // FEATURE: "Current settings..." (File menu, see CurrentSettingsFormUnit):
+    // one row per setting in use, "Group<TAB>Setting<TAB>Value<TAB>Origin".
+    procedure GetCurrentSettings(Rows : TStrings);
+    procedure ActionCurrentSettingsClick(Sender : TObject);
 
     // FEATURE: "Lock video window with columns" (public, because the
     // detached video window's right-click menu uses it too).
@@ -1469,6 +1477,7 @@ type
     function AIContextFile : WideString;
     function AIReadContext : WideString;
     function AIAllSubtitles(VO : Boolean) : WideString;
+    function AIModelLine : WideString;
     procedure RunAIRequest(const SystemPrompt, Prompt : WideString; AllowWeb : Boolean;
       TimeoutMs : Cardinal; const OnDone : TAIDoneProc);
     procedure ButtonAIGetContextClick(Sender : TObject);
@@ -1496,7 +1505,9 @@ type
     procedure DiagAppException(Sender : TObject; E : Exception);
     procedure DiagActiveFormChange(Sender : TObject);
     function CanExtractPreciseSceneChange(ShowMessages : Boolean) : Boolean;
-    procedure RunPreciseSceneChangeExtraction;
+    procedure RunPreciseSceneChangeExtraction(Method : Integer = -1);
+    function AskSceneChangeMethod(const Msg, Title, NoCaption : WideString) : Integer;
+    procedure RememberSceneChangeNo;
     procedure ActionFindSceneChangeInSelectionClick(Sender : TObject);
     function HasFixedKeyframeInterval(const SCArray : TIntegerDynArray; out IntervalMs : Integer) : Boolean;
     function AreKeyframesUnreliable(const SCArray : TIntegerDynArray; out Reason : WideString) : Boolean;
@@ -1725,7 +1736,8 @@ uses Math, StrUtils, FindFormUnit, AboutFormUnit,
   SubtitleTimingFormUnit, System.Zip, mshtml, ClipBrd, uLkJSON, WinINet,
   Registry, SourceFileOperationCancel,
   CrispASRUnit, CrispASRTranslateFormUnit, CrispASRSettingsFormUnit,
-  SdhCleanUnit, PresetManagerUnit, AIAgentUnit, System.IOUtils, DebugLogUnit;
+  SdhCleanUnit, PresetManagerUnit, AIAgentUnit, System.IOUtils, DebugLogUnit,
+  CurrentSettingsFormUnit;
 
 {$R *.dfm}
 
@@ -5058,6 +5070,7 @@ begin
 
   SubtitleFileHeader := '';
   SubtitleFileFooter := '';
+  SubtitleFileComments := '';
   WAVDisplayer.ClearRangeList;
 
   SRTParser := TSRTParser.Create;
@@ -5106,6 +5119,7 @@ begin
   begin
     SubtitleFileHeader := '';
     SubtitleFileFooter := '';
+    SubtitleFileComments := '';
     WAVDisplayer.ClearRangeList;
     vtvSubsList.Clear;
     IsUTF8 := GetUTF8Default; // FIX: no file yet, see LoadSRT
@@ -5121,6 +5135,7 @@ begin
   IsUTF8 := ssaParser.GetIsUTF8;
   SubtitleFileHeader := ssaParser.GetHeaderLines;
   SubtitleFileFooter := ssaParser.GetFooterLines;
+  SubtitleFileComments := ssaParser.GetCommentLines;
 
   StyleFormInstance.LoadStylesFromParser(ssaParser);
 
@@ -5986,15 +6001,24 @@ end;
 
 //------------------------------------------------------------------------------
 
+const
+  // FEATURE: the two methods, in the scene change messages.
+  SCENE_METHODS_HELP = 'scenecut: to the frame, slower (about 2 minutes for a 45-minute episode). ' +
+    'ffmpeg: faster, but it also marks some camera moves and flashes. ' +
+    'The highlighted button is the method chosen in the Preferences.';
+
 procedure TMainForm.LoadVideoSceneChange;
 var SceneChangeFileName : WideString;
     SCArray :TIntegerDynArray;
     Unreliable : Boolean;
     UnreliableReason : WideString;
     VideoAtCheck : WideString;
+    OldFile : Boolean;
+    IntervalMs : Integer;
 begin
   Unreliable := False;
   UnreliableReason := '';
+  OldFile := False;
   // Check for a '.scenechange' file
   SceneChangeFileName := WideChangeFileExt(CurrentProject.VideoSource,
     '.scenechange');
@@ -6002,6 +6026,19 @@ begin
   if WideFileExists(SceneChangeFileName) then
   begin
     LoadSceneChange(SceneChangeFileName, SCArray);
+    // FIX: a .scenechange made earlier from the keyframes (by VSS 2,
+    // Enhanced, Spirit or an earlier version of this one) was loaded without
+    // any check: with WEB-DL keyframes every 2.002 s, all its markers are
+    // false and the checks and fixes snap subtitles to them. Only the safe
+    // test here (fixed interval, see HasFixedKeyframeInterval): real scene
+    // changes are never evenly spaced.
+    if HasFixedKeyframeInterval(SCArray, IntervalMs) then
+    begin
+      Unreliable := True;
+      OldFile := True;
+      UnreliableReason := 'are placed at fixed intervals (every ' +
+        Format('%.3f', [IntervalMs / 1000], TFormatSettings.Invariant) + ' s)';
+    end;
   end
   else
   begin
@@ -6024,22 +6061,36 @@ begin
   // the markers above misleading - offer the precise extraction. Deferred
   // until the project has finished loading; skipped if another video got
   // loaded meanwhile.
-  if Unreliable and CanExtractPreciseSceneChange(False) then
+  // FIX: the question is asked once per video - "No" is remembered in the
+  // project (see RememberSceneChangeNo), else a file of keyframes the user
+  // chose to keep would bring it back each time the project is opened.
+  if Unreliable and CanExtractPreciseSceneChange(False) and
+     (not WideSameText(CurrentProject.SceneChangeNoAsk, WideExtractFileName(CurrentProject.VideoSource))) then
   begin
     VideoAtCheck := CurrentProject.VideoSource;
     TThread.ForceQueue(nil,
       procedure
+      var Msg : WideString;
+          Method : Integer;
       begin
         if (not Assigned(CurrentProject)) or (CurrentProject.VideoSource <> VideoAtCheck) then
           Exit;
-        if MessageBoxW(Handle, PWideChar(WideString(
-          'The keyframes of this video ' + UnreliableReason + ', so they do not follow shot changes. ' +
-          'This is typical of WEB-DL releases. Extract precise scene changes now?' + #13#10#13#10 +
-          'This may take a few minutes. You can also do it later from the "Extract precise ' +
-          'scene changes..." command.')),
-          PWideChar(WideString('Scene changes')),
-          MB_YESNO or MB_ICONQUESTION or MB_TOPMOST) = IDYES then
-          RunPreciseSceneChangeExtraction;
+        if OldFile then
+          Msg := 'The scene changes of this video (its .scenechange file, made earlier from the ' +
+            'keyframes of the video, for example by another version of ' +
+            'VisualSubSync) ' + UnreliableReason + ', so they do not follow shot changes. ' +
+            'This is typical of WEB-DL releases. Extract precise scene changes now? This replaces ' +
+            'that file, including any scene change added or deleted by hand.'
+        else
+          Msg := 'The keyframes of this video ' + UnreliableReason + ', so they do not follow shot changes. ' +
+            'This is typical of WEB-DL releases. Extract precise scene changes now?';
+        Msg := Msg + #13#10#13#10 + SCENE_METHODS_HELP + #13#10#13#10 +
+          'You can also do it later from the "Extract precise scene changes..." command.';
+        Method := AskSceneChangeMethod(Msg, 'Scene changes', 'No');
+        if Method >= 0 then
+          RunPreciseSceneChangeExtraction(Method)
+        else
+          RememberSceneChangeNo;
       end);
   end;
 end;
@@ -6188,6 +6239,7 @@ end;
 // the VO.
 procedure TMainForm.CreateChecksMenuItems;
 var Sep : TTntMenuItem;
+    ParentItem : TMenuItem;
 begin
   Sep := TTntMenuItem.Create(Self);
   Sep.Caption := '-';
@@ -6200,6 +6252,13 @@ begin
   MenuItemCleanSdhVO.Caption := 'Clean the SDH of the VO...';
   MenuItemCleanSdhVO.OnClick := ActionCleanSdhVOClick;
   SubMenuItemErrorChecking.Add(MenuItemCleanSdhVO);
+  // FEATURE: File > Current settings... (see GetCurrentSettings), under the
+  // presets.
+  MenuItemCurrentSettings := TTntMenuItem.Create(Self);
+  MenuItemCurrentSettings.Caption := 'Current settings...';
+  MenuItemCurrentSettings.OnClick := ActionCurrentSettingsClick;
+  ParentItem := MenuItemLoadPresets.Parent;
+  ParentItem.Insert(ParentItem.IndexOf(MenuItemLoadPresets) + 1, MenuItemCurrentSettings);
 end;
 
 // Fork: "Clean the SDH of the VO..." (see SdhCleanUnit). Writes <VO>.nosdh.srt next to the VO (the original is kept)
@@ -6597,8 +6656,10 @@ end;
 // subtitle when nothing was selected -- with CrispASR/MADLAD into the
 // effective target language (GetTargetLanguage). Insert replaces exactly
 // that: the trimmed selection, or the whole subtitle. The VO is never
-// touched. Lines are joined with a space before translating; the user
-// breaks the line again in the window. See CrispASRUnit.pas.
+// touched. A text that is no dialogue is translated as one line (the user
+// breaks the line again in the window); each speaker of a dialogue is
+// translated on its own line (see CrispASRTranslateFormUnit). See
+// CrispASRUnit.pas.
 procedure TMainForm.pmiCrispASRTranslateClick(Sender : TObject);
 var
   Lang, Translation, IniFilename, AppDataSub : string;
@@ -6637,7 +6698,7 @@ begin
       Exit;
 
   if not TCrispASRTranslateForm.Execute(IniFilename, AppDataSub,
-    CrispPrepareText(FCrispSourceText), Lang, Translation) then
+    FCrispSourceText, Lang, Translation) then
     Exit;
 
   // The field must still hold the same subtitle (e.g. playback did not move
@@ -6845,17 +6906,20 @@ end;
 
 // FEATURE: "Extract precise scene changes..." menu command.
 procedure TMainForm.ActionExtractPreciseSceneChangeClick(Sender : TObject);
+var Method : Integer;
 begin
   if not CanExtractPreciseSceneChange(True) then
     Exit;
-  if MessageBoxW(Handle, PWideChar(WideString(
+  // FEATURE: the detection method is chosen in the message (the one of the
+  // Preferences is the default button).
+  Method := AskSceneChangeMethod(
     'This will replace the current scene changes of this video, including any you added ' +
     'or deleted by hand, with precisely detected ones.' + #13#10#13#10 +
-    'This may take a few minutes. Continue?')),
-    PWideChar(WideString('Extract precise scene changes')),
-    MB_YESNO or MB_ICONQUESTION) <> IDYES then
+    SCENE_METHODS_HELP + #13#10#13#10 + 'Continue?',
+    'Extract precise scene changes', 'Cancel');
+  if Method < 0 then
     Exit;
-  RunPreciseSceneChangeExtraction;
+  RunPreciseSceneChangeExtraction(Method);
 end;
 
 //------------------------------------------------------------------------------
@@ -6905,10 +6969,91 @@ end;
 
 // FEATURE: runs the extraction (shared with new project creation, see
 // TProjectForm.ExtractPreciseSceneChange) and loads the new markers.
-procedure TMainForm.RunPreciseSceneChangeExtraction;
+// Method: 1 = scenecut, 0 = ffmpeg, -1 = the one of the Preferences.
+procedure TMainForm.RunPreciseSceneChangeExtraction(Method : Integer);
 begin
-  if ProjectForm.ExtractPreciseSceneChange(CurrentProject.VideoSource, Handle) then
+  if ProjectForm.ExtractPreciseSceneChange(CurrentProject.VideoSource, Handle, Method) then
     LoadVideoSceneChange;
+end;
+
+//------------------------------------------------------------------------------
+
+// FEATURE: asks whether to extract precise scene changes, and with which
+// method: 1 = scenecut, 0 = ffmpeg, -1 = no (NoCaption, Esc or closing the
+// window). The method chosen in the Preferences is the default button.
+function TMainForm.AskSceneChangeMethod(const Msg, Title, NoCaption : WideString) : Integer;
+const
+  GAP = 8;
+var Dlg : TForm;
+    Btn : array[0..2] of TButton;
+    Caps : array[0..2] of string;
+    Names : array[0..2] of string;
+    i, Total, X : Integer;
+    DefBtn : TMsgDlgBtn;
+begin
+  if ConfigObject.SceneDetectMethod = 1 then
+    DefBtn := mbYes
+  else
+    DefBtn := mbNo;
+  Dlg := CreateMessageDialog(Msg, mtConfirmation, [mbYes, mbNo, mbCancel], DefBtn);
+  try
+    Dlg.Caption := Title;
+    Names[0] := 'Yes'; Names[1] := 'No'; Names[2] := 'Cancel';
+    Caps[0] := 'scenecut (precise)'; Caps[1] := 'ffmpeg (fast)'; Caps[2] := NoCaption;
+    Dlg.Canvas.Font := Dlg.Font;
+    Total := 0;
+    for i := 0 to 2 do
+    begin
+      Btn[i] := Dlg.FindComponent(Names[i]) as TButton;
+      if not Assigned(Btn[i]) then
+        Continue;
+      Btn[i].Caption := Caps[i];
+      if Btn[i].Width < Dlg.Canvas.TextWidth(Caps[i]) + 24 then
+        Btn[i].Width := Dlg.Canvas.TextWidth(Caps[i]) + 24;
+      Inc(Total, Btn[i].Width);
+    end;
+    Inc(Total, 2 * GAP);
+    if Dlg.ClientWidth < Total + 2 * GAP then
+      Dlg.ClientWidth := Total + 2 * GAP;
+    X := (Dlg.ClientWidth - Total) div 2;
+    for i := 0 to 2 do
+      if Assigned(Btn[i]) then
+      begin
+        Btn[i].Left := X;
+        Inc(X, Btn[i].Width + GAP);
+      end;
+    case Dlg.ShowModal of
+      mrYes: Result := 1;
+      mrNo: Result := 0;
+    else
+      Result := -1;
+    end;
+  finally
+    Dlg.Free;
+  end;
+end;
+
+//------------------------------------------------------------------------------
+
+// FEATURE: "No" to the scene change question - remembered for this video in
+// the project (written right away, so it holds even if the project is not
+// saved), see LoadVideoSceneChange.
+procedure TMainForm.RememberSceneChangeNo;
+var Ini : TIniFile;
+begin
+  if not Assigned(CurrentProject) then
+    Exit;
+  CurrentProject.SceneChangeNoAsk := WideExtractFileName(CurrentProject.VideoSource);
+  if WideFileExists(CurrentProject.Filename) then
+  begin
+    EnsureUnicodeIniFile(CurrentProject.Filename);
+    Ini := TIniFile.Create(CurrentProject.Filename);
+    try
+      Ini.WriteString('VisualSubsync', 'SceneChangeNoAsk', CurrentProject.SceneChangeNoAsk);
+    finally
+      Ini.Free;
+    end;
+  end;
 end;
 
 //------------------------------------------------------------------------------
@@ -7489,6 +7634,8 @@ begin
 
   ProjectFileIni.WriteString('VisualSubsync','Presets', Project.Presets);
   ProjectFileIni.WriteString('VisualSubsync','TargetLanguage', Project.TargetLanguage);
+  if Project.SceneChangeNoAsk <> '' then
+    ProjectFileIni.WriteString('VisualSubsync','SceneChangeNoAsk', Project.SceneChangeNoAsk);
 
   ProjectFileIni.Free;
 
@@ -8107,6 +8254,10 @@ begin
       begin
         CurrentProject.TargetLanguage := SUPPORTED_LANGUAGES[ProjectForm.cbbTargetLanguage.ItemIndex].Code;
         SyncDictionaryLanguagesToTarget;
+        // FIX: the spellcheck dictionary follows the new language at once
+        // (before, it stayed in the old language until the project was
+        // opened again).
+        SyncSpellDictionaryToLanguage(False);
         UpdateFixTyposMenuState;
         ProjectHasChanged := True;
       end;
@@ -9840,6 +9991,9 @@ begin
     DiagSetEnabled(ConfigObject.DebugLog, g_UserDataPath,
       ApplicationName + ' ' + AppVersionText);
     SyncDictionaryLanguagesToTarget;
+    // FIX: same when the program's language changed (it is the one in use
+    // when neither the preset nor the project sets one).
+    SyncSpellDictionaryToLanguage(False);
     UpdateFixTyposMenuState;
     UpdateDetachedVideoTopMost;
     // Keep the toolbar toggle in sync if the setting was just changed
@@ -12275,6 +12429,39 @@ end;
 
 //------------------------------------------------------------------------------
 
+// FIX: the "Comment:" lines of [Events] (notes, lines commented out in
+// Aegisub) were dropped when a .ass / .ssa was saved. They are written back
+// as they were, at the top of [Events]. Only their first field changes
+// between the two formats: "Marked=0" (SSA) <-> a layer (ASS).
+function SSACommentLines(const Comments : WideString; ToSSA : Boolean) : WideString;
+var Lines : TStringList;
+    i, p : Integer;
+    Body, First : WideString;
+begin
+  Result := '';
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Comments;
+    for i := 0 to Lines.Count-1 do
+    begin
+      Body := TrimLeft(Copy(Lines[i], Length('Comment:') + 1, MaxInt));
+      p := Pos(',', Body);
+      if (p = 0) then
+        Continue;
+      First := Copy(Body, 1, p - 1);
+      if ToSSA and not StartsText('Marked=', Trim(First)) then
+        First := 'Marked=0'
+      else if (not ToSSA) and StartsText('Marked=', Trim(First)) then
+        First := '0';
+      if (Result <> '') then
+        Result := Result + #13#10;
+      Result := Result + 'Comment: ' + First + Copy(Body, p, MaxInt);
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
 procedure TMainForm.SaveSubtitlesAsSSA(Filename, PreviousExt: WideString; InUTF8 : Boolean; Translator : TTranslator; ExcludeUnselected : Boolean);
 var i : integer;
     Subrange : TSubtitleRange;
@@ -12352,6 +12539,15 @@ begin
   WriteStringLnStream('', FS);
   WriteStringLnStream('[Events]', FS);
   WriteStringLnStream('Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text', FS);
+  // FIX: the "Comment:" lines of the loaded file (see SSACommentLines)
+  s := SSACommentLines(SubtitleFileComments, True);
+  if (s <> '') and (not ExcludeUnselected) then
+  begin
+    if InUTF8 then
+      WriteStringLnStream(UTF8Encode(s), FS)
+    else
+      WriteStringLnStream(EncodeSubtitleAnsi(s), FS);
+  end;
 
   //Dialogue: Marked=0,0:00:05.00,0:00:07.00,*Default,,0000,0000,0000,,toto tata
 
@@ -12758,6 +12954,15 @@ begin
   WriteStringLnStream('', FS);
   WriteStringLnStream('[Events]', FS);
   WriteStringLnStream('Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text', FS);
+  // FIX: the "Comment:" lines of the loaded file (see SSACommentLines)
+  s := SSACommentLines(SubtitleFileComments, False);
+  if (s <> '') and (not ExcludeUnselected) then
+  begin
+    if InUTF8 then
+      WriteStringLnStream(UTF8Encode(s), FS)
+    else
+      WriteStringLnStream(EncodeSubtitleAnsi(s), FS);
+  end;
 
   Lines := TStringList.Create;
   try
@@ -19900,6 +20105,236 @@ begin
   Result := GetTargetLanguage;
 end;
 
+//------------------------------------------------------------------------------
+
+// FEATURE: the settings in use and where each one comes from, for the
+// "Current settings..." window. The same rules as the code that applies
+// them: GetTargetLanguage (preset, then project, then Preferences),
+// SyncSpellDictionaryToLanguage, EffectiveRsTarget, PresetSetsSetting (a
+// key the active preset sets), IsPluginAllowedForProject and
+// ApplyPluginParams (checks limited to a language, Line following the check
+// of the language).
+procedure TMainForm.GetCurrentSettings(Rows : TStrings);
+var C : TConfigObject;
+    Snap : TMemIniFile;
+    PresetName, Lang, Origin, Dict, V, Group, State : WideString;
+    MaxParam, SwitchParam, Leader : string;
+    HasProject : Boolean;
+    i, j, R : Integer;
+    Info : TJSPluginInfo;
+    P : PJSPluginParam;
+    SC : TIntegerDynArray;
+    FS : TFormatSettings;
+
+  procedure Add(const AGroup, AName, AValue, AFrom : WideString);
+  begin
+    Rows.Add(AGroup + #9 + AName + #9 + AValue + #9 + AFrom);
+  end;
+
+  // A setting the active preset may set.
+  function From(const Section, Key : String) : WideString;
+  begin
+    if C.PresetSetsSetting(Section, Key) then
+      Result := 'Preset ' + PresetName
+    else
+      Result := 'App (Preferences)';
+  end;
+
+  function Value(const Section, Key : String) : WideString;
+  begin
+    Result := Snap.ReadString(Section, Key, '');
+  end;
+
+  function YesNo(const Section, Key : String) : WideString;
+  begin
+    if Snap.ReadBool(Section, Key, False) then
+      Result := 'Yes'
+    else
+      Result := 'No';
+  end;
+
+begin
+  C := ConfigObject;
+  FS := TFormatSettings.Invariant;
+  HasProject := Assigned(CurrentProject) and (CurrentProject.Filename <> '');
+  PresetName := ChangeFileExt(C.PresetFile, '');
+  Lang := GetTargetLanguage;
+  Snap := C.Snapshot;
+  try
+    // --- Project and language ---
+    Group := 'Project and language';
+    if HasProject then
+      Add(Group, 'Project', WideExtractFileName(CurrentProject.Filename), 'File > Open project')
+    else
+      Add(Group, 'Project', 'none open', '');
+
+    if PresetName = '' then
+      V := 'none'
+    else
+      V := PresetName;
+    if HasProject and (PresetName = '') then
+      Origin := 'Project (no preset chosen for it)'
+    else if HasProject then
+      Origin := 'Project (the preset chosen for it)'
+    else
+      Origin := 'File > Load presets (kept from the last session)';
+    Add(Group, 'Active preset', V, Origin);
+
+    if Lang = '' then
+      V := 'none'
+    else
+      V := GetLanguageInfoByCode(Lang).NameEnglish + ' (' + UpperCase(Lang) + ')';
+    if C.PresetLanguage <> '' then
+    begin
+      Origin := 'Preset ' + PresetName;
+      if HasProject and (CurrentProject.TargetLanguage <> '') and
+         not SameText(CurrentProject.TargetLanguage, C.PresetLanguage) then
+        Origin := Origin + ' (it comes before the project''s, ' +
+          UpperCase(CurrentProject.TargetLanguage) + ')';
+    end
+    else if HasProject and (CurrentProject.TargetLanguage <> '') then
+      Origin := 'Project (Project Properties)'
+    else
+      Origin := 'App (Preferences)';
+    Add(Group, 'Language', V, Origin);
+
+    Dict := FSpellChecker.GetCurrentDictName;
+    if Dict = '' then
+    begin
+      V := 'none';
+      Origin := '';
+    end
+    else
+    begin
+      V := Dict;
+      if (C.PresetDictionary <> '') and SameText(Dict, C.PresetDictionary) then
+        Origin := 'Preset ' + PresetName
+      else if SameText(Dict, DictionaryForLanguage(Lang)) then
+        Origin := 'Program (built-in rule): the dictionary of the language'
+      else if HasProject and SameText(Dict, CurrentProject.Dictionary) then
+        Origin := 'Project'
+      else
+        Origin := 'Chosen by hand';
+    end;
+    Add(Group, 'Spelling dictionary', V, Origin);
+
+    if HasProject then
+    begin
+      if CurrentProject.IsUTF8 then
+        V := 'UTF-8 (Typography: en dash, no-break spaces)'
+      else
+        V := 'ANSI (Typography: plain characters)';
+      Add(Group, 'Subtitle file encoding', V, 'The subtitle file');
+      if CurrentProject.SubtitlesVO <> '' then
+        V := WideExtractFileName(CurrentProject.SubtitlesVO)
+      else
+        V := 'none';
+      Add(Group, 'VO subtitles', V, 'Project (Project Properties)');
+    end;
+
+    // --- Timing and reading speed ---
+    Group := 'Timing and reading speed';
+    V := 'RS ' + FormatFloat('0.##', C.EffectiveRsTarget, FS);
+    if C.PresetHasRsTarget then
+      Origin := 'Preset ' + PresetName
+    else if PresetName <> '' then
+      Origin := 'App (Preferences): the preset sets none'
+    else
+      Origin := 'App (Preferences)';
+    Add(Group, 'Lengthening target (fixes of a too fast subtitle)', V, Origin);
+    Add(Group, 'Characters per second target', Value('Misc', 'SpaceKeyCPSTarget'), From('Misc', 'SpaceKeyCPSTarget'));
+    Add(Group, 'Blank between subtitles (ms)', Value('Misc', 'SpaceKeyBlankBetweenSubtitles'), From('Misc', 'SpaceKeyBlankBetweenSubtitles'));
+    Add(Group, 'Minimum subtitle duration (ms)', Value('Misc', 'SpaceKeyMinimalDuration'), From('Misc', 'SpaceKeyMinimalDuration'));
+    Add(Group, 'Maximum subtitle duration (ms)', Value('Misc', 'MaximumSubtitleDuration'), From('Misc', 'MaximumSubtitleDuration'));
+
+    // --- Scene changes ---
+    Group := 'Scene changes';
+    if Assigned(CurrentProject) and WideFileExists(CurrentProject.VideoSource) then
+    begin
+      SC := g_SceneChangeWrapper.GetSCArray;
+      V := IntToStr(Length(SC)) + ' marks';
+      if WideFileExists(WideChangeFileExt(CurrentProject.VideoSource, '.scenechange')) then
+        Origin := 'File ' + WideExtractFileName(WideChangeFileExt(CurrentProject.VideoSource, '.scenechange'))
+      else
+        Origin := 'Keyframes of the video';
+    end
+    else
+    begin
+      V := 'none (no video)';
+      Origin := '';
+    end;
+    Add(Group, 'Scene changes of the video', V, Origin);
+    Add(Group, 'Safety zone offset, start (ms)', Value('WAVDisplay', 'SceneChangeStartOffset'), From('WAVDisplay', 'SceneChangeStartOffset'));
+    Add(Group, 'Safety zone offset, stop (ms)', Value('WAVDisplay', 'SceneChangeStopOffset'), From('WAVDisplay', 'SceneChangeStopOffset'));
+    Add(Group, 'Filter inside subtitle (ms)', Value('WAVDisplay', 'SceneChangeFilterOffset'), From('WAVDisplay', 'SceneChangeFilterOffset'));
+    Add(Group, 'Show scene change', YesNo('WAVDisplay', 'ShowSceneChange'), From('WAVDisplay', 'ShowSceneChange'));
+    if C.SceneDetectMethod = 1 then
+      V := 'scenecut'
+    else
+      V := 'ffmpeg, threshold ' + Value('SceneDetection', 'FfmpegThreshold');
+    Add(Group, 'Detection method (whole video)', V, From('SceneDetection', 'Method'));
+    Add(Group, 'Find scene change in selection: minimum score', Value('SceneDetection', 'FindMinScore'), From('SceneDetection', 'FindMinScore'));
+
+    // --- Checks: one group each ---
+    R := LangLineMax;
+    Leader := LangLineLeader(Lang, MaxParam, SwitchParam);
+    for i := 0 to C.ListJSPlugin.Count - 1 do
+    begin
+      Info := C.ListJSPlugin[i];
+      if IsHiddenDuplicatePlugin(Info.Filename) then
+        Continue;
+      Group := 'Check: ' + Info.Name;
+      Origin := From(Info.Name, 'Enabled');
+      if not Info.Enabled then
+        State := 'Off'
+      else if IsPluginAllowedForProject(Info.Filename) then
+        State := 'On'
+      else
+      begin
+        if SameText(WideExtractFileName(Info.Filename), 'typography.js') and LangBlocksTypography then
+          State := 'On, but does not run: ' + LangTypographyBlocker(Lang) + ' is on'
+        else if IsItalianOnlyPlugin(Info.Filename) then
+          State := 'On, but runs only on Italian projects'
+        else if IsGreekOnlyPlugin(Info.Filename) then
+          State := 'On, but runs only on Greek projects'
+        else if IsFrenchOnlyPlugin(Info.Filename) then
+          State := 'On, but runs only on French projects'
+        else
+          State := 'On, but does not run';
+        Origin := Origin + ' / Program (built-in rule)';
+      end;
+      Add(Group, 'Check', State, Origin);
+      for j := 0 to Info.ParamList.Count - 1 do
+      begin
+        P := PJSPluginParam(Info.ParamList[j]);
+        if (R > 0) and SameText(Info.Name, 'Line') and LangLineValue(Lang, P.Name, R, V) then
+          Add(Group, P.Name, V, Format('Program (built-in rule): follows %s (%d per line)', [Leader, R]))
+        else
+        begin
+          V := GetParamValueAsWideString(P);
+          if P.UnitStr <> '' then
+            V := V + ' ' + P.UnitStr;
+          Add(Group, P.Name, V, From(Info.Name, P.Name));
+        end;
+      end;
+    end;
+  finally
+    Snap.Free;
+  end;
+end;
+
+procedure TMainForm.ActionCurrentSettingsClick(Sender : TObject);
+var Rows : TStringList;
+begin
+  Rows := TStringList.Create;
+  try
+    GetCurrentSettings(Rows);
+    ShowCurrentSettings(Rows);
+  finally
+    Rows.Free;
+  end;
+end;
+
 procedure TMainForm.ApplyPluginParams(JPlugin : TJavaScriptPlugin);
 var Info : TJSPluginInfo;
     i, R : Integer;
@@ -21481,6 +21916,17 @@ begin
   end;
 end;
 
+// FEATURE: the last line of an answer in the AI panel: the exact model that
+// answered (an alias like "opus" in the Preferences does not say which
+// version it was).
+function TMainForm.AIModelLine : WideString;
+begin
+  if FAIModelUsed = '' then
+    Result := ''
+  else
+    Result := #13#10#13#10 + 'Answered by: ' + FAIModelUsed;
+end;
+
 // Runs the AI chosen (Claude Code, Codex or a server) in a thread; OnDone
 // gets the answer (or the error) in the main thread.
 procedure TMainForm.RunAIRequest(const SystemPrompt, Prompt : WideString; AllowWeb : Boolean;
@@ -21488,11 +21934,19 @@ procedure TMainForm.RunAIRequest(const SystemPrompt, Prompt : WideString; AllowW
 var ProviderIndex : Integer;
     Exe, Model, Effort, ServerURL, ServerModel, ServerKey : string;
     ProviderName, APIKey : string;
-    SysP, P : string;
+    SysP, P, Via : string;
     Done : TAIDoneProc;
 begin
   Done := OnDone;
   ProviderIndex := ComboBoxChatAPIProvider.ItemIndex;
+  FAIModelUsed := '';
+  case ProviderIndex of
+    3 : Via := 'Claude Code';
+    5 : Via := 'Codex';
+    4 : Via := 'server';
+  else
+    Via := 'API key';
+  end;
   ServerURL := ConfigObject.AIServerURL;
   ServerModel := ConfigObject.AIServerModel;
   ServerKey := ConfigObject.AIServerKey;
@@ -21562,9 +22016,10 @@ begin
   P := Prompt;
   TThread.CreateAnonymousThread(
     procedure
-    var Answer, Err : string;
+    var Answer, Err, Used : string;
         OK : Boolean;
     begin
+      Used := '';
       try
         case ProviderIndex of
           3 : OK := RunClaudeCode(Exe, Model, Effort, SysP, P, AllowWeb, TimeoutMs, Answer, Err);
@@ -21576,6 +22031,7 @@ begin
         else
           OK := RunOpenAICompatible(ServerURL, ServerKey, ServerModel, SysP, P, TimeoutMs, Answer, Err);
         end;
+        Used := TakeLastAIModel;
       except
         on E : Exception do
         begin
@@ -21597,6 +22053,10 @@ begin
           FAIBusy := False;
           ButtonAskAI.Enabled := True;
           ButtonAIGetContext.Enabled := True;
+          if OK and (Used <> '') then
+            FAIModelUsed := Used + ' (' + Via + ')'
+          else
+            FAIModelUsed := '';
           if OK then
             Done(True, Answer)
           else
@@ -21724,7 +22184,7 @@ begin
           TFile.WriteAllText(F, PlainContextSheet(Answer) + sLineBreak, TEncoding.UTF8);
           SetRichEditUnicodeText(MemoAIResult, 'CONTEXT SHEET, saved in ' + WideExtractFileName(F) +
             ' and given to the AI with every question ("Context..." to correct it):' + #13#10#13#10 +
-            PlainContextSheet(Answer));
+            PlainContextSheet(Answer) + AIModelLine);
         except
           on E : Exception do
             SetRichEditUnicodeText(MemoAIResult, 'Could not save ' + F + ': ' + E.Message + #13#10#13#10 + Answer);
@@ -21846,12 +22306,12 @@ begin
       begin
         Shown := 'The AI only works on the subtitles: the instruction must be about the selected ' +
           'subtitle (its translation, length, tone, the characters...).';
-        SetRichEditUnicodeText(MemoAIResult, Shown);
+        SetRichEditUnicodeText(MemoAIResult, Shown + AIModelLine);
         FillAIProposals('', 3);
       end
       else
       begin
-        SetRichEditUnicodeText(MemoAIResult, Answer);
+        SetRichEditUnicodeText(MemoAIResult, Answer + AIModelLine);
         FillAIProposals(Answer, Task);
       end;
     end);

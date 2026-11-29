@@ -64,6 +64,10 @@ type
     // the subtitle list instead of next to the waveform (see main.pas,
     // SetVideoInColumns). Old projects don't have the key => False.
     VideoInColumns : Boolean;
+    // FIX: the video (file name) for which the user answered "No" to the
+    // question about unreliable scene changes - asked once per video, see
+    // TMainForm.LoadVideoSceneChange.
+    SceneChangeNoAsk : WideString;
     WAVDisplayerPositionStartMs : Integer;
     WAVDisplayerPositionStopMs : Integer;
     WAVDisplayerVerticalScaling : Integer;
@@ -201,7 +205,8 @@ type
     function GetWAVMode : TProjectWAVMode;
     function GetPeakFilename : WideString;
     function GetWAVFilename : WideString;
-    function ExtractPreciseSceneChange(const VideoFilename : WideString; ParentWnd : HWND) : Boolean;
+    // Method: 1 = scenecut, 0 = ffmpeg, -1 = the one of the Preferences.
+    function ExtractPreciseSceneChange(const VideoFilename : WideString; ParentWnd : HWND; Method : Integer = -1) : Boolean;
     // Fork: the same with scenecut, built in (Preferences > WAV display).
     function RunSceneCut(const VideoFilename : WideString; ParentWnd : HWND) : Boolean;
     function FindSceneChangeInRange(const VideoFilename : WideString;
@@ -407,6 +412,7 @@ begin
 
     SelectedAudioTrackOnExtract := ProjectFileIni.ReadInteger('VisualSubsync', 'SelectedAudioTrackOnExtract', 1);
     TargetLanguage := ProjectFileIni.ReadString('VisualSubsync', 'TargetLanguage', '');
+    SceneChangeNoAsk := ProjectFileIni.ReadString('VisualSubsync', 'SceneChangeNoAsk', '');
 
     ProjectFileIni.Free;
 
@@ -1646,7 +1652,7 @@ end;
 // project, from the main window (TMainForm.ActionExtractPreciseSceneChange).
 // Writes <video>.scenechange next to the video. ParentWnd is the window the
 // messages belong to. True when the .scenechange file was written.
-function TProjectForm.ExtractPreciseSceneChange(const VideoFilename : WideString; ParentWnd : HWND) : Boolean;
+function TProjectForm.ExtractPreciseSceneChange(const VideoFilename : WideString; ParentWnd : HWND; Method : Integer) : Boolean;
 var
     SourceFileOperationCancel : TSourceFileOperationCancel;
     TempSCFileName, FinalSCFileName, TempFileLine : String;
@@ -1669,8 +1675,10 @@ begin
   ExitForced := False;
 
   // Fork: scene change detection to the frame (scenecut, built in) when
-  // chosen in the Preferences.
-  if (MainForm.ConfigObject.SceneDetectMethod = 1) then
+  // chosen in the Preferences, or in the message that asked (Method).
+  if Method < 0 then
+    Method := MainForm.ConfigObject.SceneDetectMethod;
+  if (Method = 1) then
   begin
     Result := RunSceneCut(VideoFilename, ParentWnd);
     Exit;

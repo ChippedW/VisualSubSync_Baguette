@@ -51,7 +51,7 @@ Testé avant la publication :
 
 #### Venues de Spirit
 
-- **Les 12 vérifications de Spirit**, avec leurs réglages : chevauchements et blanc minimum, changement de plan, filter inside, vitesse, séries de sous-titres rapides, sticky blank, etc. Les 4 vérifications de VSS 2 qui faisaient doublon sont masquées.
+- **Les 12 vérifications de Spirit**, avec leurs réglages : chevauchements et blanc minimum, changement de plan, filter inside, vitesse, séries de sous-titres rapides, sticky blank, etc. Les 4 vérifications de VSS 2 qui faisaient doublon sont masquées : celles de Spirit font le même travail, et plus (lignes déséquilibrées, sous-titres qui n'ont pas besoin de deux lignes, balises mal placées, une seule zone de sécurité autour des changements de plan pour toutes les vérifications…).
 - **Les presets SW2 / SW3 / SW4** (UK / US × anglais / français).
 - **Les colonnes de Spirit** : Rating, Pixels et Blank.
 - **Le double-clic de Spirit** sur le début ou la fin d'un sous-titre dans la forme d'onde, et sa gestion des changements de plan quand on coupe un sous-titre.

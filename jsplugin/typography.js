@@ -433,18 +433,33 @@ VSSPlugin = {
                     return VSSPlugin.ParamUseNarrowNoBreakSpace.Value;
                 }
             },
+            // FIX (fork): a lone quote (a quotation that goes on in the next
+            // subtitle) was opening whenever a character followed it, so a
+            // closing quote followed by a comma, or ending the first line of a
+            // subtitle, became « (apprécié", -> apprécié« ,). It is now opening
+            // only at the start of a line or after a space, ( [ or a dash, and
+            // before a word or "..."; closing right after a character and
+            // before the end, a space or punctuation. Any other one is
+            // reported, not changed.
             {
-                re: /["“]\s*([^"“”]+?)/mg,
+                re: /(^|[\s(\[\u2013\u2014-])["“]\s*(?=[A-Za-z0-9_À-ÖØ-öø-ɏ…¿¡'’(]|\.\.\.)/mg,
                 msg: "Guillemet typographique français",
-                replaceby: "«\u202f$1",
+                replaceby: "$1«\u202f",
                 precondition: function() {
                     return VSSPlugin.ParamUseNarrowNoBreakSpace.Value;
                 }
             },
             {
-                re: /([^"“”]+?)\s*["”]/mg,
+                re: /([^\s"“”«])\s*["”](?=$|[\s,.;:!?…)\]\u2013\u2014-])/mg,
                 msg: "Guillemet typographique français",
                 replaceby: "$1\u202f»",
+                precondition: function() {
+                    return VSSPlugin.ParamUseNarrowNoBreakSpace.Value;
+                }
+            },
+            {
+                re: /["“”]/m,
+                msg: "Guillemet droit : ouvrant ou fermant ? (à corriger à la main)",
                 precondition: function() {
                     return VSSPlugin.ParamUseNarrowNoBreakSpace.Value;
                 }
@@ -473,18 +488,33 @@ VSSPlugin = {
                     return !VSSPlugin.ParamUseNarrowNoBreakSpace.Value;
                 }
             },
+            // FIX (fork): a lone quote (a quotation that goes on in the next
+            // subtitle) was opening whenever a character followed it, so a
+            // closing quote followed by a comma, or ending the first line of a
+            // subtitle, became « (apprécié", -> apprécié« ,). It is now opening
+            // only at the start of a line or after a space, ( [ or a dash, and
+            // before a word or "..."; closing right after a character and
+            // before the end, a space or punctuation. Any other one is
+            // reported, not changed.
             {
-                re: /["“]\s*([^"“”]+?)/mg,
+                re: /(^|[\s(\[\u2013\u2014-])["“]\s*(?=[A-Za-z0-9_À-ÖØ-öø-ɏ…¿¡'’(]|\.\.\.)/mg,
                 msg: "Guillemet typographique français",
-                replaceby: "«\u00a0$1",
+                replaceby: "$1«\u00a0",
                 precondition: function() {
                     return !VSSPlugin.ParamUseNarrowNoBreakSpace.Value;
                 }
             },
             {
-                re: /([^"“”]+?)\s*["”]/mg,
+                re: /([^\s"“”«])\s*["”](?=$|[\s,.;:!?…)\]\u2013\u2014-])/mg,
                 msg: "Guillemet typographique français",
                 replaceby: "$1\u00a0»",
+                precondition: function() {
+                    return !VSSPlugin.ParamUseNarrowNoBreakSpace.Value;
+                }
+            },
+            {
+                re: /["“”]/m,
+                msg: "Guillemet droit : ouvrant ou fermant ? (à corriger à la main)",
                 precondition: function() {
                     return !VSSPlugin.ParamUseNarrowNoBreakSpace.Value;
                 }

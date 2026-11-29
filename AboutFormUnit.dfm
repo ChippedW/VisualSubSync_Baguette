@@ -29,7 +29,7 @@ object AboutForm: TAboutForm
     Cursor = crHandPoint
     Alignment = taCenter
     AutoSize = False
-    Caption = 'VisualSubSync Enhanced'
+    Caption = 'VisualSubSync_Baguette'
     Font.Charset = DEFAULT_CHARSET
     Font.Color = clBlue
     Font.Height = -24
@@ -60,7 +60,7 @@ object AboutForm: TAboutForm
     Cursor = crHandPoint
     Alignment = taCenter
     AutoSize = False
-    Caption = 'Enhanced && maintained by fansubbers'#13#10'www.fansubbers.gr'
+    Caption = 'Based on VisualSubSync 2'#13#10'by fansubbers (www.fansubbers.gr)'
     Font.Charset = DEFAULT_CHARSET
     Font.Color = clBlue
     Font.Height = -16
@@ -103,7 +103,7 @@ object AboutForm: TAboutForm
     Width = 300
     Height = 14
     AutoSize = True
-    Caption = 'Contributors: trias, Guilbert, nathbot'
+    Caption = 'Contributors: trias, Antonis, Guilbert, nathbot'
     Font.Charset = DEFAULT_CHARSET
     Font.Color = clWindowText
     Font.Height = -11
@@ -111,14 +111,37 @@ object AboutForm: TAboutForm
     Font.Style = []
     ParentFont = False
   end
-  object DonateButton: TTntButton
-    Left = 83
+  object TntLabelSpirit: TTntLabel
+    Left = 8
     Top = 186
-    Width = 179
-    Height = 25
-    Caption = 'Donate via Revolut'
-    TabOrder = 1
-    OnClick = LabelDonateClick
+    Width = 300
+    Height = 14
+    AutoSize = True
+    Caption = 
+      'Checks, presets and tools of VisualSubSync Spirit edition by Spi' +
+      'rit, improved'
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clWindowText
+    Font.Height = -11
+    Font.Name = 'Arial'
+    Font.Style = []
+    ParentFont = False
+  end
+  object TntLabelPlugins: TTntLabel
+    Left = 8
+    Top = 202
+    Width = 300
+    Height = 14
+    AutoSize = True
+    Caption = 
+      'Check plugins: Spirit, Nathbot, Toff, Thyresias, Dapitch666, Kic' +
+      'kaha, Rock3r, trias'
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clWindowText
+    Font.Height = -11
+    Font.Name = 'Arial'
+    Font.Style = []
+    ParentFont = False
   end
   object LabelVersion: TTntLabel
     Left = 8

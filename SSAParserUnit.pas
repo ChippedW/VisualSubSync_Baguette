@@ -82,6 +82,9 @@ type
 
   TDialogueParser = class(TFormatedParser)
   public
+    // FIX: the "Comment:" lines of [Events] (notes, lines commented out in
+    // Aegisub), kept as they are so that saving writes them back.
+    CommentLines : WideString;
     function IsSection(line : WideString) : Boolean;
     procedure ParseLine(line: WideString); override;
   end;
@@ -114,6 +117,7 @@ type
     function GetDialogueValueAsInteger(lineIndex : integer; valueKey : WideString) : Integer;
     function GetHeaderLines : WideString;
     function GetFooterLines : WideString;
+    function GetCommentLines : WideString;
     function GetIsUTF8 : Boolean;
     function GetIsASS : Boolean;
     function StyleKeyExists(key : WideString) : Boolean;
@@ -412,6 +416,13 @@ begin
   else if StartsText('Dialogue:', line) then
   begin
     ParseFormatedLine(line, 'Dialogue:');
+  end
+  else if StartsText('Comment:', line) then
+  begin
+    if Length(CommentLines) > 0 then
+      CommentLines := CommentLines + #13#10 + line
+    else
+      CommentLines := line;
   end;
 end;
 
@@ -646,6 +657,11 @@ end;
 function TSSAParser.GetFooterLines : WideString;
 begin
   Result := FooterParser.memory;
+end;
+
+function TSSAParser.GetCommentLines : WideString;
+begin
+  Result := DialogueParser.CommentLines;
 end;
 
 function TSSAParser.GetIsUTF8 : Boolean;

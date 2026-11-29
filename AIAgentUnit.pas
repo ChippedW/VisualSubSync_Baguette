@@ -108,6 +108,11 @@ const
   AI_API_DEFAULT_MODEL : array[0..2] of string = (
     'claude-sonnet-5-5', 'gpt-6.2-sol', 'gemini-4-hydrogen');
 
+// FEATURE: the exact model that gave the last answer in this thread (read
+// from Claude Code's JSON output, from the header of codex exec, or from the
+// "model" of the server's reply), then forgotten. '' when not known.
+function TakeLastAIModel : string;
+
 // One proposal per non-empty line of the answer, numbering ("1.", "2)",
 // "-", "*") and surrounding quotes removed. "OK" alone gives no proposal.
 // " | " stays as is (the caller turns it into a line break).
@@ -117,6 +122,79 @@ implementation
 
 uses StrUtils, IOUtils, System.Net.HttpClient, System.Net.URLClient,
   System.JSON;
+
+threadvar
+  GLastAIModel : string;
+
+function TakeLastAIModel : string;
+begin
+  Result := GLastAIModel;
+  GLastAIModel := '';  // a string threadvar is not freed with its thread
+end;
+
+// Claude Code's JSON output: "modelUsage" has one entry per model used. Get
+// context can also use a small model to read web pages: the one asked for
+// (an alias like "opus" is part of its full name) wins, else the one that
+// cost the most (the one that read the whole message).
+function ClaudeModelOfJSON(Root : TJSONObject; const Asked : string) : string;
+var Usage : TJSONObject;
+    i : Integer;
+    Name, A : string;
+    Cost, Best : Double;
+begin
+  Result := '';
+  if not Root.TryGetValue<TJSONObject>('modelUsage', Usage) then
+    Exit;
+  A := LowerCase(Trim(Asked));
+  if Pos('[', A) > 0 then
+    A := Trim(Copy(A, 1, Pos('[', A) - 1));
+  if A <> '' then
+    for i := 0 to Usage.Count - 1 do
+      if Pos(A, LowerCase(Usage.Pairs[i].JsonString.Value)) > 0 then
+        Exit(Usage.Pairs[i].JsonString.Value);
+  Best := -1;
+  for i := 0 to Usage.Count - 1 do
+  begin
+    Name := Usage.Pairs[i].JsonString.Value;
+    Cost := 0;
+    if Usage.Pairs[i].JsonValue is TJSONObject then
+      TJSONObject(Usage.Pairs[i].JsonValue).TryGetValue<Double>('costUSD', Cost);
+    if Cost > Best then
+    begin
+      Best := Cost;
+      Result := Name;
+    end;
+  end;
+end;
+
+// codex exec writes its settings first, between two "--------" lines, one of
+// them "model: <name>". Only that part is read: the prompt comes after it.
+function CodexModelOfHeader(const Header : string) : string;
+var Lines : TStringList;
+    i, Dashes : Integer;
+    L : string;
+begin
+  Result := '';
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Header;
+    Dashes := 0;
+    for i := 0 to Lines.Count - 1 do
+    begin
+      L := Trim(Lines[i]);
+      if (L <> '') and (L = StringOfChar('-', Length(L))) and (Length(L) >= 4) then
+      begin
+        Inc(Dashes);
+        if Dashes >= 2 then
+          Break;
+      end
+      else if (Dashes = 1) and StartsText('model:', L) then
+        Exit(Trim(Copy(L, 7, MaxInt)));
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
 
 // -----------------------------------------------------------------------------
 
@@ -341,12 +419,15 @@ end;
 
 function RunClaudeCode(const Exe, Model, Effort, SystemPrompt, Prompt : string;
   AllowWeb : Boolean; TimeoutMs : Cardinal; out Answer, ErrorText : string) : Boolean;
-var WorkDir, PromptFile, CmdLine, Output : string;
+var WorkDir, PromptFile, CmdLine, Output, Res : string;
     ExitCode : Integer;
+    J : TJSONValue;
+    IsError : Boolean;
 begin
   Result := False;
   Answer := '';
   ErrorText := '';
+  GLastAIModel := '';
   if (Exe = '') or not FileExists(Exe) then
   begin
     ErrorText := 'Claude Code was not found. Install it (claude.com/claude-code), sign in once in a terminal ("claude"), or set its path in Preferences.';
@@ -369,7 +450,8 @@ begin
     ' --strict-mcp-config' +           // no MCP server (none given)
     ' --no-session-persistence' +      // nothing kept
     ' --disable-slash-commands' +
-    ' --output-format text' +
+    // FEATURE: JSON, which says which model answered ("modelUsage").
+    ' --output-format json' +
     ' --system-prompt-file ' + QuoteArg(PromptFile);
   if Trim(Model) <> '' then
     CmdLine := CmdLine + ' --model ' + QuoteArg(Trim(Model));
@@ -380,19 +462,48 @@ begin
 
   if not RunWithInput(CmdLine, WorkDir, Prompt, TimeoutMs, ExitCode, Output, ErrorText) then
     Exit;
+  // {"type":"result","is_error":false,"result":"<the answer>",
+  //  "modelUsage":{"claude-opus-5-5":{...}},...}; on an error, "result" is
+  // the message. Not JSON (an old Claude Code): the text as it is.
+  J := TJSONObject.ParseJSONValue(Output);
+  try
+    if (J is TJSONObject) and (TJSONObject(J).GetValue('result') <> nil) then
+    begin
+      IsError := TJSONObject(J).GetValue<Boolean>('is_error', False);
+      Res := '';
+      if TJSONObject(J).GetValue('result') is TJSONString then
+        Res := TJSONObject(J).GetValue<string>('result', '');
+      if IsError or (ExitCode <> 0) then
+      begin
+        if Trim(Res) <> '' then
+          ErrorText := Trim(Res);
+        if ErrorText = '' then
+          ErrorText := Format('Claude Code stopped with code %d.', [ExitCode]);
+        Exit;
+      end;
+      GLastAIModel := ClaudeModelOfJSON(TJSONObject(J), Model);
+      Output := Trim(Res);
+    end;
+  finally
+    J.Free;
+  end;
   if ExitCode <> 0 then
   begin
     if ErrorText = '' then
       ErrorText := Output;
     if ErrorText = '' then
       ErrorText := Format('Claude Code stopped with code %d.', [ExitCode]);
+    GLastAIModel := '';
     Exit;
   end;
   Answer := Output;
   ErrorText := '';
   Result := Answer <> '';
   if not Result then
+  begin
     ErrorText := 'Claude Code gave no answer.';
+    GLastAIModel := '';
+  end;
 end;
 
 // -----------------------------------------------------------------------------
@@ -405,6 +516,7 @@ begin
   Result := False;
   Answer := '';
   ErrorText := '';
+  GLastAIModel := '';
   if (Exe = '') or not FileExists(Exe) then
   begin
     ErrorText := 'Codex was not found. Install the Codex app (or "npm install -g @openai/codex"), sign in with your ChatGPT account, or set its path in Preferences.';
@@ -444,6 +556,9 @@ begin
     Exit;
   if FileExists(AnswerFile) then
     Answer := Trim(TFile.ReadAllText(AnswerFile, TEncoding.UTF8));
+  // FEATURE: the model, from the header codex exec writes on stderr.
+  if Answer <> '' then
+    GLastAIModel := CodexModelOfHeader(ErrorText);
   if (ExitCode <> 0) or (Answer = '') then
   begin
     if ErrorText = '' then
@@ -451,6 +566,7 @@ begin
     if ErrorText = '' then
       ErrorText := Format('Codex stopped with code %d and gave no answer.', [ExitCode]);
     Answer := '';
+    GLastAIModel := '';
     Exit;
   end;
   ErrorText := '';
@@ -569,11 +685,13 @@ var Client : THTTPClient;
     Reply : TJSONValue;
     Choices : TJSONArray;
     Headers : TNetHeaders;
-    URL : string;
+    URL, ReplyModel : string;
 begin
   Result := False;
   Answer := '';
   ErrorText := '';
+  GLastAIModel := '';
+  ReplyModel := '';
   if Trim(BaseURL) = '' then
   begin
     ErrorText := 'No server address is set (Preferences).';
@@ -644,6 +762,9 @@ begin
            TJSONObject(Reply).TryGetValue<TJSONArray>('choices', Choices) and
            (Choices.Count > 0) then
           Choices.Items[0].TryGetValue<string>('message.content', Answer);
+        // FEATURE: the exact model, as the server names it.
+        if Reply is TJSONObject then
+          TJSONObject(Reply).TryGetValue<string>('model', ReplyModel);
       finally
         Reply.Free;
       end;
@@ -654,7 +775,11 @@ begin
         Answer := Trim(Copy(Answer, Pos('</think>', Answer) + Length('</think>'), MaxInt));
       Result := Answer <> '';
       if not Result then
-        ErrorText := 'The server gave no answer.';
+        ErrorText := 'The server gave no answer.'
+      else if Trim(ReplyModel) <> '' then
+        GLastAIModel := Trim(ReplyModel)
+      else
+        GLastAIModel := Trim(Model);
     finally
       Client.Free;
       Source.Free;

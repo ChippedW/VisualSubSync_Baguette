@@ -73,6 +73,7 @@ uses
   ParamHelpUnit in 'ParamHelpUnit.pas',
   AIAgentUnit in 'AIAgentUnit.pas',
   SceneCutUnit in 'SceneCutUnit.pas',
+  CurrentSettingsFormUnit in 'CurrentSettingsFormUnit.pas',
   Vcl.Themes,
   Vcl.Styles;
 

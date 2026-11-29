@@ -1465,7 +1465,10 @@ begin
     else
     begin
       // SSA/ASS decimal color
-      ColorInt := StrToIntDef(Color, 0);
+      // FIX: SSA files write colors as signed numbers (e.g. a BackColour
+      // of -2147483640): put in a Cardinal, that raised a range check
+      // error and the file could not be opened. The 32 bits are kept.
+      ColorInt := Cardinal(StrToInt64Def(Trim(Color), 0) and $FFFFFFFF);
     end;
   end;
   Result := ColorInt;

@@ -60,7 +60,8 @@ type
     procedure StopTranslation;
     procedure RefreshLight(const Info : TCrispFolderInfo);
   public
-    // Text = what to translate (already prepared), TargetLang = MADLAD code.
+    // Text = what to translate (its lines as in the subtitle), TargetLang =
+    // MADLAD code.
     // True and Translation set when the user pressed Insert.
     class function Execute(const IniFilename, AppDataSubFolder, Text,
       TargetLang : string; out Translation : string) : Boolean;
@@ -71,7 +72,74 @@ implementation
 {$R *.dfm}
 
 uses
-  CrispASRSettingsFormUnit;
+  System.RegularExpressions, CrispASRSettingsFormUnit;
+
+// FIX: the subtitle was sent to MADLAD as one line (its lines joined with a
+// space). The model then dropped part of a dialogue ("- We have to go now.
+// - Wait for me!" gave "- On doit y aller.") and sometimes the italics
+// around the whole text (Greek). Now each speaker of a dialogue is
+// translated on its own, and the tags and dash around a line are kept out of
+// what the model sees, then put back around its translation.
+
+const
+  // A line that starts a speaker: tags allowed before the dash.
+  CRISP_DASH_LINE = '^\s*(?:<[^>]*>|\{[^}]*\}|\s)*[-\x{2013}\x{2014}]';
+
+// The lines of S as blocks to translate: one block per speaker of a
+// dialogue (a line starting with a dash starts a new speaker), or one block
+// for the whole text when it is no dialogue.
+function CrispDialogueBlocks(const S : string) : TStringList;
+var Lines : TStringList;
+    i : Integer;
+    IsDialogue : Boolean;
+begin
+  Result := TStringList.Create;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := S;
+    for i := Lines.Count-1 downto 0 do
+      if Trim(Lines[i]) = '' then
+        Lines.Delete(i);
+    IsDialogue := False;
+    for i := 1 to Lines.Count-1 do
+      if TRegEx.IsMatch(Lines[i], CRISP_DASH_LINE) then
+        IsDialogue := True;
+    if not IsDialogue then
+    begin
+      Result.Add(Trim(StringReplace(Lines.Text, sLineBreak, ' ', [rfReplaceAll])));
+      Exit;
+    end;
+    for i := 0 to Lines.Count-1 do
+      if (i = 0) or TRegEx.IsMatch(Lines[i], CRISP_DASH_LINE) then
+        Result.Add(Trim(Lines[i]))
+      else
+        Result[Result.Count-1] := Result[Result.Count-1] + ' ' + Trim(Lines[i]);
+  finally
+    Lines.Free;
+  end;
+end;
+
+// Splits a block into what comes before the words (tags, dialogue dash),
+// the words, and the closing tags after them.
+procedure CrispSplitWrapper(const Block : string; out Prefix, Core, Suffix : string);
+var M : TMatch;
+begin
+  M := TRegEx.Match(Block,
+    '^((?:<[^>]*>|\{[^}]*\}|[-\x{2013}\x{2014}]|\s)*)(.*?)((?:\s*(?:</[^>]*>|\{\\[^}]*\}))*)\s*$',
+    [roSingleLine]);
+  if M.Success then
+  begin
+    Prefix := M.Groups[1].Value;
+    Core := M.Groups[2].Value;
+    Suffix := TrimLeft(M.Groups[3].Value);
+  end
+  else
+  begin
+    Prefix := '';
+    Core := Block;
+    Suffix := '';
+  end;
+end;
 
 //------------------------------------------------------------------------------
 
@@ -90,10 +158,33 @@ begin
 end;
 
 procedure TCrispTranslateThread.Execute;
+var Blocks : TStringList;
+    i : Integer;
+    Prefix, Core, Suffix, Part : string;
 begin
+  Output := '';
   try
-    RunResult := CrispTranslate(FFolder, FText, FLang, FBackends, UseCpu,
-      FCancelEvent, Output, ErrorText);
+    Blocks := CrispDialogueBlocks(FText);
+    try
+      RunResult := crrOK;
+      for i := 0 to Blocks.Count-1 do
+      begin
+        CrispSplitWrapper(Blocks[i], Prefix, Core, Suffix);
+        Part := '';
+        if Trim(Core) <> '' then
+        begin
+          RunResult := CrispTranslate(FFolder, CrispPrepareText(Core), FLang,
+            FBackends, UseCpu, FCancelEvent, Part, ErrorText);
+          if RunResult <> crrOK then
+            Exit;
+        end;
+        if i > 0 then
+          Output := Output + sLineBreak;
+        Output := Output + Prefix + Trim(Part) + Suffix;
+      end;
+    finally
+      Blocks.Free;
+    end;
   except
     on E : Exception do
     begin

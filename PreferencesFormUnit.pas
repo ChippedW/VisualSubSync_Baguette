@@ -723,6 +723,8 @@ type
     procedure ClearErrorList;
     procedure CreateAIControls;
     procedure tsAIShow(Sender : TObject);
+    procedure SetModelCombo(CB : TComboBox; const Model : string);
+    function ModelOfCombo(CB : TComboBox) : string;
     procedure btnAICheckClick(Sender : TObject);
     procedure btnAIClaudeSignInClick(Sender : TObject);
     procedure btnAICodexSignInClick(Sender : TObject);
@@ -2547,7 +2549,7 @@ begin
   editChatGPTAPIKey.Text := Config.ChatGPTAPIKey;
   editGeminiAPIKey.Text := Config.GeminiAPIKey;
   edAIClaudePath.Text := Config.AIClaudeCodePath;
-  cbAIClaudeModel.Text := Config.AIClaudeCodeModel;
+  SetModelCombo(cbAIClaudeModel, Config.AIClaudeCodeModel);
   cbAIClaudeEffort.ItemIndex := Max(0, cbAIClaudeEffort.Items.IndexOf(Config.AIClaudeCodeEffort));
   edAICodexPath.Text := Config.AICodexPath;
   cbAICodexModel.Text := Config.AICodexModel;
@@ -2825,7 +2827,7 @@ begin
   Config.ChatGPTAPIKey := editChatGPTAPIKey.Text;
   Config.GeminiAPIKey := editGeminiAPIKey.Text;
   Config.AIClaudeCodePath := Trim(edAIClaudePath.Text);
-  Config.AIClaudeCodeModel := Trim(cbAIClaudeModel.Text);
+  Config.AIClaudeCodeModel := ModelOfCombo(cbAIClaudeModel);
   if cbAIClaudeEffort.ItemIndex > 0 then
     Config.AIClaudeCodeEffort := cbAIClaudeEffort.Text
   else
@@ -4254,8 +4256,11 @@ begin
   AddButton('Check', GroupW - BtnW - X, RowH * 2 - RowH div 4, btnAICheckClick);
   AddLabel('Model:', X, RowH * 3 - RowH div 4);
   cbAIClaudeModel := AddCombo(X + LabelW, RowH * 3 - RowH div 4, EditW div 2, csDropDown,
-    ['', 'fable', 'opus', 'sonnet', 'haiku'],
-    'Empty: Claude Code''s own default. Or a model name, e.g. sonnet, opus, haiku.');
+    ['', 'fable (latest)', 'opus (latest)', 'sonnet (latest)', 'haiku (latest)'],
+    'Empty: Claude Code''s own default.'#13#10 +
+    'fable, opus, sonnet, haiku: the latest model of that family (Claude Code picks it).'#13#10 +
+    'Or type a full model ID, e.g. claude-opus-5-5, to keep that version.'#13#10 +
+    'The AI panel shows the exact model that answered.');
   AddLabel('Effort:', X + LabelW + EditW div 2 + X, RowH * 3 - RowH div 4);
   cbAIClaudeEffort := AddCombo(X + LabelW + EditW div 2 + X + LabelW div 2, RowH * 3 - RowH div 4,
     EditW div 3, csDropDownList, ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
@@ -4345,6 +4350,34 @@ begin
   editClaudeAPIKey.ShowHint := True;
   editChatGPTAPIKey.ShowHint := True;
   editGeminiAPIKey.ShowHint := True;
+end;
+
+// FEATURE: the list shows "opus (latest)": only "opus" is saved, and a
+// saved "opus" shows its line of the list. A model ID typed by hand stays
+// as it is (an ID has no space).
+function TPreferencesForm.ModelOfCombo(CB : TComboBox) : string;
+begin
+  Result := Trim(CB.Text);
+  if Pos(' ', Result) > 0 then
+    Result := Copy(Result, 1, Pos(' ', Result) - 1);
+end;
+
+procedure TPreferencesForm.SetModelCombo(CB : TComboBox; const Model : string);
+var i : Integer;
+    S : string;
+begin
+  for i := 0 to CB.Items.Count - 1 do
+  begin
+    S := CB.Items[i];
+    if Pos(' ', S) > 0 then
+      S := Copy(S, 1, Pos(' ', S) - 1);
+    if SameText(S, Trim(Model)) then
+    begin
+      CB.ItemIndex := i;
+      Exit;
+    end;
+  end;
+  CB.Text := Model;
 end;
 
 procedure TPreferencesForm.tsAIShow(Sender : TObject);

@@ -4,6 +4,42 @@ Every version of VisualSubSync_Baguette, newest first. Each version lists its ch
 
 Version française : [CHANGELOG_FR.md](CHANGELOG_FR.md).
 
+## [0.9.1 beta] - 2026-11-29
+
+Fixes found while testing 0.9.0, and a few additions. To update, run the new Setup over 0.9.0 (your settings are kept), or copy the content of the new Portable zip over your folder.
+
+### New features
+
+- **Current settings window** (File → Current settings...): every setting in use, its value and where it comes from: the active preset, the project, the app (Preferences) or a rule built into the program (a check that only runs for one language, for example). Depending on the version (VSS 2, Enhanced, Spirit), these settings came from the Preferences, the project or the preset, or were fixed in the program, with no way to know which one applied. This window shows what applies, and where it comes from. **Copy as text** puts the list in the clipboard.
+- **AI panel: the exact model that answered** is written under the answer ("Answered by: claude-opus-5-5 (Claude Code)"), with Claude Code, Codex, the API keys and the servers. An alias such as `opus` does not say which version it was.
+
+### Improvements
+
+- **An old `.scenechange` file is checked.** A scene change file left next to the video by an older VSS (VSS 2, Enhanced, Spirit or 0.9.0) is often made from the video's keyframes: with keyframes every 2 seconds, it puts a mark every 2 seconds, and the checks then find errors that are not there (1,266 instead of 650 on the test episode). When (almost) all its marks are evenly spaced, VSS asks once per video whether to make it again, and with which method: **scenecut** (precise), **ffmpeg** (fast) or **No**. The method chosen in Preferences is the default button, and "No" is remembered in the project. The keyframes question and *Extract precise scene changes...* offer the same choice of method.
+- **Claude Code models** (Preferences → AI): listed as "opus (latest)", "sonnet (latest)"...: the latest model of that family. A full model ID, such as `claude-opus-5-5`, can be typed in to keep one version.
+- **About window**: named VisualSubSync_Baguette, with a link to this repository, and "Based on VisualSubSync 2". Every contributor is kept and the missing ones are added: Antonis (VSS 2), the Spirit edition and the authors of the check plugins. The donate button (it was for VSS 2's maintainers) is gone, and no line is cut off on the right any more.
+- **Changelog**: it now says why VSS 2's 4 checks are hidden, and that the SW presets set no lengthening target, as in Spirit: the one of Preferences is used (RS 20 if you chose "Spirit" at the first start, RS 23 if you chose "VSS 2 / Enhanced").
+
+### Bug fixes
+
+#### From VSS 2
+
+- **An SSA file (v4.00) did not open** ("Range check error") when a style colour was written as a negative number, as many old SSA files do (a `BackColour` of `-2147483640`). The colour is now read on its 32 bits; saved again, it is written back the same.
+- **The `Comment:` lines of an `.ass` / `.ssa` file were lost on saving** (notes, lines commented out in Aegisub). They are now kept, written back at the top of `[Events]`, and converted when saving to the other format.
+
+#### From Spirit
+
+- **Typography: a closing quote followed by a comma became an opening one** (`apprécié",` gave `apprécié« ,`). A quote is now opening only at the start of the text or after a space, and before a word; closing only after a word, and before punctuation, a space or the end. A quote that cannot be decided (`a"b`) is reported, not changed.
+
+#### In 0.9.0
+
+- **The spelling dictionary did not follow a language change** in Project Properties or in Preferences: the project had to be opened again. It now changes at once.
+- **Translate with CrispASR dropped the second speaker of a dialogue** (`- We have to go now.` / `- Wait for me!` gave `- On doit y aller.`), in French, Italian and Greek, and in Greek it also dropped the italics. Each speaker is now translated on its own, and the dash, the tags and `{\an8}` are put back around the translation.
+
+### Known issues
+
+Unchanged since 0.9.0: see the list of 0.9.0 below.
+
 ## [0.9.0 beta] - 2026-11-29
 
 First public release.
@@ -21,7 +57,7 @@ Tested before the release:
 
 #### From Spirit
 
-- **Spirit's 12 checks**, with their settings: overlapping and minimum blank, scene change, filter inside, speed, series of fast subtitles, sticky blank, and more. VSS 2's 4 checks that did the same thing are hidden.
+- **Spirit's 12 checks**, with their settings: overlapping and minimum blank, scene change, filter inside, speed, series of fast subtitles, sticky blank, and more. VSS 2's 4 checks that did the same thing are hidden: Spirit's do the same work and more (unbalanced lines, subtitles that do not need two lines, badly placed tags, one scene change safety zone for every check...).
 - **The SW2 / SW3 / SW4 presets** (UK / US × English / French).
 - **Spirit's columns**: Rating, Pixels and Blank.
 - **Spirit's double-click** on a subtitle's start or end on the waveform, and its scene change handling when splitting.

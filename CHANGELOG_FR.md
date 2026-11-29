@@ -4,6 +4,42 @@ Chaque version de VisualSubSync_Baguette, de la plus récente à la plus ancienn
 
 English version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.9.1 bêta] - 2026-11-29
+
+Les corrections trouvées en testant la 0.9.0, et quelques ajouts. Pour mettre à jour, lancez le nouvel installeur par-dessus la 0.9.0 (vos réglages sont gardés), ou copiez le contenu du nouveau zip portable par-dessus votre dossier.
+
+### Nouveautés
+
+- **Fenêtre des réglages en cours** (File → Current settings...) : chaque réglage utilisé, sa valeur et d'où il vient : le preset actif, le projet, l'appli (Préférences) ou une règle fixée dans le programme (une vérification qui ne tourne que pour une langue, par exemple). Selon la version (VSS 2, Enhanced, Spirit), ces réglages venaient des Préférences, du projet ou du preset, ou étaient fixés dans le programme, sans moyen de savoir lequel s'appliquait. Cette fenêtre montre ce qui s'applique, et d'où ça vient. **Copy as text** copie la liste dans le presse-papiers.
+- **Panneau IA : le modèle exact qui a répondu** est écrit sous la réponse (« Answered by: claude-opus-5-5 (Claude Code) »), avec Claude Code, Codex, les clés API et les serveurs. Un alias comme `opus` ne dit pas de quelle version il s'agit.
+
+### Améliorations
+
+- **Un ancien fichier `.scenechange` est vérifié.** Un fichier de changements de plan laissé à côté de la vidéo par un ancien VSS (VSS 2, Enhanced, Spirit ou la 0.9.0) est souvent fait à partir des images-clés de la vidéo : avec une image-clé toutes les 2 secondes, il met une marque toutes les 2 secondes, et les vérifications trouvent alors des erreurs qui n'existent pas (1 266 au lieu de 650 sur l'épisode de test). Quand (presque) toutes ses marques sont régulièrement espacées, VSS demande une fois par vidéo s'il faut le refaire, et avec quelle méthode : **scenecut** (précise), **ffmpeg** (rapide) ou **No**. La méthode choisie dans les Préférences est le bouton par défaut, et le « No » est retenu dans le projet. La question des images-clés et *Extract precise scene changes...* proposent le même choix de méthode.
+- **Modèles de Claude Code** (Préférences → AI) : listés « opus (latest) », « sonnet (latest) »… : le modèle le plus récent de cette famille. On peut taper un ID complet, comme `claude-opus-5-5`, pour garder une version précise.
+- **Fenêtre À propos** : nommée VisualSubSync_Baguette, avec un lien vers ce dépôt, et « Based on VisualSubSync 2 ». Tous les contributeurs sont gardés et ceux qui manquaient sont ajoutés : Antonis (VSS 2), l'édition Spirit et les auteurs des plugins de vérification. Le bouton de don (il était pour les mainteneurs de VSS 2) est retiré, et plus aucune ligne n'est coupée à droite.
+- **Journal des changements** : il dit maintenant pourquoi les 4 vérifications de VSS 2 sont masquées, et que les presets SW ne fixent pas de cible d'allongement, comme chez Spirit : c'est celle des Préférences qui sert (RS 20 si vous avez choisi « Spirit » au premier lancement, RS 23 si vous avez choisi « VSS 2 / Enhanced »).
+
+### Corrections de bugs
+
+#### Venus de VSS 2
+
+- **Un fichier SSA (v4.00) ne s'ouvrait pas** (« Range check error ») quand une couleur de style était écrite en nombre négatif, comme dans beaucoup de vieux fichiers SSA (un `BackColour` de `-2147483640`). La couleur est maintenant lue sur ses 32 bits ; réenregistrée, elle est réécrite à l'identique.
+- **Les lignes `Comment:` d'un fichier `.ass` / `.ssa` disparaissaient à l'enregistrement** (notes, lignes mises en commentaire dans Aegisub). Elles sont maintenant gardées, réécrites en haut de `[Events]`, et converties quand on enregistre dans l'autre format.
+
+#### Venus de Spirit
+
+- **Typographie : un guillemet fermant suivi d'une virgule devenait ouvrant** (`apprécié",` donnait `apprécié« ,`). Un guillemet n'est maintenant ouvrant qu'en début de texte ou après une espace, et devant un mot ; fermant qu'après un mot, et devant une ponctuation, une espace ou la fin. Un guillemet qu'on ne peut pas trancher (`a"b`) est signalé, pas modifié.
+
+#### Dans la 0.9.0
+
+- **Le dictionnaire ne suivait pas un changement de langue** dans Project Properties ou dans les Préférences : il fallait rouvrir le projet. Il change maintenant tout de suite.
+- **Translate with CrispASR perdait la 2e réplique d'un dialogue** (`- We have to go now.` / `- Wait for me!` donnait `- On doit y aller.`), en français, italien et grec, et en grec il perdait aussi l'italique. Chaque réplique est maintenant traduite à part, et le tiret, les balises et `{\an8}` sont remis autour de la traduction.
+
+### Problèmes connus
+
+Inchangés depuis la 0.9.0 : voir la liste de la 0.9.0 plus bas.
+
 ## [0.9.0 bêta] - 2026-11-29
 
 Première version publique.
@@ -24,7 +60,7 @@ Testé avant la publication :
 
 #### Venues de Spirit
 
-- **Les 12 vérifications de Spirit**, avec leurs réglages : chevauchements et blanc minimum, changement de plan, filter inside, vitesse, séries de sous-titres rapides, sticky blank, etc. Les 4 vérifications de VSS 2 qui faisaient doublon sont masquées.
+- **Les 12 vérifications de Spirit**, avec leurs réglages : chevauchements et blanc minimum, changement de plan, filter inside, vitesse, séries de sous-titres rapides, sticky blank, etc. Les 4 vérifications de VSS 2 qui faisaient doublon sont masquées : celles de Spirit font le même travail, et plus (lignes déséquilibrées, sous-titres qui n'ont pas besoin de deux lignes, balises mal placées, une seule zone de sécurité autour des changements de plan pour toutes les vérifications…).
 - **Les presets SW2 / SW3 / SW4** (UK / US × anglais / français).
 - **Les colonnes de Spirit** : Rating, Pixels et Blank.
 - **Le double-clic de Spirit** sur le début ou la fin d'un sous-titre dans la forme d'onde, et sa gestion des changements de plan quand on coupe un sous-titre.

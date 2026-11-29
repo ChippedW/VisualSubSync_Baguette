@@ -19,6 +19,9 @@
 //  http://www.gnu.org/copyleft/gpl.html
 // -----------------------------------------------------------------------------
 // Modified for VisualSubSync 2.0.0.0 (fansubbers.gr), 2026
+// VisualSubSync_Baguette: the fork's name and origins (VSS 2, Spirit), no
+// donate button (it was for VSS 2's maintainers), every contributor
+// (Spirit and the plugin authors added), lines no longer cut.
 // -----------------------------------------------------------------------------
 
 unit AboutFormUnit;
@@ -55,17 +58,18 @@ type
     TntLabel18: TTntLabel;
     TntLabel19: TTntLabel;
     TntLabel7: TTntLabel;
-    DonateButton: TTntButton;
+    TntLabelSpirit: TTntLabel;
+    TntLabelPlugins: TTntLabel;
     procedure bttOkClick(Sender: TObject);
     procedure FormCreate(Sender: TObject);
     procedure TntLabel1Click(Sender: TObject);
     procedure TntLabelFansubbersClick(Sender: TObject);
-    procedure LabelDonateClick(Sender: TObject);
     procedure panelCrashTestClick(Sender: TObject);
     procedure FormKeyDown(Sender: TObject; var Key: Word;
       Shift: TShiftState);
   private
     { Private declarations }
+    procedure FitWidth;
   public
     { Public declarations }
   end;
@@ -73,7 +77,7 @@ type
 
 implementation
 
-uses ShellAPI, MiscToolsUnit, GlobalUnit, js15decl, VirtualTrees, VirtualTrees.Types;
+uses ShellAPI, Math, MiscToolsUnit, GlobalUnit, js15decl, VirtualTrees, VirtualTrees.Types;
 
 {$R *.dfm}
 
@@ -93,13 +97,34 @@ begin
   lblVTV.ShowHint := True;
   lblJS.Hint := JS_GetImplementationVersion;
   lblJS.ShowHint := True;
+  FitWidth;
+end;
+
+// FIX: some lines were cut on the right (component list, Italiansubs
+// line): every left-aligned line now takes the width of its text, and the
+// window, its separators, centred titles and OK button follow the longest.
+procedure TAboutForm.FitWidth;
+var i, W : Integer;
+begin
+  W := ClientWidth;
+  for i := 0 to ControlCount - 1 do
+    if (Controls[i] is TLabel) and (TLabel(Controls[i]).Alignment = taLeftJustify) then
+    begin
+      TLabel(Controls[i]).AutoSize := True;
+      W := Max(W, Controls[i].Left + Controls[i].Width + Controls[i].Left);
+    end;
+  TntLabel1.Width := W;
+  TntLabelFansubbers.Width := W;
+  Bevel1.Width := W;
+  Bevel2.Width := W;
+  bttOk.Width := W - 2 * bttOk.Left;
 end;
 
 procedure TAboutForm.TntLabel1Click(Sender: TObject);
 var s : string;
 begin
   if Sender = TntLabel1 then
-  	s := 'https://www.fansubbers.gr'
+  	s := 'https://github.com/ChippedW/VisualSubSync_Baguette'
   else
     s := TTntLabel(Sender).Caption;
   ShellExecute(Handle, 'open', PChar(s), '', '', SW_SHOWNORMAL);
@@ -108,11 +133,6 @@ end;
 procedure TAboutForm.TntLabelFansubbersClick(Sender: TObject);
 begin
   ShellExecute(Handle, 'open', PChar('https://www.fansubbers.gr'), '', '', SW_SHOWNORMAL);
-end;
-
-procedure TAboutForm.LabelDonateClick(Sender: TObject);
-begin
-  ShellExecute(Handle, 'open', PChar('https://revolut.me/antoni9ynj'), '', '', SW_SHOWNORMAL);
 end;
 
 procedure TAboutForm.panelCrashTestClick(Sender: TObject);
