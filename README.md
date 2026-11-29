@@ -25,7 +25,7 @@ Get the latest version from the **Releases** page of this repository:
 
 - **Setup** (`VisualSubSync_Baguette-<version>-Setup.exe`): installs for you only (no administrator rights) or for all users. Your settings and presets are kept in `%LOCALAPPDATA%\VisualSubSync_Baguette`.
 - **Portable** (`VisualSubSync_Baguette-<version>-Portable.zip`): unzip it anywhere (a USB stick...) and run `VisualSubSync_Baguette.exe`. Settings are then kept next to the program.
-- **The program alone** (`VisualSubSync_Baguette.exe`): to replace the program of a copy you already have. It does not run on its own: it needs the files that come with it (plugins, dictionaries, video filters).
+- **Updating**: run the Setup of the new version, it installs over the old one and keeps your settings. For the portable version, copy the content of the new zip over your folder: your settings are kept.
 
 Windows 10 / 11. Video playback uses the LAV filters shipped with the program. It installs and runs next to VSS 2, VSS Enhanced or VSS Spirit without sharing anything with them.
 
