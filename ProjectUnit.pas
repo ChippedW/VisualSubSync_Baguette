@@ -49,6 +49,9 @@ type
     SubtitlesVO : WideString;
     // FEATURE (0.9.2): the VO SDH for the AI (AI panel)
     SubtitlesVOSdh : WideString;
+    // FIX (0.9.4): the VO SDH field was emptied: the AI does not take the
+    // X.srt next to a VO X.nosdh.srt any more
+    VOSdhOff : Boolean;
     WAVMode : TProjectWAVMode;
     IsUTF8 : Boolean;
     TextPipeSource : WideString;
@@ -198,8 +201,19 @@ type
     FPresetVideoFilename : WideString;
   public
     { Public declarations }
+    // FIX (0.9.4): the language shown for a project that has none (the
+    // Preferences one), -1 when the project has its own: left as it is,
+    // OK does not write it in the project.
+    DefaultLanguageIndex : Integer;
     SelectedAudioTrackOnExtract : Integer;
     UTF8AsDefault : Boolean;
+    // FEATURE (0.9.4): the VO SDH of the project (the VO with its speaker
+    // names and sounds, for the AI), apart from the VO; made in FormCreate.
+    gbVOSdh : TTntGroupBox;
+    EditSubtitleVOSdh : TTntEdit;
+    bttBrowseSubtitleVOSdh : TSpeedButton;
+    VOSdhShown : WideString;   // what the field showed: saved only if changed
+    procedure bttBrowseVOSdhFileClick(Sender: TObject);
     procedure Clear;
     procedure ConfigureInNewProjectMode;
     procedure SetVideoFileForNewProject(const Filename : WideString);
@@ -390,6 +404,7 @@ begin
     SubtitlesFile := ProjectFileIni.ReadString('VisualSubsync','SubtitlesFile','');
     SubtitlesVO := ProjectFileIni.ReadString('VisualSubsync','SubtitlesVO','');
     SubtitlesVOSdh := ProjectFileIni.ReadString('VisualSubsync','SubtitlesVOSdh','');
+    VOSdhOff := (SubtitlesVOSdh = '') and ProjectFileIni.ValueExists('VisualSubsync','SubtitlesVOSdh');
     TextPipeSource := ProjectFileIni.ReadString('VisualSubsync','TextPipeSource','');
     TextPipePosition := ProjectFileIni.ReadInteger('VisualSubsync','TextPipePosition',0);
 
@@ -888,6 +903,16 @@ end;
 
 //------------------------------------------------------------------------------
 
+// FEATURE (0.9.4): the VO SDH, as in the AI panel ("Load...")
+procedure TProjectForm.bttBrowseVOSdhFileClick(Sender: TObject);
+begin
+  TntOpenDialogBrowseGenericFile.FileName := EditSubtitleVOSdh.Text;
+  TntOpenDialogBrowseGenericFile.Filter := 'SRT files (*.srt)|*.SRT' + '|' + 'All files (*.*)|*.*';
+  SetOpenDialogPath(TntOpenDialogBrowseGenericFile);
+  if TntOpenDialogBrowseGenericFile.Execute then
+    EditSubtitleVOSdh.Text := TntOpenDialogBrowseGenericFile.FileName;
+end;
+
 procedure TProjectForm.bttBrowseVOFileClick(Sender: TObject);
 begin
   TntOpenDialogBrowseGenericFile.FileName := EditSubtitleVO.Text;
@@ -954,6 +979,8 @@ begin
   EditVideoFilename.Text := '';
   EditSubtitleFilename.Text := '';
   EditSubtitleVO.Text := '';
+  EditSubtitleVOSdh.Text := '';
+  VOSdhShown := '';
   EditProjectFilename.Text := '';
   chkSaveAsUTF8.Checked := False;
   cbSubtitleFormat.ItemIndex := 0;
@@ -994,6 +1021,10 @@ begin
       cbbTargetLanguage.ItemIndex := i;
       Break;
     end;
+  if PreselectCode = '' then
+    DefaultLanguageIndex := cbbTargetLanguage.ItemIndex
+  else
+    DefaultLanguageIndex := -1;
 end;
 
 //------------------------------------------------------------------------------
@@ -1055,6 +1086,12 @@ begin
     EditWAVFilename.Text := Project.WAVFile;
   EditSubtitleFilename.Text := Project.SubtitlesFile;
   EditSubtitleVO.Text := Project.SubtitlesVo;
+  // the VO SDH the AI uses: the project's, or the one found next to a
+  // cleaned VO (x.nosdh.srt -> x.srt), as in the AI panel
+  EditSubtitleVOSdh.Text := MainForm.AISdhVOFile;
+  if EditSubtitleVOSdh.Text = '' then
+    EditSubtitleVOSdh.Text := Project.SubtitlesVOSdh;
+  VOSdhShown := EditSubtitleVOSdh.Text;
   EditProjectFilename.Text := Project.Filename;
   if (Project.PeakFile = '') then
     EditPeakFilename.Text := LEAVE_EMPTY
@@ -2276,7 +2313,34 @@ begin
 end;
 
 procedure TProjectForm.FormCreate(Sender: TObject);
+var D : Integer;
 begin
+  // FEATURE (0.9.4): "VO SDH" under "Reference VO": the project file and the
+  // buttons go down by one box
+  gbVOSdh := TTntGroupBox.Create(Self);
+  gbVOSdh.Parent := Self;
+  gbVOSdh.SetBounds(gbVO.Left, gbVO.Top + gbVO.Height + 4, gbVO.Width, gbVO.Height);
+  gbVOSdh.Caption := 'VO SDH, with speaker names and sounds (only for the AI; not the VO) : ';
+  EditSubtitleVOSdh := TTntEdit.Create(Self);
+  EditSubtitleVOSdh.Parent := gbVOSdh;
+  EditSubtitleVOSdh.SetBounds(EditSubtitleVO.Left, EditSubtitleVO.Top, EditSubtitleVO.Width, EditSubtitleVO.Height);
+  EditSubtitleVOSdh.Hint := 'The VO with its SDH (speaker names, sounds, music): it tells the AI who speaks.' +
+    #13#10'The same as at the top of the AI panel ("Load...", "From the video"). Leave empty if you have none.';
+  EditSubtitleVOSdh.ShowHint := True;
+  bttBrowseSubtitleVOSdh := TSpeedButton.Create(Self);
+  bttBrowseSubtitleVOSdh.Parent := gbVOSdh;
+  bttBrowseSubtitleVOSdh.SetBounds(bttBrowseSubtitleVO.Left, bttBrowseSubtitleVO.Top,
+    bttBrowseSubtitleVO.Width, bttBrowseSubtitleVO.Height);
+  bttBrowseSubtitleVOSdh.Caption := '...';
+  bttBrowseSubtitleVOSdh.OnClick := bttBrowseVOSdhFileClick;
+  gbVOSdh.TabOrder := gbVO.TabOrder + 1;
+  D := gbVOSdh.Height + 4;
+  gbProjectFile.Top := gbProjectFile.Top + D;
+  bttOk.Top := bttOk.Top + D;
+  bttCreateNewProject.Top := bttCreateNewProject.Top + D;
+  bttCancel.Top := bttCancel.Top + D;
+  ClientHeight := ClientHeight + D;
+
   if Screen.WorkAreaHeight < ProjectForm.Height then
   begin
     ProjectForm.Height := Screen.WorkAreaHeight;

@@ -96,6 +96,7 @@ type
     DialogueParser : TDialogueParser;
     FooterParser : TMemorizerParser;
     IsUTF8 : Boolean;
+    FGreekANSI : Boolean;
     IsASS : Boolean;
 
     function GetParserForSection(line : WideString) : TAbstractLineParser;
@@ -122,6 +123,8 @@ type
     function GetIsASS : Boolean;
     function StyleKeyExists(key : WideString) : Boolean;
     function DialogueKeyExists(key : WideString) : Boolean;
+    // FIX (0.9.4): an ANSI file read as Greek (1253) whatever the language
+    property GreekANSI : Boolean read FGreekANSI;
   end;
 
 implementation
@@ -137,7 +140,7 @@ uses SysUtils, StrUtils, Windows;
 // redecodes them using the codepage for the project's configured target
 // language (Preferences > Dictionary > "Target language"), fixing the
 // garbled text.
-procedure ReDecodeANSI(var Source : MyTTntStringList; const Filename : WideString; ANSICodepage : Integer);
+function ReDecodeANSI(var Source : MyTTntStringList; const Filename : WideString; ANSICodepage : Integer) : Boolean;
 var
   i : Integer;
   HasHighBytes : Boolean;
@@ -145,6 +148,7 @@ var
   FS : TFileStream;
   DecodedText : WideString;
 begin
+  Result := False;
   // Only process if detected as ANSI
   if Source.LastFileCharSet <> csAnsi then
     Exit;
@@ -186,6 +190,14 @@ begin
 
   if not HasHighBytes then
     Exit; // Genuinely plain ASCII, nothing to fix
+
+  // FIX (0.9.4): a Greek file in a project with no Greek language (and no
+  // Greek preset) was read with the Western code page: gibberish
+  if (ANSICodepage <> 1253) and LooksGreekANSI(RawBytes) then
+  begin
+    ANSICodepage := 1253;
+    Result := True;
+  end;
 
   try
     DecodedText := TEncoding.GetEncoding(ANSICodepage).GetString(RawBytes);
@@ -587,7 +599,7 @@ begin
   // Skipped entirely when we already forced a UTF-8 reload above - see the
   // matching comment in TSRTParser.Load(Filename, ...) for why.
   if not ForcedUTF8 then
-    ReDecodeANSI(Source, Filename, ANSICodepage);
+    FGreekANSI := ReDecodeANSI(Source, Filename, ANSICodepage);
   
   Result := Load(Source);
   // FIX: MyTTntStringList ignores the encoding passed to LoadFromFile and

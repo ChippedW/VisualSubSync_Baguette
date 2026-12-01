@@ -962,6 +962,11 @@ type
     MenuItemAI : TTntMenuItem;
     MenuItemAIShowPanel : TTntMenuItem;
     FAIBusy : Boolean;
+    // FEATURE (0.9.4): "Stop now": the number of the last request, the one
+    // VSS waits for (0: none) and what to call when it ends
+    FAIRequestGen : Integer;
+    FAIPendingGen : Integer;
+    FAIPendingDone : TAIDoneProc;
     FAIContextHint : string;
     FAIModelUsed : string;  // FEATURE: "claude-opus-5-5 (Claude Code)", '' = not known
     // FEATURE: the quota of the account after the last answer ("5 h: 12 %,
@@ -982,6 +987,9 @@ type
     LabelAISdhState : TLabel;
     ButtonAISdhLoad, ButtonAISdhExtract : TTntButton;
     FAISdhCheckedFile : WideString;
+    // FIX (0.9.4): the subtitle file is Greek ANSI (found from its bytes):
+    // saved in Greek (1253) whatever the language of the project
+    FSubsGreekANSI : Boolean;
     FAISdhCheckedTime : TDateTime;
     FAISdhValid : Boolean;
     FAISdhReport : WideString;
@@ -1501,6 +1509,7 @@ type
     procedure ActionCurrentSettingsClick(Sender : TObject);
     procedure MenuItemRecheckAfterFixClick(Sender : TObject);
     procedure AfterFixRecheck(const FixMsg, DoneMsg : WideString);
+    procedure SyncSelectionToRange(Range : TSubtitleRange);
 
     // FEATURE: "Lock video window with columns" (public, because the
     // detached video window's right-click menu uses it too).
@@ -1550,6 +1559,8 @@ type
     procedure MenuItemAIAskClick(Sender : TObject);
     procedure SplitterAISideMoved(Sender : TObject);
     procedure ComboBoxChatAPIProviderChangeAI(Sender : TObject);
+    function AIProviderSel : Integer;
+    procedure SetAIProviderSel(Provider : Integer);
     procedure EditAIInstructionKeyPress(Sender : TObject; var Key : Char);
     // FEATURE: the AI panel (tabs, anchored or floating, history, status bar)
     function MainContentWidth : Integer;
@@ -1587,6 +1598,7 @@ type
     procedure MenuItemAIChecksClick(Sender : TObject);
     function StartAIChecks(Kinds : TAICheckKinds; OnlySelected : Boolean) : string;
     procedure StopAIChecks;
+    procedure StopAIRequestNow;
     function BuildAIChecksPrompt(Run : TAIChecksRun) : WideString;
     procedure AIChecksNextBatch;
     function AIChecksRunInfo : WideString;
@@ -1599,11 +1611,19 @@ type
     function AISdhCheck(const F : WideString; out Report : WideString; out Score : Double) : Boolean;
     function AISdhValid : Boolean;
     procedure SetAISdhFile(const F : WideString);
+    procedure OfferVOFromSdh;
+    procedure AIChecksNameTooFast(Issue : TAICheckIssue; MaxC : Integer);
+    function AISpeedLimit : Integer;
+    function AIShortenTarget : Double;
+    function AIShortenLimit(out Cps : Integer) : Integer;
+    function AISpeedCps : Integer;
+    function AISpeedErrorsText : string;
     procedure ButtonAISdhLoadClick(Sender : TObject);
     procedure ButtonAISdhExtractClick(Sender : TObject);
     procedure AISdhExtractDone(const ProjectFile, Listing : string; const Tracks : TArray<string>;
       const OutDir : string);
     procedure ButtonAIContextFolderClick(Sender : TObject);
+    procedure ShowAISdhReport(const Msg : WideString);
     function AIAskButtons(const Title, Msg : WideString; const Captions : array of string) : Integer;
     function StartAITranslate(Index : Integer) : string;
     function AISdhVOText(Start, Stop : Integer) : WideString;
@@ -2842,6 +2862,10 @@ begin
   try
     IniFile := TIniFile.Create(IniFilename);
     MRUList.SaveIni(IniFile, 'MRUList');
+    // FEATURE (0.9.4): the columns of the AI list, as the user moved them
+    if AIChecksColumnOrder <> '' then
+      ConfigObject.AIChecksColumns := AIChecksColumnOrder;
+    ConfigObject.AIChecksShorten := AIChecksShortenMode;
     // Fork: the app settings, not those of the active preset.
     ConfigObject.SaveAppSettings(IniFile);
     SaveFormPosition(IniFile, MainForm);
@@ -3352,6 +3376,10 @@ begin
   if ConfigObject.CheckUpdates then
    TimerChkUpdates.Enabled := true;
 
+  // FEATURE (0.9.4): a new preset, target or Preferences: the Translate /
+  // check tab as they say (the name of the preset's Speed errors...)
+  if Assigned(TabAIChecks) and Assigned(PageControlAI) and (PageControlAI.ActivePage = TabAIChecks) then
+    AIChecksPrepare;
 end;
 
 //------------------------------------------------------------------------------
@@ -5280,6 +5308,7 @@ begin
     // encoding can't come from the file, so it's the "UTF-8 by default"
     // preference, not whatever IsUTF8 held (ANSI for a project just opened).
     IsUTF8 := GetUTF8Default;
+    FSubsGreekANSI := False;
     Exit;
   end;
 
@@ -5291,6 +5320,7 @@ begin
   SRTParser := TSRTParser.Create;
   SRTParser.Load(Filename, GetEffectiveLanguageInfo.ANSICodepage);
   IsUTF8 := SRTParser.IsUTF8;
+  FSubsGreekANSI := SRTParser.GreekANSI;
   for i := 0 to SRTParser.GetCount-1 do
   begin
     SRTSub := SRTParser.GetAt(i);
@@ -5338,6 +5368,7 @@ begin
     WAVDisplayer.ClearRangeList;
     vtvSubsList.Clear;
     IsUTF8 := GetUTF8Default; // FIX: no file yet, see LoadSRT
+    FSubsGreekANSI := False;
     StyleFormInstance.ClearAll;
     StyleFormInstance.AddDefaultStyle;
     Exit;
@@ -5348,6 +5379,7 @@ begin
   ssaParser := TSSAParser.Create;
   ssaParser.Load(Filename, GetEffectiveLanguageInfo.ANSICodepage);
   IsUTF8 := ssaParser.GetIsUTF8;
+  FSubsGreekANSI := ssaParser.GreekANSI;
   SubtitleFileHeader := ssaParser.GetHeaderLines;
   SubtitleFileFooter := ssaParser.GetFooterLines;
   SubtitleFileComments := ssaParser.GetCommentLines;
@@ -6509,21 +6541,49 @@ var i : Integer;
     Report : TSdhReport;
     Txt, OutName, Msg : WideString;
     SL : TStringList;
-    KeepSongs : Boolean;
+    KeepSongs, FromSdh : Boolean;
     Answer : Integer;
+    Src : WideString;
+    Parser : TSRTParser;
 begin
-  if (not Assigned(CurrentProject)) or (CurrentProject.SubtitlesVO = '') or
+  // FEATURE (0.9.4): no VO, but a VO SDH (AI panel, Project Properties):
+  // the VO is made from a copy of the VO SDH, which stays as it is (the VO
+  // and the VO SDH are always two files).
+  FromSdh := False;
+  if Assigned(CurrentProject) and ((CurrentProject.SubtitlesVO = '') or
+    (not WideFileExists(CurrentProject.SubtitlesVO)) or (WAVDisplayer.RangeListVO.Count = 0)) and
+    (AISdhVOFile <> '') and SameText(WideExtractFileExt(AISdhVOFile), '.srt') then
+    FromSdh := True;
+  if (not FromSdh) and ((not Assigned(CurrentProject)) or (CurrentProject.SubtitlesVO = '') or
     (not WideFileExists(CurrentProject.SubtitlesVO)) or
-    (WAVDisplayer.RangeListVO.Count = 0) then
+    (WAVDisplayer.RangeListVO.Count = 0)) then
   begin
-    MessageBoxW(Handle, PWideChar(WideString('Load a VO first: File > Project Properties..., or View > Show/Hide Reference VO.')),
+    MessageBoxW(Handle, PWideChar(WideString('Load a VO or a VO SDH first: File > Project Properties..., ' +
+      'View > Show/Hide Reference VO, or the VO SDH at the top of the AI panel.')),
       PWideChar(WideString('Clean the SDH of the VO')), MB_OK or MB_ICONINFORMATION);
     Exit;
   end;
-  OutName := WideChangeFileExt(CurrentProject.SubtitlesVO, '') + '.nosdh.srt';
-  if SameText(WideExtractFileName(CurrentProject.SubtitlesVO), WideExtractFileName(OutName)) or
-    EndsText('.nosdh.srt', CurrentProject.SubtitlesVO) then
-    OutName := CurrentProject.SubtitlesVO;
+  if FromSdh then
+    Src := AISdhVOFile
+  else
+    Src := CurrentProject.SubtitlesVO;
+  OutName := WideChangeFileExt(Src, '') + '.nosdh.srt';
+  if (not FromSdh) and (SameText(WideExtractFileName(Src), WideExtractFileName(OutName)) or
+    EndsText('.nosdh.srt', Src)) then
+    OutName := Src;
+  if FromSdh and SameText(OutName, Src) then
+    Exit;
+  if FromSdh then
+    Answer := MessageBoxW(Handle, PWideChar(WideString(
+      'The project has no VO: this makes one from the VO SDH, without what is written for the deaf and ' +
+      'hard of hearing: sound descriptions, speaker names, song lyrics...' + #13#10#13#10 +
+      'The VO is written to:' + #13#10 + OutName + #13#10 +
+      'and becomes the project''s VO. The VO SDH stays as it is, for the AI:' + #13#10 + Src + #13#10#13#10 +
+      'Keep the song lyrics (lines with a music note)?' + #13#10 +
+      'Yes: keep them   No: remove them   Cancel: do nothing')),
+      PWideChar(WideString('Clean the SDH of the VO')),
+      MB_YESNOCANCEL or MB_ICONQUESTION or MB_DEFBUTTON2)
+  else
   Answer := MessageBoxW(Handle, PWideChar(WideString(
     'This removes from the VO what is written for the deaf and hard of hearing: ' +
     'sound descriptions, speaker names, song lyrics...' + #13#10#13#10 +
@@ -6541,6 +6601,29 @@ begin
       PWideChar(WideString('Clean the SDH of the VO')), MB_YESNO or MB_ICONQUESTION) <> IDYES then
       Exit;
 
+  if FromSdh then
+  begin
+    Parser := TSRTParser.Create;
+    try
+      Parser.Load(Src, GetEffectiveLanguageInfo.ANSICodepage);
+      SetLength(Cues, Parser.GetCount);
+      for i := 0 to Parser.GetCount - 1 do
+      begin
+        Cues[i].Start := Parser.GetAt(i).Start;
+        Cues[i].Stop := Parser.GetAt(i).Stop;
+        Txt := StringReplace(Parser.GetAt(i).Text, #13#10, #10, [rfReplaceAll]);
+        Txt := StringReplace(Txt, #13, #10, [rfReplaceAll]);
+        if Txt = '' then
+          Cues[i].Lines := nil
+        else
+          Cues[i].Lines := String(Txt).Split([#10]);
+      end;
+    finally
+      Parser.Free;
+    end;
+  end
+  else
+  begin
   SetLength(Cues, WAVDisplayer.RangeListVO.Count);
   for i := 0 to WAVDisplayer.RangeListVO.Count-1 do
   begin
@@ -6553,6 +6636,7 @@ begin
       Cues[i].Lines := nil
     else
       Cues[i].Lines := String(Txt).Split([#10]);
+  end;
   end;
   Cleaned := CleanSdhCues(Cues, KeepSongs, Report);
 
@@ -6579,16 +6663,27 @@ begin
     SL.Free;
   end;
 
-  if not SameText(CurrentProject.SubtitlesVO, OutName) then
+  if FromSdh then
+  begin
+    // FEATURE (0.9.4): the VO SDH stays the VO SDH; the copy is the VO
+    CurrentProject.SubtitlesVO := OutName;
+    SaveProject(CurrentProject, True);
+  end
+  else if not SameText(CurrentProject.SubtitlesVO, OutName) then
   begin
     // FEATURE (0.9.2): the original, with its SDH, is the VO SDH of the AI
     CurrentProject.SubtitlesVOSdh := CurrentProject.SubtitlesVO;
+    CurrentProject.VOSdhOff := False;
     CurrentProject.SubtitlesVO := OutName;
     SaveProject(CurrentProject, True);
   end;
   LoadVO(CurrentProject.SubtitlesVO);
   UpdateAISdhState;
 
+  if FromSdh then
+    Msg := Format('%d subtitles in the VO SDH, %d kept, %d removed, %d changed.',
+      [Report.Total, Report.Kept, Report.Removed, Report.Changed])
+  else
   Msg := Format('%d subtitles in the VO, %d kept, %d removed, %d changed.',
     [Report.Total, Report.Kept, Report.Removed, Report.Changed]);
   if Report.CapsSound then
@@ -7848,6 +7943,9 @@ begin
   if Project.SubtitlesVOSdh <> '' then
     ProjectFileIni.WriteString('VisualSubsync','SubtitlesVOSdh',
       WideMakeRelativePath(Project.Filename, Project.SubtitlesVOSdh))
+  // FIX (0.9.4): emptied on purpose: kept empty (no X.srt guessed)
+  else if Project.VOSdhOff then
+    ProjectFileIni.WriteString('VisualSubsync','SubtitlesVOSdh', '')
   else
     ProjectFileIni.DeleteKey('VisualSubsync','SubtitlesVOSdh');
 
@@ -8040,6 +8138,10 @@ begin
     ProjectFileIni.WriteBool('VisualSubsync','DetachedVideo',ConfigObject.EnableDetachedVideoForNewProject);
     ProjectFileIni.WriteBool('VisualSubsync','ShowVideo',ConfigObject.EnableShowVideoForNewProject);
     ProjectFileIni.WriteBool('VisualSubsync','ShowVO',WideFileExists(ProjectForm.EditSubtitleVO.Text));
+    // FEATURE (0.9.4): the VO SDH, only when given (as SaveProject does)
+    if Trim(ProjectForm.EditSubtitleVOSdh.Text) <> '' then
+      ProjectFileIni.WriteString('VisualSubsync','SubtitlesVOSdh',
+        WideMakeRelativePath(ProjectForm.EditProjectFilename.Text, Trim(ProjectForm.EditSubtitleVOSdh.Text)));
     ProjectFileIni.WriteString('VisualSubsync','Dictionary',StartupDictionary);
     // Fork: a new project keeps the preset in use (else it would open with
     // the app settings, see LoadProject).
@@ -8355,7 +8457,7 @@ end;
 
 procedure TMainForm.ActionProjectPropertiesExecute(Sender: TObject);
 var ProjectHasChanged, VideoHasChanged, SubtitleFileHasChanged : Boolean;
-    EncodingHasChanged : Boolean;
+    EncodingHasChanged, SdhHasChanged : Boolean;
     PreviousSubtitlesFile : WideString;
     SceneChangeFileName : WideString;
     SCArray : TIntegerDynArray;
@@ -8371,6 +8473,7 @@ begin
       // Check the thing that have changed and update
       VideoHasChanged := False;
       ProjectHasChanged := False;
+      SdhHasChanged := False;
       SubtitleFileHasChanged := False;
 
 
@@ -8413,6 +8516,20 @@ begin
         CurrentProject.SubtitlesVO := ProjectForm.EditSubtitleVO.Text;
         LoadVO(CurrentProject.SubtitlesVO);
         ProjectHasChanged := True;
+      end;
+
+      // FEATURE (0.9.4): the VO SDH (the same as the one of the AI panel)
+      // (only when the field was changed: an old project is left as it is)
+      SdhHasChanged := Trim(ProjectForm.EditSubtitleVOSdh.Text) <> ProjectForm.VOSdhShown;
+      if SdhHasChanged then
+      begin
+        CurrentProject.SubtitlesVOSdh := Trim(ProjectForm.EditSubtitleVOSdh.Text);
+        // FIX (0.9.4): emptied: no VO SDH for the AI, not even X.srt
+        CurrentProject.VOSdhOff := (CurrentProject.SubtitlesVOSdh = '');
+        FAISdhCheckedFile := '';
+        ProjectHasChanged := True;
+        UpdateAISdhState;
+        AIChecksPrepare;
       end;
 
       if (CurrentProject.VideoSource <> ProjectForm.EditVideoFilename.Text) then
@@ -8504,9 +8621,15 @@ begin
         EncodingHasChanged := True;
       end;
 
+      // FIX (0.9.4): a project with no language of its own (an old one)
+      // shows the Preferences one: left as it is, OK does not write it (the
+      // project kept following the Preferences, and was saved again for
+      // nothing).
       if (ProjectForm.cbbTargetLanguage.ItemIndex >= 0) and
          (ProjectForm.cbbTargetLanguage.ItemIndex < SUPPORTED_LANGUAGES_COUNT) and
-         (CurrentProject.TargetLanguage <> SUPPORTED_LANGUAGES[ProjectForm.cbbTargetLanguage.ItemIndex].Code) then
+         (CurrentProject.TargetLanguage <> SUPPORTED_LANGUAGES[ProjectForm.cbbTargetLanguage.ItemIndex].Code) and
+         not ((CurrentProject.TargetLanguage = '') and
+              (ProjectForm.cbbTargetLanguage.ItemIndex = ProjectForm.DefaultLanguageIndex)) then
       begin
         CurrentProject.TargetLanguage := SUPPORTED_LANGUAGES[ProjectForm.cbbTargetLanguage.ItemIndex].Code;
         SyncDictionaryLanguagesToTarget;
@@ -8570,6 +8693,9 @@ begin
     WAVDisplayer.UpdateView([uvfPageSize]);
     vtvSubsListFocusChanged(vtvSubsList, vtvSubsList.FocusedNode, 0);
     vtvSubsList.Repaint;
+    // FEATURE (0.9.4): a VO SDH given and no VO: offers to make the VO
+    if SdhHasChanged and (CurrentProject.SubtitlesVOSdh <> '') then
+      OfferVOFromSdh;
   end;
 end;
 
@@ -10247,6 +10373,11 @@ begin
       PrefBefore.Free;
     end;
     ApplyAIWebsiteTab;
+    // FIX (0.9.4): the AI chosen in Preferences, also shown in the AI panel
+    // (it was only when Preferences was opened from AI > AI settings)
+    if (ConfigObject.AIProvider >= 0) and (ConfigObject.AIProvider < AI_PROVIDER_COUNT) and
+      Assigned(ComboBoxChatAPIProvider) and (ComboBoxChatAPIProvider.Items.Count = AI_PROVIDER_COUNT) then
+      SetAIProviderSel(ConfigObject.AIProvider);
     DiagSetEnabled(ConfigObject.DebugLog, g_UserDataPath,
       ApplicationName + ' ' + AppVersionText);
     SyncDictionaryLanguagesToTarget;
@@ -10481,6 +10612,7 @@ begin
     CurrentProject.SubtitlesFile := '';
     CurrentProject.SubtitlesVO := '';
     CurrentProject.SubtitlesVOSdh := '';
+    CurrentProject.VOSdhOff := False;
     // FIX: the closed project's preset stayed attached to the empty project.
     CurrentProject.Presets := '';
     // Fork: and its settings stayed in use: back to the app settings.
@@ -11859,9 +11991,12 @@ begin
     ChangeSubData.OldStart := SubtitleRange.StartTime;
     ChangeSubData.NewStart := NewValue;
     // Subtitle match current selection, update selection accordingly
+    // FIX (0.9.4): both ends (the stop could be an old one)
     if (SubtitleRange = WavDisplayer.SelectedRange) then
     begin
       WavDisplayer.Selection.StartTime := NewValue;
+      WavDisplayer.Selection.StopTime := SubtitleRange.StopTime;
+      WAVDisplayer1SelectionChange(WAVDisplayer);
     end;
   end;
 end;
@@ -11883,9 +12018,12 @@ begin
     ChangeSubData.OldStop := SubtitleRange.StopTime;
     ChangeSubData.NewStop := NewValue;
     // Subtitle match current selection, update selection accordingly
+    // FIX (0.9.4): both ends (the start could be an old one)
     if (SubtitleRange = WavDisplayer.SelectedRange) then
     begin
+      WavDisplayer.Selection.StartTime := SubtitleRange.StartTime;
       WavDisplayer.Selection.StopTime := NewValue;
+      WAVDisplayer1SelectionChange(WAVDisplayer);
     end;
   end;
 end;
@@ -12132,6 +12270,24 @@ end;
 // number VSS 2 gave, "650 error(s) fixed", counted the fixes tried). The
 // list keeps its scroll position, and stays closed if it was. Also removes
 // the rows of the subtitles a fix deleted.
+// FIX (0.9.4): the zone highlighted on the waveform (Play, Loop, Zoom
+// selection, Find scene change in selection) takes both times of the
+// selected subtitle again when it changes. Set subtitle start / stop time
+// did not update it, and a fix that moved one end of the subtitle copied only
+// that end: the zone could end before its start (from VSS 2).
+procedure TMainForm.SyncSelectionToRange(Range : TSubtitleRange);
+begin
+  if Assigned(Range) and (Range = WAVDisplayer.SelectedRange) and
+     ((WAVDisplayer.Selection.StartTime <> Range.StartTime) or
+      (WAVDisplayer.Selection.StopTime <> Range.StopTime)) then
+  begin
+    WAVDisplayer.Selection.StartTime := Range.StartTime;
+    WAVDisplayer.Selection.StopTime := Range.StopTime;
+    // the Selection boxes and the range played
+    WAVDisplayer1SelectionChange(WAVDisplayer);
+  end;
+end;
+
 procedure TMainForm.AfterFixRecheck(const FixMsg, DoneMsg : WideString);
 var WasVisible : Boolean;
     TopY, Before : Integer;
@@ -12666,6 +12822,9 @@ end;
 
 function TMainForm.GetSubtitleAnsiCodePage : Cardinal;
 begin
+  // FIX (0.9.4): a Greek ANSI file stays Greek ANSI
+  if FSubsGreekANSI then
+    Exit(1253);
   Result := GetEffectiveLanguageInfo.ANSICodepage;
   if Result = 0 then
     Result := GetACP;
@@ -15497,13 +15656,18 @@ begin
       NodeData.Range.StopTime := NewStartTime + Max(DurationTarget,
         ConfigObject.SpaceKeyMinimalDuration);
     end;
+    // FIX (0.9.4): the zone follows the subtitle (and the previous one, when
+    // its stop was moved)
+    SyncSelectionToRange(NodeData.Range);
+    if AutofixOverlapping and Assigned(PreviousNode) then
+      SyncSelectionToRange(PreviousNodeData.Range);
     FullSortTreeAndSubList; // lazy me :) but well it's fast enough
     CurrentProject.IsDirty := True;
   finally
     g_WebRWSynchro.EndWrite;
   end;
 
-  WAVDisplayer.UpdateView([uvfRange]);
+  WAVDisplayer.UpdateView([uvfSelection, uvfRange]);
   vtvSubsList.Repaint;
 end;
 
@@ -15565,6 +15729,8 @@ begin
     try
       g_WebRWSynchro.BeginWrite;
       NodeData.Range.StopTime := NewStopTime;
+      // FIX (0.9.4): the zone follows the subtitle
+      SyncSelectionToRange(NodeData.Range);
       CurrentProject.IsDirty := True;
     finally
       g_WebRWSynchro.EndWrite;
@@ -15577,7 +15743,7 @@ begin
   end;
   
   UpdateDurationWithSubOnly;
-  WAVDisplayer.UpdateView([uvfRange]);
+  WAVDisplayer.UpdateView([uvfSelection, uvfRange]);
   vtvSubsList.Repaint;
 end;
 
@@ -17359,14 +17525,10 @@ begin
         SubtitleRange.Text := ChangeSubData.GetText(IsUndo);
       if (ChangeSubData.SubTimeChanged) then
         SubtitleRange.SubTime := ChangeSubData.GetSubTime(IsUndo);
-      if (SubtitleRange = WavDisplayer.SelectedRange) then
-      begin
-        // Change selection
-        if (ChangeSubData.StartChanged) then
-          WavDisplayer.Selection.StartTime := SubtitleRange.StartTime;
-        if (ChangeSubData.StopChanged) then
-          WavDisplayer.Selection.StopTime := SubtitleRange.StopTime;
-      end;
+      // Change selection
+      // FIX (0.9.4): both ends, even when only one changed
+      if (ChangeSubData.StartChanged or ChangeSubData.StopChanged) then
+        SyncSelectionToRange(SubtitleRange);
     end;
     // Sort subtitles
     FullSortTreeAndSubList;
@@ -21666,15 +21828,15 @@ end;
 // -----------------------------------------------------------------------------
 
 procedure TMainForm.CreateAIControls;
+var i : Integer;
 begin
   // 0-2: VSS 2's API keys (paid separately, per use, by Anthropic, OpenAI,
   // Google: not the Claude / ChatGPT subscriptions), as VSS 2 does them.
-  ComboBoxChatAPIProvider.Items[0] := 'Claude (API key, paid separately)';
-  ComboBoxChatAPIProvider.Items[1] := 'ChatGPT (API key, paid separately)';
-  ComboBoxChatAPIProvider.Items[2] := 'Gemini (API key)';
-  ComboBoxChatAPIProvider.Items.Add('Claude (your subscription, Claude Code)');
-  ComboBoxChatAPIProvider.Items.Add('Server (Ollama, LM Studio, OpenRouter...)');
-  ComboBoxChatAPIProvider.Items.Add('ChatGPT (your subscription, Codex)');
+  // FIX (0.9.4): listed in order (subscriptions, API keys, server); the
+  // list position is not the AI's number: use AIProviderSel / SetAIProviderSel.
+  ComboBoxChatAPIProvider.Items.Clear;
+  for i := 0 to AI_PROVIDER_COUNT - 1 do
+    ComboBoxChatAPIProvider.Items.Add(AIListCaption(i));
 
   ComboBoxAITask := TComboBox.Create(Self);
   ComboBoxAITask.Parent := PanelChatAPIToolbar;
@@ -21722,7 +21884,7 @@ var MaxPerLine, MaxLines, StrictMax, MaxDur, DurationMax : Integer;
     FS : TFormatSettings;
 begin
   FS := TFormatSettings.Invariant;
-  RsTarget := ConfigObject.EffectiveRsTarget;
+  RsTarget := AIShortenTarget;
   MaxPerLine := GetPluginParamValue('Line', 'ParamMaxPerLine');
   if MaxPerLine <= 0 then
     MaxPerLine := 37;
@@ -21741,9 +21903,10 @@ begin
     Lines.Add(Format('- If the text fits on one line (%d characters), keep it on one line.', [MaxPerLine]));
   Lines.Add('- Line break: between two units of meaning (after punctuation if possible), with lines ' +
     'of similar length.' + AINonEndingWords);
+  // FEATURE (0.9.4): the limit of the Shorten choice
   if RsTarget > 0 then
-    Lines.Add('- Reading speed (RS) = characters * 1000 / (duration in ms - 500). Target: at most RS ' +
-      FormatFloat('0.##', RsTarget, FS) + '.');
+    Lines.Add('- Reading speed (RS) = characters * 1000 / (duration in ms - 500). Stay under RS ' +
+      IntToStr(Round(RsTarget + 0.05)) + '.');
   // Fork: the maximum the checks accept: the Duration check's own maximum
   // when it is on and stricter than the common setting.
   MaxDur := ConfigObject.MaximumSubtitleDuration;
@@ -21839,7 +22002,7 @@ begin
     Rs := Len * 1000 / (Dur - 500)
   else
     Rs := 999;
-  RsTarget := ConfigObject.EffectiveRsTarget;
+  RsTarget := AIShortenTarget;
   MaxPerLine := GetPluginParamValue('Line', 'ParamMaxPerLine');
   if MaxPerLine <= 0 then
     MaxPerLine := 37;
@@ -22317,6 +22480,11 @@ begin
     begin
       Result := ApplyAIChecks(Issues);
     end);
+  AIChecksSetStopNow(
+    procedure
+    begin
+      StopAIRequestNow;
+    end);
   AIChecksSetIssues(FAIChecks.Issues);
   AIHistoryCreateView(TabAIHistory,
     function(Entry : TAIHistoryEntry) : string
@@ -22667,7 +22835,10 @@ begin
   // (and notes it as hidden)
   Show := ConfigObject.AIPanelVisible;
   if (ConfigObject.AIProvider >= 0) and (ConfigObject.AIProvider < ComboBoxChatAPIProvider.Items.Count) then
-    ComboBoxChatAPIProvider.ItemIndex := ConfigObject.AIProvider;
+    SetAIProviderSel(ConfigObject.AIProvider);
+  // FEATURE (0.9.4): the columns of the AI list as the user left them
+  AIChecksSetColumnOrder(ConfigObject.AIChecksColumns);
+  AIChecksSetShortenMode(ConfigObject.AIChecksShorten);
   if ConfigObject.AIPanelWidth >= SplitterAISide.MinSize then
     PanelAISide.Width := ConfigObject.AIPanelWidth;
   if (ConfigObject.AIPanelTab >= 0) and (ConfigObject.AIPanelTab < PageControlAI.PageCount) then
@@ -22708,11 +22879,11 @@ begin
   if (not On) and AIPanelShowing then
     SetAIPanelVisible(False);
   // The AI chosen in the panel is not enabled: the first one that is.
-  if not AIProviderAllowed(ComboBoxChatAPIProvider.ItemIndex) then
+  if not AIProviderAllowed(AIProviderSel) then
     for i := Low(ORDER) to High(ORDER) do
       if AIProviderAllowed(ORDER[i]) and (ORDER[i] < ComboBoxChatAPIProvider.Items.Count) then
       begin
-        ComboBoxChatAPIProvider.ItemIndex := ORDER[i];
+        SetAIProviderSel(ORDER[i]);
         ConfigObject.AIProvider := ORDER[i];
         Break;
       end;
@@ -22996,7 +23167,7 @@ begin
   ShowPreferences(PreferencesFormInstance.tsAI);
   // The provider may have changed there.
   if (ConfigObject.AIProvider >= 0) and (ConfigObject.AIProvider < ComboBoxChatAPIProvider.Items.Count) then
-    ComboBoxChatAPIProvider.ItemIndex := ConfigObject.AIProvider;
+    SetAIProviderSel(ConfigObject.AIProvider);
 end;
 
 procedure TMainForm.MenuItemAIAskClick(Sender : TObject);
@@ -23011,9 +23182,21 @@ begin
   ConfigObject.AIPanelWidth := PanelAISide.Width;
 end;
 
+// FIX (0.9.4): the AI chosen in the panel, by its number (0-5), whatever
+// its place in the list.
+function TMainForm.AIProviderSel : Integer;
+begin
+  Result := AIFromListPos(ComboBoxChatAPIProvider.ItemIndex);
+end;
+
+procedure TMainForm.SetAIProviderSel(Provider : Integer);
+begin
+  ComboBoxChatAPIProvider.ItemIndex := AIListPos(Provider);
+end;
+
 procedure TMainForm.ComboBoxChatAPIProviderChangeAI(Sender : TObject);
 begin
-  ConfigObject.AIProvider := ComboBoxChatAPIProvider.ItemIndex;
+  ConfigObject.AIProvider := AIProviderSel;
 end;
 
 procedure TMainForm.EditAIInstructionKeyPress(Sender : TObject; var Key : Char);
@@ -23257,7 +23440,7 @@ begin
       PanelAIBesideHistory.Left, PanelAIBesideHistory.Width, PanelAISide.Width, PanelAIHeader.Height]));
     SL.Add(Format('aiswitch=enabled=%d allow=%d%d%d%d provider=%d menu=%s popup=%d website=%d accounts=%d,%d', [
       Ord(ConfigObject.AIEnabled), Ord(AIAllowClaudeCode), Ord(AIAllowCodex), Ord(AIAllowAPIKeys),
-      Ord(AIAllowServer), ComboBoxChatAPIProvider.ItemIndex, AIMenuEnabledText, Ord(MenuItemAIAskPopup.Visible),
+      Ord(AIAllowServer), AIProviderSel, AIMenuEnabledText, Ord(MenuItemAIAskPopup.Visible),
       Ord(TabSheetChatAI.TabVisible), FAIAccountState[0], FAIAccountState[1]]));
     SL.Add('checks=' + StringReplace(AIChecksStatusText, #13#10, ' / ', [rfReplaceAll]));
     SL.Add('contexttext=' + Copy(StringReplace(MemoAIContext.Text, #13#10, ' / ', [rfReplaceAll]), 1, 300));
@@ -23344,9 +23527,10 @@ var ProviderIndex : Integer;
     SysP, P, Via : string;
     Done : TAIDoneProc;
     WantBefore : Boolean;
+    Gen : Integer;
 begin
   Done := OnDone;
-  ProviderIndex := ComboBoxChatAPIProvider.ItemIndex;
+  ProviderIndex := AIProviderSel;
   FAIModelUsed := '';
   FAIQuotaUsed := '';
   FAIQuotaBefore := '';
@@ -23438,12 +23622,18 @@ begin
   SetAIStatusBar(Busy);
   SysP := SystemPrompt;
   P := Prompt;
+  // FEATURE (0.9.4): this request's number, for "Stop now"
+  Inc(FAIRequestGen);
+  Gen := FAIRequestGen;
+  FAIPendingGen := Gen;
+  FAIPendingDone := Done;
   TThread.CreateAnonymousThread(
     procedure
     var Answer, Err, Used, Quota, Before : string;
         OK : Boolean;
         Usage : TAIUsage;
     begin
+      AISetRequestId(Gen);
       Used := '';
       Quota := '';
       Before := '';
@@ -23491,6 +23681,12 @@ begin
       TThread.Queue(nil,
         procedure
         begin
+          // FEATURE (0.9.4): stopped with "Stop now": already ended, the
+          // answer is thrown away
+          if Gen <> FAIPendingGen then
+            Exit;
+          FAIPendingGen := 0;
+          FAIPendingDone := nil;
           FAIBusy := False;
           ButtonAskAI.Enabled := True;
           ButtonAIGetContext.Enabled := True;
@@ -23595,7 +23791,7 @@ begin
     Prompt.Add('TASK');
     Prompt.Add('1. Find out what this is (series or film, season, episode, title) from what the ' +
       'subtitler says, the file names and the dialogue.');
-    if (ComboBoxChatAPIProvider.ItemIndex <> 3) and (ComboBoxChatAPIProvider.ItemIndex <> 5) then
+    if (AIProviderSel <> 3) and (AIProviderSel <> 5) then
       // Only Claude Code and Codex search the web; a server or an API key cannot.
       Prompt.Add('2. You cannot search the web here: use the files, the dialogue and only what you ' +
         'know for sure about this work. Do not invent a cast, a synopsis or facts you are not sure ' +
@@ -23693,6 +23889,9 @@ begin
   if Assigned(CurrentProject) and (CurrentProject.SubtitlesVOSdh <> '') and
     WideFileExists(CurrentProject.SubtitlesVOSdh) then
     Exit(CurrentProject.SubtitlesVOSdh);
+  // FIX (0.9.4): the field was emptied in Project Properties: no VO SDH
+  if Assigned(CurrentProject) and CurrentProject.VOSdhOff then
+    Exit;
   if Assigned(CurrentProject) and EndsText(NoSdh, CurrentProject.SubtitlesVO) then
   begin
     Result := Copy(CurrentProject.SubtitlesVO, 1, Length(CurrentProject.SubtitlesVO) - Length(NoSdh)) + '.srt';
@@ -24057,10 +24256,27 @@ begin
   if not Assigned(CurrentProject) then
     Exit;
   CurrentProject.SubtitlesVOSdh := F;
+  CurrentProject.VOSdhOff := False;
   SaveProject(CurrentProject, True);
   FAISdhCheckedFile := '';
   UpdateAISdhState;
   AIChecksPrepare;
+end;
+
+// FEATURE (0.9.4): a VO SDH just loaded or found in the video, and no VO in
+// the project: offers to make the VO from it (Clean the SDH of the VO); the
+// VO SDH itself stays as it is.
+procedure TMainForm.OfferVOFromSdh;
+begin
+  if (AIConfirmAuto <> 0) or (not Assigned(CurrentProject)) or (AISdhVOFile = '') then
+    Exit;
+  if (CurrentProject.SubtitlesVO <> '') and WideFileExists(CurrentProject.SubtitlesVO) and
+    (WAVDisplayer.RangeListVO.Count > 0) then
+    Exit;
+  if AIAskButtons('VO SDH', 'The project has no VO.' + #13#10#13#10 +
+    'Make the VO from this VO SDH, without its SDH (speaker names, sounds, songs)? ' +
+    'The VO SDH stays as it is, for the AI.', ['Make the VO', 'Not now']) = 0 then
+    ActionCleanSdhVOClick(nil);
 end;
 
 procedure TMainForm.ButtonAISdhLoadClick(Sender : TObject);
@@ -24091,6 +24307,7 @@ begin
   finally
     Dlg.Free;
   end;
+  OfferVOFromSdh;
 end;
 
 // "From the video": the text subtitle tracks of the video are read with
@@ -24249,10 +24466,15 @@ begin
     end
     else if Length(Tracks) > 0 then
       Msg := 'No subtitle track of the video is the VO SDH of this episode.' + #13#10#13#10 + Msg;
+    // FIX (0.9.4): "no VO loaded" said once, not on every track
+    if Pos(WideString(' (not compared with the VO: no VO loaded)'), Msg) > 0 then
+      Msg := StringReplace(Msg, ' (not compared with the VO: no VO loaded)', '', [rfReplaceAll]) +
+        #13#10'The tracks were not compared with the VO: no VO is loaded.';
     FAISdhExtractMsg := Trim(Msg);
     if AIConfirmAuto = 0 then
-      MessageBoxW(Handle, PWideChar(FAISdhExtractMsg), PWideChar(WideString('VO SDH from the video')),
-        MB_OK or MB_ICONINFORMATION);
+      ShowAISdhReport(FAISdhExtractMsg);
+    if Best >= 0 then
+      OfferVOFromSdh;
   finally
     try
       if TDirectory.Exists(OutDir) then
@@ -24274,6 +24496,47 @@ begin
     ShellExecuteW(Handle, 'open', 'explorer.exe', PWideChar('/select,"' + F + '"'), nil, SW_SHOWNORMAL)
   else
     ShellExecuteW(Handle, 'explore', PWideChar(WideExtractFileDir(F)), nil, nil, SW_SHOWNORMAL);
+end;
+
+// FIX (0.9.4): what "From the video" found, in a window wide enough for one
+// line per track, that can be resized (a message box was narrow and long).
+procedure TMainForm.ShowAISdhReport(const Msg : WideString);
+var Dlg : TForm;
+    Memo : TMemo;
+    Btn : TButton;
+begin
+  Dlg := TForm.CreateNew(Self);
+  try
+    Dlg.Caption := 'VO SDH from the video';
+    Dlg.BorderStyle := bsSizeable;
+    Dlg.BorderIcons := [biSystemMenu, biMaximize];
+    Dlg.Position := poOwnerFormCenter;
+    Dlg.Font.Assign(Font);
+    Dlg.Width := Min(Screen.WorkAreaWidth - 40, 980);
+    Dlg.Height := Min(Screen.WorkAreaHeight - 40, 460);
+    Dlg.Constraints.MinWidth := 420;
+    Dlg.Constraints.MinHeight := 220;
+    Btn := TButton.Create(Dlg);
+    Btn.Parent := Dlg;
+    Btn.Caption := 'OK';
+    Btn.ModalResult := mrOk;
+    Btn.Default := True;
+    Btn.Cancel := True;
+    Btn.SetBounds(Dlg.ClientWidth - 96, Dlg.ClientHeight - 36, 88, 28);
+    Btn.Anchors := [akRight, akBottom];
+    Memo := TMemo.Create(Dlg);
+    Memo.Parent := Dlg;
+    Memo.SetBounds(8, 8, Dlg.ClientWidth - 16, Dlg.ClientHeight - 52);
+    Memo.Anchors := [akLeft, akTop, akRight, akBottom];
+    Memo.ReadOnly := True;
+    Memo.WordWrap := True;
+    Memo.ScrollBars := ssVertical;
+    Memo.Text := Msg;
+    Dlg.ActiveControl := Btn;
+    Dlg.ShowModal;
+  finally
+    Dlg.Free;
+  end;
 end;
 
 // FEATURE (0.9.2): a question with buttons of its own; returns the index of
@@ -24455,7 +24718,7 @@ begin
   Instr := Trim(EditAIInstruction.Text);
   StartTime := Now;
   StartTick := GetTickCount64;
-  case ComboBoxChatAPIProvider.ItemIndex of
+  case AIProviderSel of
     0, 3 : ProviderName := 'Claude';
     1, 5 : ProviderName := 'ChatGPT';
     2 : ProviderName := 'Gemini';
@@ -24523,7 +24786,8 @@ begin
   if not Assigned(FAIChecks) then
     FAIChecks := TAIChecksRun.Create;
   AIChecksSetAvailable(GetTargetLanguage, WAVDisplayer.RangeListVO.Count > 0, AIReadContext <> '',
-    AISdhValid, ConfigObject.EffectiveRsTarget);
+    AISdhValid, AIShortenTarget);
+  AIChecksSetShortenPreset(AISpeedErrorsText);
 end;
 
 // FEATURE: the run (or the proposals shown) in its History entry: when it
@@ -24792,6 +25056,33 @@ begin
     'what this request alone used: whatever else used the account meanwhile counts too.';
 end;
 
+// FEATURE (0.9.4): "Stop now": the request in progress is stopped (Claude
+// Code, Codex: the program is ended; an API key, a server: its answer will be
+// thrown away) and VSS is free at once; the run stops as on an error.
+procedure TMainForm.StopAIRequestNow;
+var D : TAIDoneProc;
+begin
+  if Assigned(FAIChecks) and FAIChecks.Running then
+    FAIChecks.StopAsked := True;
+  if FAIPendingGen = 0 then
+    Exit;
+  AICancelRequest(FAIPendingGen);
+  D := FAIPendingDone;
+  FAIPendingGen := 0;
+  FAIPendingDone := nil;
+  FAIBusy := False;
+  ButtonAskAI.Enabled := True;
+  ButtonAIGetContext.Enabled := True;
+  FAIModelUsed := '';
+  FAIQuotaUsed := '';
+  FAIQuotaBefore := '';
+  FillChar(FAIUsageLast, SizeOf(FAIUsageLast), 0);
+  if Assigned(D) then
+    D(False, AI_STOPPED_TEXT);
+  if not FAIBusy then
+    SetAIStatusBar('');
+end;
+
 procedure TMainForm.StopAIChecks;
 begin
   if Assigned(FAIChecks) and FAIChecks.Running then
@@ -24807,7 +25098,7 @@ function TMainForm.BuildAIChecksPrompt(Run : TAIChecksRun) : WideString;
 var Lines : TStringList;
     LangName, Glossary, Context, Sdh, VO, Mark : WideString;
     K : TAICheckKind;
-    i, Idx, First, Last, Dur, MaxPerLine, MaxChars, MaxLines, StrictMax : Integer;
+    i, Idx, First, Last, Dur, MaxPerLine, MaxChars, MaxLines, StrictMax, Limit, Cps, Len : Integer;
     Range : TSubtitleRange;
     Rs, RsTarget : Double;
     FS : TFormatSettings;
@@ -24828,6 +25119,10 @@ var Lines : TStringList;
 begin
   FS := TFormatSettings.Invariant;
   LangName := GetEffectiveLanguageInfo.NameEnglish;
+  // FEATURE (0.9.4): the limit of the Shorten choice; one subtitle asked
+  // alone follows it too. The lengthening target only says which subtitle
+  // asked alone is already slow ("Shorter, as asked").
+  Limit := AIShortenLimit(Cps);
   RsTarget := ConfigObject.EffectiveRsTarget;
   MaxPerLine := GetPluginParamValue('Line', 'ParamMaxPerLine');
   if MaxPerLine <= 0 then
@@ -24840,6 +25135,7 @@ begin
   if StrictMax < MaxPerLine then
     StrictMax := MaxPerLine;
   Run.BatchTooFast.Clear;
+  Run.BatchMaxChars.Clear;
   Run.BatchTooLong.Clear;
   Lines := TStringList.Create;
   try
@@ -24910,13 +25206,26 @@ begin
       Dur := Range.StopTime - Range.StartTime;
       Rs := AICheckRS(Range.Text, Dur);
       Mark := '';
-      if (ackTooFast in Run.Kinds) and (RsTarget > 0) and (Rs > RsTarget) and (Dur > 500) then
+      // FEATURE (0.9.4): the Shorten choice: from that limit (or over the
+      // characters per second of the preset), just back under it
+      Len := AICheckLen(Range.Text);
+      if (ackTooFast in Run.Kinds) and (Dur > 500) and
+        ((Rs >= Limit) or ((Cps > 0) and (Len * 1000 / Dur > Cps))) then
       begin
-        MaxChars := Trunc(RsTarget * (Dur - 500) / 1000);
+        MaxChars := Len;
+        if Rs >= Limit then
+          MaxChars := Ceil(Limit * (Dur - 500) / 1000) - 1;
+        if (Cps > 0) and (Cps * Dur div 1000 < MaxChars) then
+          MaxChars := Cps * Dur div 1000;
+        MaxChars := Max(1, MaxChars);
         if MaxChars > 2 * MaxPerLine then
           MaxChars := 2 * MaxPerLine;
-        Mark := Format('   TOO FAST: at most %d characters', [MaxChars]);
+        Mark := Format('   TOO FAST: now %d characters, at most %d (reading speed %s, it must go under %d): ' +
+          'remove only what is needed, as close to %d characters as possible, only if it keeps the meaning ' +
+          'and stays as easy to understand',
+          [Len, MaxChars, FormatFloat('0', Rs, FS), Min(Limit, 999), MaxChars]);
         Run.BatchTooFast.Add(Idx);
+        Run.BatchMaxChars.AddOrSetValue(Idx, MaxChars);
       end;
       // FEATURE: "Too long": what does not fit in the lines even broken
       // another way (a new line break alone is the Line check's fix)
@@ -24927,8 +25236,10 @@ begin
         Run.BatchTooLong.Add(Idx);
       end;
       // FEATURE (0.9.2): one subtitle asked to be shortened: even within the
-      // norms (the subtitler asks for it)
-      if Run.Single and (Mark = '') and ((ackTooFast in Run.Kinds) or (ackTooLong in Run.Kinds)) then
+      // norms (the subtitler asks for it). FIX (0.9.4): not when its reading
+      // speed is over the target and the Shorten choice leaves it out
+      if Run.Single and (Mark = '') and ((ackTooFast in Run.Kinds) or (ackTooLong in Run.Kinds)) and
+        not ((ackTooFast in Run.Kinds) and (RsTarget > 0) and (Rs > RsTarget) and (Dur > 500)) then
       begin
         MaxChars := Max(1, Length(StringReplace(Range.Text, #13#10, ' ', [rfReplaceAll])) * 85 div 100);
         if ackTooFast in Run.Kinds then
@@ -24936,6 +25247,7 @@ begin
           Mark := Format('   TOO FAST: within the norms, but the subtitler wants it shorter: at most %d ' +
             'characters (problem: "Shorter, as asked")', [MaxChars]);
           Run.BatchTooFast.Add(Idx);
+          Run.BatchMaxChars.AddOrSetValue(Idx, MaxChars);
           if ackTooLong in Run.Kinds then
             Run.BatchTooLong.Add(Idx);
         end
@@ -25083,7 +25395,7 @@ begin
     var Found : TList<TAICheckIssue>;
         Issue : TAICheckIssue;
         Err, Old : string;
-        i, k : Integer;
+        i, k, MaxC : Integer;
     begin
       if (not Assigned(FAIChecks)) or (not FAIChecks.Running) then
         Exit;
@@ -25146,6 +25458,12 @@ begin
           Old := StringReplace(StringReplace(Issue.OldText, #13#10, #10, [rfReplaceAll]), #10, #13#10, [rfReplaceAll]);
           if Issue.Proposal = Old then
             Issue.Proposal := '';
+          if Issue.Kind = ackTooFast then
+          begin
+            if not FAIChecks.BatchMaxChars.TryGetValue(Issue.SubIndex, MaxC) then
+              MaxC := 0;
+            AIChecksNameTooFast(Issue, MaxC);
+          end;
           FAIChecks.Issues.Add(Issue);
         end;
       finally
@@ -25156,6 +25474,163 @@ begin
     end,
     Format('checking %d-%d of %d...', [Run.BatchIndexes[0] + 1, Run.BatchIndexes[n - 1] + 1,
       WAVDisplayer.RangeList.Count]));
+end;
+
+// FIX (0.9.4): a subtitle above the target reading speed is not always
+// "too fast": TOO FAST only from the limit of the Speed check (31 with the
+// SW4 presets, 35 with SW2/SW3), ABOVE TARGET under it (within the norms).
+// The Check column and the problem are written by VSS, not by the AI (it
+// wrote them in a different way each time).
+// The Speed check's "too fast" limit of the preset by level
+// (jsplugin/common/common.js, getRsFromHighLevel); 35 when the check is off
+// (tools.js: "TOO FAST!")
+function TMainForm.AISpeedLimit : Integer;
+const RS_HIGH : array[0..4] of Integer = (35, 35, 31, 27, 23);
+var Level : Integer;
+begin
+  Level := 0;
+  if GetPluginParamValue('Speed', 'Enabled') <> 0 then
+    Level := GetPluginParamValue('Speed', 'ParamMaxRsLevel');
+  if (Level < 0) or (Level > 4) then
+    Level := 0;
+  Result := RS_HIGH[Level];
+end;
+
+// FEATURE (0.9.4): the Speed check's maximum characters per second, when it
+// checks them (ParamMode 2 or 3: the Italian and Greek presets, 30); 0 when not.
+function TMainForm.AISpeedCps : Integer;
+begin
+  Result := 0;
+  if (GetPluginParamValue('Speed', 'Enabled') <> 0) and
+     (GetPluginParamValue('Speed', 'ParamMode') in [2, 3]) then
+    Result := GetPluginParamValue('Speed', 'ParamMaxCps');
+  if Result < 0 then
+    Result := 0;
+end;
+
+// FEATURE (0.9.4): what the Speed check of the preset reports, with the names
+// of VSS: "from Fast, acceptable" (SW4), "TOO FAST!" (SW2, SW3), "TOO FAST! or
+// over 30 char/s" (Italian, Greek).
+function TMainForm.AISpeedErrorsText : string;
+var Cps, i : Integer;
+begin
+  Result := '';
+  if not ((GetPluginParamValue('Speed', 'Enabled') <> 0) and
+          (GetPluginParamValue('Speed', 'ParamMode') = 2)) then
+    for i := 1 to 4 do
+      if AISpeedLimit = AI_SHORTEN_LEVEL_RS[i] then
+        if i = 1 then
+          Result := AI_SHORTEN_LEVEL_NAME[i]
+        else
+          Result := 'from ' + AI_SHORTEN_LEVEL_NAME[i];
+  Cps := AISpeedCps;
+  if Cps > 0 then
+    if Result <> '' then
+      Result := Result + Format(' or over %d char/s', [Cps])
+    else
+      Result := Format('over %d char/s', [Cps]);
+end;
+
+// FEATURE (0.9.4): the reading speed Shorten must go under, by the choice of
+// its list: the Speed errors of the preset (with their maximum characters per
+// second in Cps, 0 = none) or a level of VSS (TOO FAST! 35, Fast, acceptable
+// 31, A bit fast 27, Good 23).
+function TMainForm.AIShortenLimit(out Cps : Integer) : Integer;
+var Mode : Integer;
+begin
+  Cps := 0;
+  Mode := AIChecksShortenMode;
+  if (Mode >= 1) and (Mode <= 4) then
+    Exit(AI_SHORTEN_LEVEL_RS[Mode]);
+  Result := AISpeedLimit;
+  Cps := AISpeedCps;
+  // CPS only (ParamMode 2): no reading speed error
+  if (GetPluginParamValue('Speed', 'Enabled') <> 0) and (GetPluginParamValue('Speed', 'ParamMode') = 2) then
+    Result := 999;
+end;
+
+// FIX (0.9.4): the reading speed the AI shortens to: just under the limit of
+// the Shorten choice (the lengthening target of Preferences is no longer
+// used: it could be above the Speed errors, with SW4 "Fast, acceptable" =
+// 34.95 was one).
+function TMainForm.AIShortenTarget : Double;
+var Cps, Limit : Integer;
+begin
+  Limit := AIShortenLimit(Cps);
+  if Limit >= 999 then
+    Limit := AI_RS_TOO_FAST;
+  Result := Limit - 0.05;
+end;
+
+procedure TMainForm.AIChecksNameTooFast(Issue : TAICheckIssue; MaxC : Integer);
+var Rs, CpsNow, NewRs : Double;
+    Limit, Cps, Mode, Len : Integer;
+    FS : TFormatSettings;
+    MaxTxt : string;
+    OverCps : Boolean;
+
+  // the name VSS gives this reading speed (common.js, READING_SPEED_DEF)
+  function LevelOf(R : Double) : string;
+  begin
+    if R >= 35 then
+      Result := 'TOO FAST'
+    else if R >= 31 then
+      Result := 'FAST, ACCEPTABLE'
+    else if R >= 27 then
+      Result := 'A BIT FAST'
+    else if R >= 23 then
+      Result := 'GOOD'
+    else
+      Result := 'PERFECT';
+  end;
+
+begin
+  FS := TFormatSettings.Invariant;
+  Rs := AICheckRS(Issue.OldText, Issue.Duration);
+  Len := AICheckLen(Issue.OldText);
+  Limit := AIShortenLimit(Cps);
+  Mode := AIChecksShortenMode;
+  if Issue.Duration > 0 then
+    CpsNow := Len * 1000 / Issue.Duration
+  else
+    CpsNow := 0;
+  OverCps := (Cps > 0) and (CpsNow > Cps);
+  if MaxC > 0 then
+    MaxTxt := Format(': max %d characters', [MaxC])
+  else
+    MaxTxt := '';
+  if (Rs < Limit) and not OverCps then
+  begin
+    Issue.CheckLabel := 'SHORTER';
+    Issue.Problem := Format('Shorter, as asked (RS %s)', [FormatFloat('0.#', Rs, FS)]);
+    Exit;
+  end;
+  // FEATURE (0.9.4): the name VSS gives its reading speed (the Rating column)
+  if (Rs < Limit) and OverCps then
+    Issue.CheckLabel := Format('> %d CHAR/S', [Cps])
+  else
+    Issue.CheckLabel := LevelOf(Rs);
+  if (Mode >= 1) and (Mode <= 4) then
+    Issue.Problem := Format('RS %s, no more %s (RS %d and more)', [FormatFloat('0.#', Rs, FS),
+      AI_SHORTEN_LEVEL_NAME[Mode], Limit]) + MaxTxt
+  else if Rs >= Limit then
+    Issue.Problem := Format('RS %s, Speed error from RS %d', [FormatFloat('0.#', Rs, FS), Limit]) + MaxTxt
+  else
+    Issue.Problem := Format('%s char/s, Speed error over %d char/s', [FormatFloat('0.#', CpsNow, FS), Cps]) +
+      MaxTxt;
+  // FEATURE (0.9.4): the AI kept the meaning rather than reach the maximum
+  if Issue.Proposal <> '' then
+  begin
+    NewRs := AICheckRS(Issue.Proposal, Issue.Duration);
+    if NewRs >= Limit then
+      Issue.Problem := Issue.Problem + Format(' (shortest that keeps the meaning: RS %s)',
+        [FormatFloat('0.#', NewRs, FS)])
+    // a proposal under the limit but still over the characters per second
+    else if (Cps > 0) and (Issue.Duration > 0) and
+       (AICheckLen(Issue.Proposal) * 1000 / Issue.Duration > Cps) then
+      Issue.Problem := Issue.Problem + Format(' (shortest that keeps the meaning: %s char/s)',
+        [FormatFloat('0.#', AICheckLen(Issue.Proposal) * 1000 / Issue.Duration, FS)]);
+  end;
 end;
 
 // Apply the ticked proposals, as one Undo. A proposal whose subtitle has

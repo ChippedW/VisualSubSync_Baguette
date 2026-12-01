@@ -276,6 +276,11 @@ type
     // beside the tabs (their width, 0 = default).
     AIBesideContext, AIBesideHistory : Boolean;
     AIBesideContextWidth, AIBesideHistoryWidth : Integer;
+    // FEATURE (0.9.4): the order of the columns of the Translate / check
+    // list ('' = as made), see AIChecksColumnOrder
+    AIChecksColumns : string;
+    // FEATURE (0.9.4): the Shorten choice, see AIChecksShortenMode
+    AIChecksShorten : Integer;
     // The "AI website" tab (the AI's own site, a general chat that does
     // not see the project): hidden unless asked for.
     AIWebsiteTab : Boolean;
@@ -1417,6 +1422,8 @@ begin
   AIBesideHistory := False;
   AIBesideContextWidth := 0;
   AIBesideHistoryWidth := 0;
+  AIChecksColumns := '';
+  AIChecksShorten := 0;
   AIWebsiteTab := False;
   AIClaudeAPIModel := '';
   AIChatGPTAPIModel := '';
@@ -1960,6 +1967,9 @@ begin
   IniFile.WriteBool('AI','BesideHistory',AIBesideHistory);
   IniFile.WriteInteger('AI','BesideContextWidth',AIBesideContextWidth);
   IniFile.WriteInteger('AI','BesideHistoryWidth',AIBesideHistoryWidth);
+  if AIChecksColumns <> '' then
+    IniFile.WriteString('AI','ChecksColumns',AIChecksColumns);
+  IniFile.WriteInteger('AI','ChecksShorten',AIChecksShorten);
   IniFile.WriteBool('AI','WebsiteTab',AIWebsiteTab);
   IniFile.WriteString('AI','ClaudeAPIModel',AIClaudeAPIModel);
   IniFile.WriteString('AI','ChatGPTAPIModel',AIChatGPTAPIModel);
@@ -2224,6 +2234,8 @@ begin
   AIBesideHistory := IniFile.ReadBool('AI','BesideHistory',AIBesideHistory);
   AIBesideContextWidth := IniFile.ReadInteger('AI','BesideContextWidth',AIBesideContextWidth);
   AIBesideHistoryWidth := IniFile.ReadInteger('AI','BesideHistoryWidth',AIBesideHistoryWidth);
+  AIChecksColumns := IniFile.ReadString('AI','ChecksColumns',AIChecksColumns);
+  AIChecksShorten := IniFile.ReadInteger('AI','ChecksShorten',AIChecksShorten);
   AIWebsiteTab := IniFile.ReadBool('AI','WebsiteTab',AIWebsiteTab);
   AIClaudeAPIModel := IniFile.ReadString('AI','ClaudeAPIModel',AIClaudeAPIModel);
   AIChatGPTAPIModel := IniFile.ReadString('AI','ChatGPTAPIModel',AIChatGPTAPIModel);
@@ -2617,9 +2629,9 @@ begin
   cbAICodexModel.Text := Config.AICodexModel;
   cbAICodexEffort.ItemIndex := Max(0, cbAICodexEffort.Items.IndexOf(Config.AICodexEffort));
   if (Config.AIProvider >= 0) and (Config.AIProvider < cbAIProvider.Items.Count) then
-    cbAIProvider.ItemIndex := Config.AIProvider
+    cbAIProvider.ItemIndex := AIListPos(Config.AIProvider)
   else
-    cbAIProvider.ItemIndex := 3;
+    cbAIProvider.ItemIndex := AIListPos(3);
   chkAIWebsiteTab.Checked := Config.AIWebsiteTab;
   FAILoading := True;
   try
@@ -2912,7 +2924,7 @@ begin
   else
     Config.AICodexEffort := '';
   if cbAIProvider.ItemIndex >= 0 then
-    Config.AIProvider := cbAIProvider.ItemIndex;
+    Config.AIProvider := AIFromListPos(cbAIProvider.ItemIndex);
   Config.AIWebsiteTab := chkAIWebsiteTab.Checked;
   Config.AIEnabled := chkAIEnabled.Checked;
   Config.AIUseClaudeCode := chkAIUseClaudeCode.Checked;
@@ -4340,9 +4352,8 @@ begin
   Group := AddGroup('AI used by the AI panel (AI menu)', Y, 4);
   AddLabel('AI:', X, RowH - RowH div 4);
   cbAIProvider := AddCombo(X + LabelW, RowH - RowH div 4, EditW, csDropDownList,
-    ['Claude (API key, paid separately)', 'ChatGPT (API key, paid separately)', 'Gemini (API key)',
-     'Claude (your subscription, Claude Code)', 'Server (Ollama, LM Studio, OpenRouter...)',
-     'ChatGPT (your subscription, Codex)'],
+    [AIListCaption(0), AIListCaption(1), AIListCaption(2), AIListCaption(3), AIListCaption(4),
+     AIListCaption(5)],
     'Also in the list at the top of the AI panel.');
   L := AddLabel('With "your subscription", the AI uses your own Claude or ChatGPT account, through its ' +
     'official program (Claude Code, Codex), at no extra cost; VSS sees no password and stores no key. ' +

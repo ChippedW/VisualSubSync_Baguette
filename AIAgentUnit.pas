@@ -185,12 +185,28 @@ const
 // True when BaseURL is one of the API addresses (AI_API_URL).
 function IsAIAPIURL(const BaseURL : string) : Boolean;
 
+// FEATURE (0.9.4): stop the request in progress. Each request runs in its own
+// thread, with a number given by AISetRequestId in that thread.
+// AICancelRequest(n) stops at once the program run for request n and the
+// ones before it (Claude Code, Codex, and all they started). An HTTP request
+// (API key, server) cannot be cut: the caller no longer waits for it.
+procedure AISetRequestId(Id : Integer);
+procedure AICancelRequest(Id : Integer);
+function AIRequestCancelled : Boolean;
+
+const
+  AI_STOPPED_TEXT = 'Stopped by you: the request in progress was cancelled.';
+
 implementation
 
 uses StrUtils, IOUtils, System.Net.HttpClient, System.Net.URLClient,
   System.JSON;
 
+var
+  GAICancelledId : Integer = 0;
+
 threadvar
+  GAIRequestId : Integer;
   GLastAIModel : string;
   GLastAIQuota : string;
   GLastAIUsage : TAIUsage;
@@ -599,6 +615,21 @@ end;
 
 // -----------------------------------------------------------------------------
 
+procedure AISetRequestId(Id : Integer);
+begin
+  GAIRequestId := Id;
+end;
+
+procedure AICancelRequest(Id : Integer);
+begin
+  AtomicExchange(GAICancelledId, Id);
+end;
+
+function AIRequestCancelled : Boolean;
+begin
+  Result := (GAIRequestId > 0) and (GAICancelledId >= GAIRequestId);
+end;
+
 function QuoteArg(const S : string) : string;
 begin
   // Enough for paths and the fixed options used here (no quote inside).
@@ -635,9 +666,23 @@ var SA : TSecurityAttributes;
     Written, Code, W : DWORD;
     OutStream, ErrStream : TBytesStream;
     StartTick : UInt64;
+    Job : THandle;
+    JobInfo : TJobObjectExtendedLimitInformation;
+
+  // the program and everything it started (cmd.exe -> node.exe...)
+  procedure KillAll;
+  begin
+    if Job <> 0 then
+      TerminateJobObject(Job, 1)
+    else
+      TerminateProcess(PI.hProcess, 1);
+    WaitForSingleObject(PI.hProcess, 5000);
+  end;
+
 begin
   Result := False;
   ExitCode := -1;
+  Job := 0;
   Output := '';
   ErrorText := '';
   SA.nLength := SizeOf(SA);
@@ -669,12 +714,31 @@ begin
     FillChar(PI, SizeOf(PI), 0);
     Cmd := CmdLine;
     UniqueString(Cmd);
-    if not CreateProcess(nil, PChar(Cmd), nil, nil, True, CREATE_NO_WINDOW,
+    // FEATURE (0.9.4): in a job, so that a stop or a timeout ends the whole
+    // tree (killing cmd.exe alone left node.exe running)
+    Job := CreateJobObject(nil, nil);
+    if Job <> 0 then
+    begin
+      FillChar(JobInfo, SizeOf(JobInfo), 0);
+      JobInfo.BasicLimitInformation.LimitFlags := JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+      if not SetInformationJobObject(Job, JobObjectExtendedLimitInformation, @JobInfo, SizeOf(JobInfo)) then
+      begin
+        CloseHandle(Job);
+        Job := 0;
+      end;
+    end;
+    if not CreateProcess(nil, PChar(Cmd), nil, nil, True, CREATE_NO_WINDOW or CREATE_SUSPENDED,
       nil, PChar(WorkDir), SI, PI) then
     begin
       ErrorText := SysErrorMessage(GetLastError);
       Exit;
     end;
+    if (Job <> 0) and not AssignProcessToJobObject(Job, PI.hProcess) then
+    begin
+      CloseHandle(Job);
+      Job := 0;
+    end;
+    ResumeThread(PI.hThread);
     CloseHandle(InRead); InRead := 0;
     CloseHandle(OutWrite); OutWrite := 0;
     CloseHandle(ErrWrite); ErrWrite := 0;
@@ -694,10 +758,16 @@ begin
         W := WaitForSingleObject(PI.hProcess, 50);
         if W = WAIT_OBJECT_0 then
           Break;
+        // FEATURE (0.9.4): "Stop now"
+        if AIRequestCancelled then
+        begin
+          KillAll;
+          ErrorText := AI_STOPPED_TEXT;
+          Exit;
+        end;
         if (W = WAIT_FAILED) or (GetTickCount64 - StartTick > TimeoutMs) then
         begin
-          TerminateProcess(PI.hProcess, 1);
-          WaitForSingleObject(PI.hProcess, 5000);
+          KillAll;
           ErrorText := Format('No answer after %d s.', [TimeoutMs div 1000]);
           Exit;
         end;
@@ -721,6 +791,8 @@ begin
     if OutWrite <> 0 then CloseHandle(OutWrite);
     if ErrRead <> 0 then CloseHandle(ErrRead);
     if ErrWrite <> 0 then CloseHandle(ErrWrite);
+    // what the program left running is ended with the job
+    if Job <> 0 then CloseHandle(Job);
     OutStream.Free;
     ErrStream.Free;
   end;

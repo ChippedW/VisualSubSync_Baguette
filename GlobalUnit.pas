@@ -46,8 +46,15 @@ type
   // Fork: the version shown to the user (window title, About...):
   // "0.9.0 beta", from the exe's version and APP_VERSION_LABEL.
   function AppVersionText : string;
+  // Fork (FIX 0.9.4): the AIs are numbered 0-5 (settings, code), but
+  // listed in this order: subscriptions first, then the API keys, then a
+  // server. AIListPos / AIFromListPos convert between the two.
+  function AIListPos(Provider : Integer) : Integer;
+  function AIFromListPos(Pos : Integer) : Integer;
+  function AIListCaption(Pos : Integer) : string;
 
 const
+  AI_PROVIDER_COUNT = 6;
   // Fork: '' for a final release.
   APP_VERSION_LABEL = 'beta';
   // FIX (user data folder, 20/11/2026): name of VSS's own folder in
@@ -118,6 +125,35 @@ begin
     Result := ExtractFileName(CurrentProject.Filename)
   else
     Found := False
+end;
+
+const
+  AI_LIST_ORDER : array[0..5] of Integer = (3, 5, 0, 1, 2, 4);
+  AI_PROVIDER_CAPTION : array[0..5] of string = (
+    'Claude (API key, paid separately)', 'ChatGPT (API key, paid separately)',
+    'Gemini (API key)', 'Claude (your subscription, Claude Code)',
+    'Server (Ollama, LM Studio, OpenRouter...)', 'ChatGPT (your subscription, Codex)');
+
+function AIListPos(Provider : Integer) : Integer;
+var i : Integer;
+begin
+  Result := -1;
+  for i := Low(AI_LIST_ORDER) to High(AI_LIST_ORDER) do
+    if AI_LIST_ORDER[i] = Provider then
+      Exit(i);
+end;
+
+function AIFromListPos(Pos : Integer) : Integer;
+begin
+  if (Pos >= Low(AI_LIST_ORDER)) and (Pos <= High(AI_LIST_ORDER)) then
+    Result := AI_LIST_ORDER[Pos]
+  else
+    Result := -1;
+end;
+
+function AIListCaption(Pos : Integer) : string;
+begin
+  Result := AI_PROVIDER_CAPTION[AIFromListPos(Pos)];
 end;
 
 function AppVersionText : string;

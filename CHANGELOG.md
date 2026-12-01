@@ -4,6 +4,43 @@ Every version of VisualSubSync_Baguette, newest first. Each version lists its ch
 
 Version française : [CHANGELOG_FR.md](CHANGELOG_FR.md).
 
+## [0.9.4 beta] - 2026-12-01
+
+To update: run the new installer over 0.9.3 (your settings are kept), or copy the content of the new portable zip over your folder. In 0.9.3, ? → Check for updates offers this version.
+
+### AI
+
+- **Translate / check: the speed named as in VSS.** The *Check* column gives the name of the *Rating* column: **TOO FAST** (RS 35 and more), **FAST, ACCEPTABLE** (31 to 35), **A BIT FAST**, **GOOD**; **SHORTER** for a subtitle shortened because you asked. The problem is written by VSS, short and always the same way: "RS 33, Speed error from RS 31: max 30 characters". The AI removes only what is needed, as close to the maximum as possible (before, it cut too much: RS 16 to 19, sometimes 13, for a target of 20).
+- **Translate / check: it now says that the AI never touches the timing.** A proposal only changes the text, never the start or end of a subtitle, nor the number of subtitles. It was already so; it is now said at the top of the tab and in the tooltips of *Ask* and *Apply the ticked*.
+- **Shorten: choose which subtitles read too fast to shorten** (*Shorten:* list under *Subtitles per request*), with the names of VSS:
+  - *Only the preset's Speed errors* (default): what the Speed check of your preset reports (SW4: from Fast, acceptable; SW2, SW3: TOO FAST!; Italian, Greek: TOO FAST! or more than 30 characters per second);
+  - *No more TOO FAST!*, *No more Fast, acceptable*, *No more A bit fast*, *No more Good*: everything in that level or above, just back under it.
+  - One subtitle asked alone follows the choice too.
+- **Shorten keeps the meaning.** The AI condenses as a subtitler does (drops repetitions, fillers, details already said or clear from the scene) but never loses the meaning or makes the subtitle less clear; otherwise it proposes the shortest version that keeps it, or nothing, and VSS says so ("shortest that keeps the meaning: RS 28").
+- **Shorten no longer aims at a speed still in error.** It aimed at the lengthening target of Preferences, which could be above the preset's errors ("Fast, acceptable", 34.95, with SW4); it now aims at the limit chosen in its list.
+- **Proofread with no VO**: the line says it only checks spelling and grammar, instead of speaking of the VO.
+- **Translate / check: the list in an easier order**, the current subtitle, the proposal, then the problem. The columns can be moved by dragging their title, and their order is kept.
+- **List of the AIs in order**: the subscriptions first (Claude, ChatGPT), then the API keys, then the server.
+- **Translate / check: *Stop now***, next to *Stop after this request*: stops the request in progress at once (Claude Code and Codex are ended, with all they started). Its answer is lost, the proposals already received stay, and a new request can be made right away. With an API key or a server, VSS stops waiting and throws its answer away when it comes.
+- **Project Properties: a VO SDH field**, under the VO. It shows the VO SDH the AI uses and lets you change it. Old projects stay the same as long as you do not touch the field. Emptied, the AI uses no VO SDH, not even the `x.srt` it finds next to a VO `x.nosdh.srt`, also when the project is opened again.
+- **Clean the SDH of the VO works with no VO**, from the VO SDH: it makes the VO (`<VO SDH>.nosdh.srt`) and keeps the VO SDH as it is for the AI. After a VO SDH is loaded or extracted with no VO in the project, VSS offers to make the VO.
+- **VO SDH from the video**: the report window is wider and can be resized.
+
+### Bug fixes
+
+#### In 0.9.2
+
+- **Translate / check: the list jumped at each new answer of the AI** during a run (the selected row lost, back to the top). It now stays where you were.
+- **Clean the SDH of the VO said "Load a VO first"** while a VO SDH was loaded in the AI panel.
+- **Small AI window**: the list of proposals was squeezed and the tip "Each request sends the norms..." cut; the tab now scrolls. In History, the 2nd line of the note is no longer hidden by the buttons.
+- **The AI chosen in Preferences** only showed in the panel when Preferences had been opened from AI → AI settings.
+
+#### From VSS 2
+
+- **Project Properties wrote the language in an old project** that had none, at the first OK even without a change: the project no longer followed the Preferences language. It is no longer changed as long as you do not change the language.
+- **The zone of the selected subtitle on the waveform did not follow it** after *Set subtitle start / stop time*, or after a fix that moved one end of it: Play, Loop, Zoom selection and Find scene change in selection used the old times, and the zone could even end before its start. It now always takes the times of the subtitle.
+- **A Greek subtitle file in ANSI** (not Unicode) showed gibberish (`Ðïý ðÞãå;`) in a project with no Greek language and no Greek preset. VSS now recognises Greek from the file itself, reads it in Greek and saves it back in Greek ANSI. Other ANSI files are read as before.
+
 ## [0.9.3 beta] - 2026-12-01
 
 To update: run the new installer over 0.9.2 (your settings are kept), or copy the content of the new portable zip over your folder. In 0.9.2, ? → Check for updates offers this version.

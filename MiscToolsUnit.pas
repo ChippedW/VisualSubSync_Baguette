@@ -160,6 +160,7 @@ const
   function WC2MB(S : WideString; CodePage : Cardinal) : AnsiString; overload;
   function MB2WC(const S : AnsiString; CodePage : Cardinal) : WideString; overload;
   function CanBeStoredInCodePage(const S : WideString; CodePage : Cardinal) : Boolean;
+  function LooksGreekANSI(const RawBytes : TBytes) : Boolean;
 
   procedure SetCheckedState(const checkBox : TCheckBox; const check : Boolean); overload;
   procedure SetCheckedState(const checkBox : TTntCheckBox; const check : Boolean); overload;
@@ -1973,6 +1974,35 @@ begin
     Exit;
   SetLength(Result, Len);
   MultiByteToWideChar(CodePage, 0, PAnsiChar(S), Length(S), PWideChar(Result), Len);
+end;
+
+// FIX (0.9.4): True when ANSI bytes are Greek text (code page 1253): mostly
+// letters from $C1 up (Greek), the accented vowels ($DC-$DF, $FC-$FE)
+// frequent as in any Greek text, and no byte that does not exist in 1253
+// (Cyrillic 1251 uses $FF and $D2), and almost no $C0 / $E0 (rare in Greek,
+// the "a" of Cyrillic). Western texts are mostly a-z: not taken.
+function LooksGreekANSI(const RawBytes : TBytes) : Boolean;
+var i, Ascii, High, Accented, Rare : Integer;
+    B : Byte;
+begin
+  Result := False;
+  Ascii := 0; High := 0; Accented := 0; Rare := 0;
+  for i := 0 to Length(RawBytes) - 1 do
+  begin
+    B := RawBytes[i];
+    case B of
+      Ord('A')..Ord('Z'), Ord('a')..Ord('z') : Inc(Ascii);
+      // not in 1253
+      $81, $88, $8A, $8C..$90, $98, $9A, $9C..$9F, $AA, $D2, $FF : Exit;
+      $C0..$D1, $D3..$FE : Inc(High);
+    end;
+    if (B in [$DC..$DF, $FC..$FE]) then
+      Inc(Accented);
+    if (B = $C0) or (B = $E0) then
+      Inc(Rare);
+  end;
+  Result := (High >= 20) and (High >= 2 * Ascii) and (Accented * 100 >= High * 3) and
+    (Rare * 100 < High);
 end;
 
 // FEATURE: True when S survives a round trip through the given ANSI code

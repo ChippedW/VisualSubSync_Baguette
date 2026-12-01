@@ -45,6 +45,11 @@ type
     Duration : Integer;        // ms, for the reading speed
     Checked : Boolean;
     State : TAICheckState;
+    // FIX (0.9.4): the name shown in the Check column when it says more than
+    // the kind ("ABOVE TARGET", the name VSS gives the speed: "TOO FAST",
+    // "FAST, ACCEPTABLE"..., "SHORTER" for a shorter wording); '' = the
+    // kind's name
+    CheckLabel : string;
   end;
 
   // The state of one run (owned by TMainForm).
@@ -59,6 +64,7 @@ type
     BatchIndexes : TList<Integer>; // the batch being checked...
     BatchTexts : TStringList;      // ... and its texts as sent
     BatchTooFast : TList<Integer>; // the subtitles of the batch marked TOO FAST
+    BatchMaxChars : TDictionary<Integer, Integer>; // FIX (0.9.4): their characters at most
     BatchTooLong : TList<Integer>; // the subtitles of the batch marked TOO LONG
     // FEATURE: what is said of the last run (date, time taken, model, quota)
     StartTime : TDateTime;
@@ -112,7 +118,7 @@ const
      'Names and terms (context sheet, glossary, VO)',
      'Form of address between two characters (tu / vous...)',
      'Lost play on words',
-     'Too fast: a shorter wording',
+     'Shorter wording: read too fast',
      'Too long: a shorter wording that fits the lines',
      'Translation of the VO');
   AI_CHECK_HINT : array[TAICheckKind] of string =
@@ -145,7 +151,7 @@ const
     ([ackTranslate], [ackTooFast, ackTooLong], [ackMeaning, ackGrammar], [ackNames], [ackAddress], [ackWordplay]);
   AI_LINE_TITLE : array[0..AI_LINE_COUNT - 1] of string =
     ('Translate the VO (one subtitle: several proposals)',
-     'Shorten (too fast or too long)',
+     'Shorten (read too fast, or too long)',
      'Proofread (meaning against the VO, spelling, grammar)',
      'Names and terms',
      'Tu / vous',
@@ -198,6 +204,8 @@ procedure AIChecksCreateView(Parent : TWinControl; const OnStart : TAIChecksStar
 // preset may have changed): the checks that cannot work are greyed, with the
 // reason. Nothing changes while a run goes on.
 procedure AIChecksSetAvailable(const LangCode : string; HasVO, HasContext, HasSdh : Boolean; RsTarget : Double);
+// FEATURE (0.9.4): what "Stop now" does
+procedure AIChecksSetStopNow(const OnStopNow : TAIChecksSimpleProc);
 // FEATURE (0.9.2): the instruction written in the tab ('' = none).
 function AIChecksInstruction : string;
 procedure AIChecksSetInstruction(const S : string);
@@ -208,6 +216,11 @@ procedure AIChecksAskSelected;
 procedure AIChecksProgress(const Status : string; Running : Boolean);
 procedure AIChecksSetIssues(Issues : TObjectList<TAICheckIssue>);
 function AIChecksVisible : Boolean;
+// FEATURE (0.9.4): the order of the columns of the list (they can be dragged
+// by their title), "0,1,2,3,4,5" = as made; '' = no list yet. The order is
+// kept in the settings by main.pas.
+function AIChecksColumnOrder : string;
+procedure AIChecksSetColumnOrder(const S : string);
 // For the test bench: the text of the status.
 function AIChecksStatusText : string;
 // FEATURE (0.9.2): the options of the Checks tab ("Whole episode as
@@ -216,6 +229,30 @@ function AIChecksWholeEpisode : Boolean;
 function AIChecksPerRequest : Integer;
 // For the test bench: sets them as ticked.
 procedure AIChecksSetOptions(Whole : Boolean; PerRequest : Integer);
+// FEATURE (0.9.4): which subtitles "Shorten" shortens because they are read
+// too fast, with the names VSS gives the reading speed (common.js,
+// READING_SPEED_DEF; the Rating column): 0 = only the Speed errors of the
+// preset (its Speed check: from "Fast, acceptable" with SW4, "TOO FAST!" or
+// over 30 characters per second with the Italian and Greek ones), 1..4 = no
+// more "TOO FAST!" / "Fast, acceptable" / "A bit fast" / "Good" (that level
+// and above, brought just under it). Kept in the settings by main.pas. Also
+// for one subtitle asked alone.
+function AIChecksShortenMode : Integer;
+procedure AIChecksSetShortenMode(Mode : Integer);
+const
+  AI_SHORTEN_MODES = 5;
+  AI_RS_TOO_FAST = 35;  // VSS: "TOO FAST!" from RS 35 (common.js), whatever the preset
+  // the lowest RS of each level, and its name in VSS (modes 1..4)
+  AI_SHORTEN_LEVEL_RS : array[1..4] of Integer = (35, 31, 27, 23);
+  AI_SHORTEN_LEVEL_NAME : array[1..4] of string = ('TOO FAST!', 'Fast, acceptable', 'A bit fast', 'Good');
+// What the Speed check of the preset reports, for the name of the first
+// choice ("from Fast, acceptable", "TOO FAST! or over 30 char/s"...).
+procedure AIChecksSetShortenPreset(const Errors : string);
+// For the test bench: the names, separated by "|".
+function AIChecksShortenNames : string;
+// The characters of a subtitle, as the reading speed counts them (no line
+// breaks, no tags).
+function AICheckLen(const Text : string) : Integer;
 
 // FEATURE: the history of the AI requests of this session (AI panel >
 // History), newest first, kept until VSS is closed (500 at most).
@@ -227,6 +264,8 @@ procedure CopyAICheckIssues(Src, Dst : TObjectList<TAICheckIssue>);
 
 implementation
 
+uses System.Math, Winapi.Messages;
+
 constructor TAIChecksRun.Create;
 begin
   inherited Create;
@@ -236,11 +275,13 @@ begin
   BatchTexts := TStringList.Create;
   BatchTooFast := TList<Integer>.Create;
   BatchTooLong := TList<Integer>.Create;
+  BatchMaxChars := TDictionary<Integer, Integer>.Create;
 end;
 
 destructor TAIChecksRun.Destroy;
 begin
   BatchTooFast.Free;
+  BatchMaxChars.Free;
   BatchTooLong.Free;
   BatchTexts.Free;
   BatchIndexes.Free;
@@ -290,8 +331,20 @@ begin
         'and the subtitle loses it. Propose a version in ' + LangName + ' that keeps an effect of the same ' +
         'kind, within the length.';
     ackTooFast :
-      Result := 'TOO FAST: only the subtitles marked TOO FAST: propose a shorter wording, same meaning, ' +
-        'natural, in at most the number of characters given for it.';
+      // FIX (0.9.4): as close as possible to the number given (the AI cut
+      // far more than needed: reading speed 17 or 13 for a target of 20)
+      // FEATURE (0.9.4): only when it can be done without losing the meaning
+      // or making it harder to understand
+      // FIX (0.9.4): condensing as a subtitler does (with "keep everything
+      // else", an AI kept every detail and shortened by 1 to 4 characters)
+      Result := 'TOO FAST: only the subtitles marked TOO FAST: condense it as a subtitler does, into a ' +
+        'natural wording of at most the number of characters given for it, as close as possible to that ' +
+        'number (a few characters under it is fine, far under it loses meaning for nothing). Condensing ' +
+        'is expected: drop or rephrase what the viewer does not need (repetitions, fillers, hesitations, ' +
+        'details already said or clear from the scene), use shorter words. But never lose the meaning or ' +
+        'make it harder to understand: keep the names, numbers, negations, what the story needs and the ' +
+        'tone. If that number cannot be reached without losing them, propose the shortest wording that ' +
+        'keeps them; if no shorter wording keeps them, give no proposal ("").';
     ackTooLong :
       Result := 'TOO LONG: only the subtitles marked TOO LONG: they do not fit in the lines of the norms ' +
         'even broken another way. Propose a shorter wording, same meaning, natural, that fits in the ' +
@@ -420,13 +473,13 @@ begin
     end;
 end;
 
-function AICheckRS(const Text : string; Duration : Integer) : Double;
+function AICheckLen(const Text : string) : Integer;
 var S : string;
-    i, Len : Integer;
+    i : Integer;
     InTag : Boolean;
 begin
   S := StringReplace(StringReplace(Text, #13, '', [rfReplaceAll]), #10, '', [rfReplaceAll]);
-  Len := 0;
+  Result := 0;
   InTag := False;
   for i := 1 to Length(S) do
   begin
@@ -435,10 +488,14 @@ begin
     else if (S[i] = '>') or (S[i] = '}') then
       InTag := False
     else if not InTag then
-      Inc(Len);
+      Inc(Result);
   end;
+end;
+
+function AICheckRS(const Text : string; Duration : Integer) : Double;
+begin
   if Duration > 500 then
-    Result := Len * 1000 / (Duration - 500)
+    Result := AICheckLen(Text) * 1000 / (Duration - 500)
   else
     Result := 999;
 end;
@@ -601,8 +658,10 @@ type
     FWhole : TCheckBox;
     FPerReq : TComboBox;
     FPerReqLabel : TLabel;
+    FShorten : TComboBox;       // FEATURE (0.9.4): see AIChecksShortenMode
+    FShortenLabel : TLabel;
     FOpt2 : TPanel;
-    FRun, FStop, FApply, FGoTo, FAll, FNone : TButton;
+    FRun, FStop, FStopNow, FApply, FGoTo, FAll, FNone : TButton;
     FFilter : TComboBox;
     FCount : TLabel;
     FStatus, FDetail : TMemo;
@@ -610,17 +669,23 @@ type
     FTop, FBottom, FOpt : TPanel;
     FSplit : TSplitter;
     FInLayout : Boolean;
+    FHost : TScrollBox;         // FIX (0.9.4): scrolls when the window is short
+    FNeedH : Integer;           // the height under which it must scroll
+    FInFit : Boolean;
     FIssues : TObjectList<TAICheckIssue>;   // owned by TMainForm
     FUpdating, FRunning : Boolean;
     FOnStart : TAIChecksStartProc;
     FOnStop : TAIChecksSimpleProc;
+    FOnStopNow : TAIChecksSimpleProc;
     FOnGoTo : TAIChecksIndexProc;
     FOnApply : TAIChecksApplyProc;
     procedure RunClick(Sender : TObject);
     procedure LineClick(Sender : TObject);
     procedure InstrKeyPress(Sender : TObject; var Key : Char);
     procedure UpdateForced;
+    procedure ShortenChange(Sender : TObject);
     procedure StopClick(Sender : TObject);
+    procedure StopNowClick(Sender : TObject);
     procedure ApplyClick(Sender : TObject);
     procedure GoToClick(Sender : TObject);
     procedure AllClick(Sender : TObject);
@@ -629,11 +694,15 @@ type
     procedure ListDblClick(Sender : TObject);
     procedure ListItemChecked(Sender : TObject; Item : TListItem);
     procedure ListSelectItem(Sender : TObject; Item : TListItem; Selected : Boolean);
+    procedure ListColumnDragged(Sender : TObject);
+    function ColumnOrderNow : string;
     procedure Rebuild;
     procedure UpdateCount;
     procedure ShowDetail;
     function Shown(Issue : TAICheckIssue) : Boolean;
     procedure Layout;
+    procedure HostResize(Sender : TObject);
+    procedure FitHost;
   protected
     procedure Resize; override;
   public
@@ -665,6 +734,10 @@ type
 var
   GView : TAIChecksView = nil;
   GHistoryView : TAIHistoryView = nil;
+  // the last order of the columns: the settings are saved when the app
+  // closes, after the view is gone
+  GColumnOrder : string = '';
+  GShortenMode : Integer = 0;
   GHistory : TObjectList<TAIHistoryEntry> = nil;
 
 const
@@ -684,6 +757,23 @@ begin
   Result.WordWrap := True;
   Result.ScrollBars := ssVertical;
   Result.TabStop := False;
+end;
+
+// FIX (0.9.4): the height a word-wrapped label needs at this width (its
+// height was fixed: the text was cut with large fonts or a narrow panel).
+function WrapTextHeight(L : TLabel; W : Integer) : Integer;
+var B : TBitmap;
+    R : TRect;
+begin
+  B := TBitmap.Create;
+  try
+    B.Canvas.Font.Assign(L.Font);
+    R := Rect(0, 0, Max(W, 20), 0);
+    DrawText(B.Canvas.Handle, PChar(L.Caption), -1, R, DT_CALCRECT or DT_WORDBREAK or DT_NOPREFIX);
+    Result := R.Bottom + 2;
+  finally
+    B.Free;
+  end;
 end;
 
 constructor TAIChecksView.CreateIn(AParent : TWinControl);
@@ -735,7 +825,9 @@ begin
   FTip.SetBounds(8, Y, W - 16, 30);
   FTip.Anchors := [akLeft, akTop, akRight];
   FTip.Font.Color := clGrayText;
-  FTip.Caption := 'Each request sends the norms, the context sheet and the glossary again: select several ' +
+  // FEATURE (0.9.4): said where it is seen: the AI only changes the text
+  FTip.Caption := 'The AI only proposes text: it never changes the timing (start, end) or the number of ' +
+    'subtitles. Each request sends the norms, the context sheet and the glossary again: select several ' +
     'subtitles at once rather than one request per subtitle.';
   Inc(Y, 32);
 
@@ -760,7 +852,7 @@ begin
   FOpt2 := TPanel.Create(Self);
   FOpt2.Parent := PTop;
   FOpt2.BevelOuter := bvNone;
-  FOpt2.SetBounds(8, Y, W - 16, 44);
+  FOpt2.SetBounds(8, Y, W - 16, 68);
   FOpt2.Anchors := [akLeft, akTop, akRight];
   FWhole := TCheckBox.Create(Self);
   FWhole.Parent := FOpt2;
@@ -789,7 +881,36 @@ begin
   FPerReq.ShowHint := True;
   FPerReqLabel.Hint := FPerReq.Hint;
   FPerReqLabel.ShowHint := True;
-  Inc(Y, 48);
+  // FEATURE (0.9.4): Shorten: which subtitles read too fast
+  FShortenLabel := TLabel.Create(Self);
+  FShortenLabel.Parent := FOpt2;
+  FShortenLabel.SetBounds(0, 49, 60, 20);
+  FShortenLabel.Caption := 'Shorten:';
+  FShorten := TComboBox.Create(Self);
+  FShorten.Parent := FOpt2;
+  FShorten.Style := csDropDownList;
+  FShorten.SetBounds(64, 46, 240, 22);
+  FShorten.Items.Add('Only the preset''s Speed errors');
+  for i := 1 to 4 do
+    FShorten.Items.Add('No more ' + AI_SHORTEN_LEVEL_NAME[i]);
+  FShorten.ItemIndex := GShortenMode;
+  FShorten.Hint := 'Which subtitles the Shorten line shortens because they are read too fast (the names ' +
+    'are those VSS gives the reading speed, RS, in the Rating column):'#13#10 +
+    '- Only the preset''s Speed errors: what the Speed check of the preset reports (SW4: from Fast, ' +
+    'acceptable, RS 31; SW2 and SW3: TOO FAST!, RS 35; Italian and Greek: TOO FAST! or over 30 characters ' +
+    'per second), just enough to be no longer reported;'#13#10 +
+    '- No more TOO FAST! (RS 35 and more), Fast, acceptable (31 to 35), A bit fast (27 to 31) or Good ' +
+    '(23 to 27): every subtitle in that level or above, just enough to go under it.'#13#10 +
+    'The AI shortens only if it can without losing the meaning or making it harder to understand: ' +
+    'otherwise it proposes the shortest wording that keeps them, or nothing.'#13#10 +
+    'Subtitles too long for their lines are shortened in all cases. One subtitle asked alone follows this ' +
+    'choice too; one already slow (under the lengthening target of Preferences > Subtitle) is shortened ' +
+    'a little, as asked.';
+  FShorten.ShowHint := True;
+  FShorten.OnChange := ShortenChange;
+  FShortenLabel.Hint := FShorten.Hint;
+  FShortenLabel.ShowHint := True;
+  Inc(Y, 72);
 
   // FEATURE (0.9.2): the instruction of the former "This subtitle" tab
   FInstr := TEdit.Create(Self);
@@ -809,7 +930,7 @@ begin
   FRun.Caption := 'Ask';
   FRun.Hint := 'The AI chosen above reads the subtitles with the VO, its SDH, the context sheet, ' +
     'the glossary and the norms of the preset.'#13#10'Nothing changes until you tick proposals and ' +
-    'click "Apply the ticked" (one Undo).';
+    'click "Apply the ticked" (one Undo). Only the text can change, never the timing.';
   FRun.ShowHint := True;
   FRun.OnClick := RunClick;
   FStop := TButton.Create(Self);
@@ -818,6 +939,16 @@ begin
   FStop.Caption := 'Stop after this request';
   FStop.Enabled := False;
   FStop.OnClick := StopClick;
+  // FEATURE (0.9.4): stop the request in progress at once
+  FStopNow := TButton.Create(Self);
+  FStopNow.Parent := PTop;
+  FStopNow.SetBounds(260, Y, 80, 26);
+  FStopNow.Caption := 'Stop now';
+  FStopNow.Hint := 'Stops the request in progress at once: its answer is lost, the proposals ' +
+    'already received stay.'#13#10'The AI may still count the tokens it used until then.';
+  FStopNow.ShowHint := True;
+  FStopNow.Enabled := False;
+  FStopNow.OnClick := StopNowClick;
   Inc(Y, 32);
 
   // FEATURE: the status and the run information (date, time taken, model,
@@ -881,6 +1012,9 @@ begin
   FApply.SetBounds(W - 128, 36, 120, 26);
   FApply.Anchors := [akTop, akRight];
   FApply.Caption := 'Apply the ticked';
+  FApply.Hint := 'Puts the ticked proposals in the subtitles (one Undo). Only their text changes: never ' +
+    'their timing (start, end), and no subtitle is added, merged or removed.';
+  FApply.ShowHint := True;
   FApply.OnClick := ApplyClick;
 
   // The whole problem, text and proposal of the selected row: the columns
@@ -907,15 +1041,20 @@ begin
   FList.OnDblClick := ListDblClick;
   FList.OnItemChecked := ListItemChecked;
   FList.OnSelectItem := ListSelectItem;
+  // FEATURE (0.9.4): the columns can be moved by dragging their title
+  FList.FullDrag := True;
+  FList.OnColumnDragged := ListColumnDragged;
+  // FIX (0.9.4): the subtitle as it is, then the proposal, then the problem
+  // (before: Proposal, Problem, Now)
   for i := 0 to 5 do
   begin
     Col := FList.Columns.Add;
     case i of
       0 : begin Col.Caption := '#'; Col.Width := 64; end;
-      1 : begin Col.Caption := 'Check'; Col.Width := 80; end;
-      2 : begin Col.Caption := 'Proposal'; Col.Width := 260; end;
-      3 : begin Col.Caption := 'Problem'; Col.Width := 260; end;
-      4 : begin Col.Caption := 'Now'; Col.Width := 220; end;
+      1 : begin Col.Caption := 'Check'; Col.Width := 96; end;
+      2 : begin Col.Caption := 'Current subtitle'; Col.Width := 240; end;
+      3 : begin Col.Caption := 'Proposal'; Col.Width := 260; end;
+      4 : begin Col.Caption := 'Problem'; Col.Width := 220; end;
       5 : begin Col.Caption := 'RS now > after'; Col.Width := 100; end;
     end;
   end;
@@ -928,6 +1067,34 @@ procedure TAIChecksView.Resize;
 begin
   inherited;
   Layout;
+  FitHost;
+end;
+
+// FIX (0.9.4): the view fills its tab; when the tab is too short for the
+// options, the list and its buttons, it keeps the height it needs and the
+// tab scrolls (before, the list went out of sight, under the buttons).
+procedure TAIChecksView.HostResize(Sender : TObject);
+begin
+  FitHost;
+end;
+
+procedure TAIChecksView.FitHost;
+var H : Integer;
+begin
+  if FInFit or not Assigned(FHost) then
+    Exit;
+  FInFit := True;
+  try
+    if Width <> FHost.ClientWidth then
+      Width := FHost.ClientWidth;
+    H := FHost.ClientHeight;
+    if H < FNeedH then
+      H := FNeedH;
+    if Height <> H then
+      Height := H;
+  finally
+    FInFit := False;
+  end;
 end;
 
 // FIX: the panel can be narrow (anchored) or short (its own window): the
@@ -939,7 +1106,7 @@ const
   LIST_MIN = 90;
   STATUS_MAX = 92;
   STATUS_MIN = 44;
-var W, Y, BW, StatusH, Room, DetailH : Integer;
+var W, Y, BW, StatusH, Room, DetailH, i : Integer;
     WantDetail : Boolean;
 begin
   if FInLayout or not Assigned(FList) then
@@ -948,12 +1115,22 @@ begin
   DisableAlign;
   try
     W := ClientWidth;
-    // the tip: one line when wide enough
-    if W > 640 then
-      FTip.Height := 16
-    else
-      FTip.Height := 30;
-    FOpt.Top := FTip.Top + FTip.Height + 2;
+    // FIX (0.9.4): every width set here (the anchors gave widths wider than
+    // the panel once it had been resized: text cut on the right), and the
+    // tip as high as its text needs.
+    for i := 0 to AI_LINE_COUNT - 1 do
+      FLines[i].Width := W - 16;
+    FTip.Width := W - 16;
+    FTip.Height := WrapTextHeight(FTip, W - 16);
+    FOpt.SetBounds(8, FTip.Top + FTip.Height + 2, W - 16, FOpt.Height);
+    FOpt2.Width := W - 16;
+    FWhole.Width := FOpt2.ClientWidth;
+    FShorten.Width := Max(120, Min(280, FOpt2.ClientWidth - 64));
+    // the list open: its names whole, even when the panel is narrow
+    if FShorten.HandleAllocated then
+      SendMessage(FShorten.Handle, CB_SETDROPPEDWIDTH, 340, 0);
+    FFilter.Width := Max(60, W - 150);
+    FCount.Left := W - 136;
     // scope: side by side, or one under the other
     if FOpt.ClientWidth < FScopeSel.Width + 6 + FScopeAll.Width then
     begin
@@ -971,6 +1148,14 @@ begin
     Inc(Y, FInstr.Height + 6);
     FRun.Top := Y;
     FStop.Top := Y;
+    // "Stop now" on the same row when it fits, else under "Stop after this request"
+    if W >= 8 + 90 + 6 + 150 + 6 + 80 + 8 then
+      FStopNow.SetBounds(260, Y, 80, 26)
+    else
+    begin
+      Inc(Y, 30);
+      FStopNow.SetBounds(104, Y, 80, 26);
+    end;
     Inc(Y, 32);
 
     // buttons under the list: "Go to" and "Apply the ticked" on a row of
@@ -989,6 +1174,9 @@ begin
       FBottom.Height := 66;
     end;
 
+    // the least height: the options, the smallest status text, the list
+    // (LIST_MIN) and its buttons; under it the tab scrolls (FitHost)
+    FNeedH := Y + STATUS_MIN + 4 + LIST_MIN + FBottom.Height;
     // height: the list first, then the status text, then the detail box
     DetailH := FDetail.Height + FSplit.Height;
     Room := ClientHeight - Y - 4 - FBottom.Height - LIST_MIN;
@@ -1032,12 +1220,30 @@ begin
   inherited;
 end;
 
+function TAIChecksView.ColumnOrderNow : string;
+var i : Integer;
+begin
+  Result := '';
+  for i := 0 to FList.Columns.Count - 1 do
+  begin
+    if i > 0 then
+      Result := Result + ',';
+    Result := Result + IntToStr(FList.Columns[i].OrderTag);
+  end;
+end;
+
+procedure TAIChecksView.ListColumnDragged(Sender : TObject);
+begin
+  GColumnOrder := ColumnOrderNow;
+end;
+
 procedure TAIChecksView.SetRunning(Running : Boolean);
 var i : Integer;
 begin
   FRunning := Running;
   FRun.Enabled := not Running;
   FStop.Enabled := Running;
+  FStopNow.Enabled := Running;
   for i := 0 to AI_LINE_COUNT - 1 do
     FLines[i].Enabled := FLineOK[i] and not Running;
   FInstr.Enabled := not Running;
@@ -1105,6 +1311,14 @@ begin
   FWhole.Enabled := not FRunning and not Address and not Translate;
   FPerReq.Enabled := not FRunning and not Translate;
   FPerReqLabel.Enabled := FPerReq.Enabled;
+  FShorten.Enabled := not FRunning and FLines[1].Checked and FLineOK[1];
+  FShortenLabel.Enabled := FShorten.Enabled;
+end;
+
+procedure TAIChecksView.ShortenChange(Sender : TObject);
+begin
+  if FShorten.ItemIndex >= 0 then
+    GShortenMode := FShorten.ItemIndex;
 end;
 
 procedure TAIChecksView.InstrKeyPress(Sender : TObject; var Key : Char);
@@ -1149,17 +1363,40 @@ begin
     FOnStop();
 end;
 
+procedure TAIChecksView.StopNowClick(Sender : TObject);
+begin
+  FStop.Enabled := False;
+  FStopNow.Enabled := False;
+  if Assigned(FOnStopNow) then
+    FOnStopNow();
+end;
+
 function TAIChecksView.Shown(Issue : TAICheckIssue) : Boolean;
 begin
   Result := (FFilter.ItemIndex <= 0) or (Issue.Kind in AI_LINE_KINDS[FFilter.ItemIndex - 1]);
 end;
 
 procedure TAIChecksView.Rebuild;
-var i : Integer;
-    Issue : TAICheckIssue;
-    Item : TListItem;
+var i, TopIdx, NewTop, H : Integer;
+    Issue, SelIssue, TopIssue, FocIssue : TAICheckIssue;
+    Item, SelItem, FocItem : TListItem;
     S : string;
 begin
+  // FIX (0.9.4): new results while the list is being read: the selected row
+  // and the rows on screen stay where they were (before, the list went back
+  // to the top and lost the selection each time the AI answered)
+  SelIssue := nil;
+  FocIssue := nil;
+  TopIssue := nil;
+  if Assigned(FList.Selected) then
+    SelIssue := TAICheckIssue(FList.Selected.Data);
+  if Assigned(FList.ItemFocused) then
+    FocIssue := TAICheckIssue(FList.ItemFocused.Data);
+  if Assigned(FList.TopItem) then
+    TopIssue := TAICheckIssue(FList.TopItem.Data);
+  SelItem := nil;
+  FocItem := nil;
+  TopIdx := -1;
   FUpdating := True;
   FList.Items.BeginUpdate;
   try
@@ -1172,27 +1409,48 @@ begin
           Continue;
         Item := FList.Items.Add;
         Item.Data := Issue;
+        if Issue = SelIssue then
+          SelItem := Item;
+        if Issue = FocIssue then
+          FocItem := Item;
+        if Issue = TopIssue then
+          TopIdx := Item.Index;
         Item.Caption := IntToStr(Issue.SubIndex + 1);
         case Issue.State of
           acsApplied : Item.Caption := Item.Caption + ' (applied)';
           acsChanged : Item.Caption := Item.Caption + ' (changed since)';
         end;
-        Item.SubItems.Add(AI_CHECK_KEY[Issue.Kind]);
+        if Issue.CheckLabel <> '' then
+          Item.SubItems.Add(Issue.CheckLabel)
+        else
+          Item.SubItems.Add(AI_CHECK_KEY[Issue.Kind]);
+        Item.SubItems.Add(OneLine(Issue.OldText));
         if Issue.Proposal = '' then
           Item.SubItems.Add('(no proposal)')
         else
           Item.SubItems.Add(OneLine(Issue.Proposal));
         Item.SubItems.Add(Issue.Problem);
-        Item.SubItems.Add(OneLine(Issue.OldText));
         S := FormatFloat('0', AICheckRS(Issue.OldText, Issue.Duration));
         if Issue.Proposal <> '' then
           S := S + ' > ' + FormatFloat('0', AICheckRS(Issue.Proposal, Issue.Duration));
         Item.SubItems.Add(S);
         Item.Checked := Issue.Checked;
       end;
+    if Assigned(SelItem) then
+      SelItem.Selected := True;
+    if Assigned(FocItem) then
+      FocItem.Focused := True;
   finally
     FList.Items.EndUpdate;
     FUpdating := False;
+  end;
+  // the same row at the top as before
+  if (TopIdx > 0) and (FList.Items.Count > 0) and Assigned(FList.TopItem) then
+  begin
+    H := FList.Items[0].DisplayRect(drBounds).Height;
+    NewTop := FList.TopItem.Index;
+    if (H > 0) and (NewTop <> TopIdx) then
+      FList.Scroll(0, (TopIdx - NewTop) * H);
   end;
   UpdateCount;
   ShowDetail;
@@ -1213,7 +1471,7 @@ begin
     acsApplied : S := S + '  (applied)';
     acsChanged : S := S + '  (the subtitle changed since the check)';
   end;
-  S := S + #13#10 + 'Problem: ' + Issue.Problem + #13#10 + 'Now: ' + OneLine(Issue.OldText);
+  S := S + #13#10 + 'Current: ' + OneLine(Issue.OldText) + #13#10 + 'Problem: ' + Issue.Problem;
   if Issue.Proposal = '' then
     S := S + #13#10 + 'Proposal: (none)'
   else
@@ -1360,14 +1618,34 @@ end;
 
 procedure AIChecksCreateView(Parent : TWinControl; const OnStart : TAIChecksStartProc;
   const OnStop : TAIChecksSimpleProc; const OnGoTo : TAIChecksIndexProc; const OnApply : TAIChecksApplyProc);
+var Host : TScrollBox;
 begin
   if Assigned(GView) then
     Exit;
-  GView := TAIChecksView.CreateIn(Parent);
+  // FIX (0.9.4): in a scroll box, so a short window scrolls instead of
+  // hiding the list
+  Host := TScrollBox.Create(Parent);
+  Host.Parent := Parent;
+  Host.Align := alClient;
+  Host.BorderStyle := bsNone;
+  Host.HorzScrollBar.Visible := False;
+  Host.VertScrollBar.Tracking := True;
+  GView := TAIChecksView.CreateIn(Host);
+  GView.Align := alNone;
+  GView.SetBounds(0, 0, Host.ClientWidth, Host.ClientHeight);
+  GView.FHost := Host;
+  Host.OnResize := GView.HostResize;
+  GView.FitHost;
   GView.FOnStart := OnStart;
   GView.FOnStop := OnStop;
   GView.FOnGoTo := OnGoTo;
   GView.FOnApply := OnApply;
+end;
+
+procedure AIChecksSetStopNow(const OnStopNow : TAIChecksSimpleProc);
+begin
+  if Assigned(GView) then
+    GView.FOnStopNow := OnStopNow;
 end;
 
 procedure AIChecksSetAvailable(const LangCode : string; HasVO, HasContext, HasSdh : Boolean; RsTarget : Double);
@@ -1414,6 +1692,9 @@ begin
         GView.FLineOK[i] := True;
     if i = AI_LINE_ADDRESS then
       GView.FLines[i].Caption := AIAddressPair(LangCode) + ' (the whole episode)' + Note[i]
+    // FIX (0.9.4): with no VO, the title no longer speaks of the VO
+    else if (i = 2) and not HasVO then
+      GView.FLines[i].Caption := 'Proofread: spelling and grammar only (no VO, so not the meaning)'
     else
       GView.FLines[i].Caption := AI_LINE_TITLE[i] + Note[i];
     if not GView.FLineOK[i] then
@@ -1461,6 +1742,46 @@ begin
   GView.Rebuild;
 end;
 
+function AIChecksColumnOrder : string;
+begin
+  if Assigned(GView) then
+    GColumnOrder := GView.ColumnOrderNow;
+  Result := GColumnOrder;
+end;
+
+// An order that is not the 6 columns, each once (an older or damaged
+// setting), is left out.
+procedure AIChecksSetColumnOrder(const S : string);
+var P : TArray<string>;
+    Tags : array of Integer;
+    Seen : set of 0..31;
+    i, n : Integer;
+    C : TListColumn;
+begin
+  if not Assigned(GView) or (Trim(S) = '') then
+    Exit;
+  n := GView.FList.Columns.Count;
+  P := S.Split([',']);
+  if Length(P) <> n then
+    Exit;
+  SetLength(Tags, n);
+  Seen := [];
+  for i := 0 to n - 1 do
+  begin
+    Tags[i] := StrToIntDef(Trim(P[i]), -1);
+    if (Tags[i] < 0) or (Tags[i] >= n) or (Tags[i] in Seen) then
+      Exit;
+    Include(Seen, Tags[i]);
+  end;
+  for i := 0 to n - 1 do
+  begin
+    C := GView.FList.Columns.FindColumnOrderTag(Tags[i]);
+    if Assigned(C) then
+      C.Index := i;
+  end;
+  GColumnOrder := GView.ColumnOrderNow;
+end;
+
 function AIChecksVisible : Boolean;
 begin
   Result := Assigned(GView) and GView.Showing;
@@ -1487,6 +1808,41 @@ begin
   else
     GView.FWhole.Checked := Whole;
   GView.FPerReq.ItemIndex := GView.FPerReq.Items.IndexOf(IntToStr(PerRequest));
+end;
+
+function AIChecksShortenMode : Integer;
+begin
+  Result := GShortenMode;
+end;
+
+procedure AIChecksSetShortenMode(Mode : Integer);
+begin
+  if (Mode < 0) or (Mode >= AI_SHORTEN_MODES) then
+    Mode := 0;
+  GShortenMode := Mode;
+  if Assigned(GView) then
+    GView.FShorten.ItemIndex := Mode;
+end;
+
+procedure AIChecksSetShortenPreset(const Errors : string);
+var Name : string;
+begin
+  if not Assigned(GView) then
+    Exit;
+  Name := 'Only the preset''s Speed errors';
+  if Errors <> '' then
+    Name := Name + ' (' + Errors + ')';
+  if GView.FShorten.Items[0] <> Name then
+    GView.FShorten.Items[0] := Name;
+  GView.FShorten.ItemIndex := GShortenMode;
+end;
+
+function AIChecksShortenNames : string;
+begin
+  if Assigned(GView) then
+    Result := StringReplace(Trim(GView.FShorten.Items.Text), #13#10, '|', [rfReplaceAll])
+  else
+    Result := '';
 end;
 
 function AIChecksStatusText : string;
@@ -1531,6 +1887,7 @@ begin
     B.Duration := A.Duration;
     B.Checked := A.Checked;
     B.State := A.State;
+    B.CheckLabel := A.CheckLabel;
     Dst.Add(B);
   end;
 end;
@@ -1648,20 +2005,26 @@ begin
 end;
 
 // FIX: a narrow panel: "Clear" goes under the other button.
+// FIX (0.9.4): the text above the buttons as high as it needs (it was cut
+// on 2 lines by the buttons with large fonts or a narrow column).
 procedure TAIHistoryView.Resize;
+var Y : Integer;
 begin
   inherited;
   if not Assigned(FClear) then
     Exit;
+  FNote.SetBounds(8, 4, ClientWidth - 16, WrapTextHeight(FNote, ClientWidth - 16));
+  Y := FNote.Top + FNote.Height + 4;
+  FRestore.Top := Y;
   if ClientWidth < 8 + 210 + 6 + 90 + 8 then
   begin
-    FClear.SetBounds(8, 62, 90, 26);
-    FTop.Height := 92;
+    FClear.SetBounds(8, Y + 30, 90, 26);
+    FTop.Height := Y + 60;
   end
   else
   begin
-    FClear.SetBounds(224, 32, 90, 26);
-    FTop.Height := 62;
+    FClear.SetBounds(224, Y, 90, 26);
+    FTop.Height := Y + 30;
   end;
 end;
 
@@ -1701,6 +2064,7 @@ begin
       [N]) + AIUsageText(Total, False) + '.'
   else
     FNote.Caption := 'The requests to the AI since VSS was started, newest first (kept until VSS is closed).';
+  Resize;
   FList.Items.BeginUpdate;
   try
     FList.Items.Clear;

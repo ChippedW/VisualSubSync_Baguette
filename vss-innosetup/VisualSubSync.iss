@@ -30,8 +30,8 @@
 #define MyAppVersion GetVersionNumbersString(AddBackslash(SourcePath) + Fork + "\bin\" + MySrcExeName)
 ; Shown to the user and in the setup file name: "0.9.1 beta" / "0.9.1-beta"
 ; (keep it the same as AppVersionText in GlobalUnit.pas).
-#define MyAppDisplayVersion "0.9.3 beta"
-#define MyAppFileVersion "0.9.3-beta"
+#define MyAppDisplayVersion "0.9.4 beta"
+#define MyAppFileVersion "0.9.4-beta"
 
 [Setup]
 AppId={{9BD93271-07D6-46CE-9670-7CE35B9820ED}

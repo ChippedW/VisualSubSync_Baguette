@@ -4,6 +4,43 @@ Chaque version de VisualSubSync_Baguette, de la plus récente à la plus ancienn
 
 English version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.9.4 bêta] - 2026-12-01
+
+Pour mettre à jour : lancez le nouvel installeur par-dessus la 0.9.3 (vos réglages sont gardés), ou copiez le contenu du nouveau zip portable par-dessus votre dossier. Dans la 0.9.3, ? → Check for updates propose cette version.
+
+### IA
+
+- **Translate / check : la vitesse nommée comme dans VSS.** La colonne *Check* donne le nom de la colonne *Rating* : **TOO FAST** (RS 35 et plus), **FAST, ACCEPTABLE** (31 à 35), **A BIT FAST**, **GOOD** ; **SHORTER** pour un sous-titre raccourci parce que vous l'avez demandé. Le problème est écrit par VSS, court et toujours pareil : « RS 33, Speed error from RS 31: max 30 characters ». L'IA enlève seulement ce qu'il faut, au plus près du maximum (avant, elle coupait trop : RS 16 à 19, parfois 13, pour une cible de 20).
+- **Translate / check : il est écrit que l'IA ne touche jamais à la synchro.** Une proposition change seulement le texte, jamais le début ni la fin d'un sous-titre, ni le nombre de sous-titres. C'était déjà le cas ; c'est maintenant dit en haut de l'onglet et dans les bulles de *Ask* et *Apply the ticked*.
+- **Shorten : choisir quels sous-titres lus trop vite raccourcir** (liste *Shorten:* sous *Subtitles per request*), avec les noms de VSS :
+  - *Only the preset's Speed errors* (par défaut) : ce que le check Speed de votre preset signale (SW4 : dès Fast, acceptable ; SW2, SW3 : TOO FAST! ; italien, grec : TOO FAST! ou plus de 30 caractères par seconde) ;
+  - *No more TOO FAST!*, *No more Fast, acceptable*, *No more A bit fast*, *No more Good* : tout ce qui est dans cette tranche ou au-dessus, ramené juste sous elle.
+  - Un sous-titre demandé seul suit le choix lui aussi.
+- **Shorten garde le sens.** L'IA condense comme un sous-titreur (enlève les répétitions, le remplissage, les détails déjà dits ou clairs dans la scène) mais ne perd jamais le sens et ne rend pas le sous-titre moins clair ; sinon elle propose la version la plus courte qui le garde, ou rien, et VSS le dit (« shortest that keeps the meaning: RS 28 »).
+- **Shorten ne vise plus une vitesse encore en erreur.** Il visait la cible de rallongement des Préférences, qui pouvait être au-dessus des erreurs du preset (« Fast, acceptable », 34,95, avec SW4) ; il vise maintenant la limite du choix de sa liste.
+- **Proofread sans VO** : la ligne dit qu'elle ne vérifie que l'orthographe et la grammaire, au lieu de parler de la VO.
+- **Translate / check : la liste dans un ordre plus lisible**, le sous-titre actuel, la proposition, puis le problème. Les colonnes se déplacent en glissant leur titre, et leur ordre est gardé.
+- **Liste des IA dans l'ordre** : les abonnements d'abord (Claude, ChatGPT), puis les clés API, puis le serveur.
+- **Translate / check : *Stop now***, à côté de *Stop after this request* : arrête tout de suite la demande en cours (Claude Code et Codex sont arrêtés, avec tout ce qu'ils ont lancé). Sa réponse est perdue, les propositions déjà reçues restent, et on peut relancer aussitôt. Avec une clé API ou un serveur, VSS n'attend plus et jette sa réponse quand elle arrive.
+- **Project Properties : un champ VO SDH**, sous la VO. Il montre la VO SDH que l'IA utilise et permet de la changer. Les anciens projets restent identiques tant que vous ne touchez pas au champ. Vidé, l'IA n'utilise plus de VO SDH, pas même le `x.srt` qu'elle trouve à côté d'une VO `x.nosdh.srt`, y compris quand le projet est rouvert.
+- **Clean the SDH of the VO marche sans VO**, à partir de la VO SDH : il fait la VO (`<VO SDH>.nosdh.srt`) et garde la VO SDH telle quelle pour l'IA. Après avoir chargé ou extrait une VO SDH sans VO dans le projet, VSS propose de faire la VO.
+- **VO SDH from the video** : la fenêtre du compte rendu est plus large et se redimensionne.
+
+### Corrections de bugs
+
+#### Dans la 0.9.2
+
+- **Translate / check : la liste sautait à chaque nouvelle réponse de l'IA** pendant un passage (la ligne sélectionnée perdue, retour en haut). Elle reste maintenant où vous étiez.
+- **Clean the SDH of the VO disait « Load a VO first »** alors qu'une VO SDH était chargée dans le panneau IA.
+- **Petite fenêtre IA** : la liste des propositions était écrasée et le conseil « Each request sends the norms... » coupé ; l'onglet défile maintenant. Dans History, la 2e ligne de la note n'est plus cachée par les boutons.
+- **L'IA choisie dans les Préférences** n'apparaissait dans le panneau que si les Préférences avaient été ouvertes depuis AI → AI settings.
+
+#### Venus de VSS 2
+
+- **Project Properties écrivait la langue dans un ancien projet** qui n'en avait pas, au premier OK même sans rien changer : le projet ne suivait plus la langue des Préférences. Il n'est plus modifié tant que vous ne changez pas la langue.
+- **La zone du sous-titre sélectionné sur la forme d'onde ne le suivait pas** après *Set subtitle start / stop time*, ou après une correction qui en déplaçait un bout : Play, Loop, Zoom selection et Find scene change in selection utilisaient les anciens temps, et la zone pouvait même finir avant son début. Elle reprend maintenant toujours les temps du sous-titre.
+- **Un fichier de sous-titres grec en ANSI** (pas en Unicode) s'affichait en charabia (`Ðïý ðÞãå;`) dans un projet sans langue grecque ni preset grec. VSS reconnaît maintenant le grec dans le fichier lui-même, le lit en grec et le réenregistre en grec ANSI. Les autres fichiers ANSI sont lus comme avant.
+
 ## [0.9.3 bêta] - 2026-12-01
 
 Pour mettre à jour : lancez le nouvel installeur par-dessus la 0.9.2 (vos réglages sont gardés), ou copiez le contenu du nouveau zip portable par-dessus votre dossier. Dans la 0.9.2, ? → Check for updates propose cette version.

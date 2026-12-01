@@ -9,7 +9,7 @@ Each line of the original version (VO) is shown next to the subtitle you are tra
 ## What it can do
 
 - **Translation**: the original version (VO) is shown next to each subtitle, and "Translate" builds a new file from the VO's timings for you to translate. A **translation memory** keeps your terminology, acronyms, names, places and past translations, per series. The VO's hearing-impaired descriptions can be removed in one go.
-- **AI help**, in the AI panel, next to the subtitles or in its own window, with your own **Claude** or **ChatGPT** subscription, a **local AI** running on your PC (Ollama, LM Studio...) or an API key: one **Translate / check** tab to translate, shorten, proofread, check the names and terms, tu / vous and the wordplay, on one subtitle (several proposals to choose from), a selection or the whole episode. The AI follows the rules of your preset and can first read the whole episode to learn the story, the characters and who says tu or vous to whom; the VO with its SDH tells it who speaks. Answers are proposals: nothing changes until you apply one. The History gives the tokens of each request.
+- **AI help**, in the AI panel, next to the subtitles or in its own window, with your own **Claude** or **ChatGPT** subscription, a **local AI** running on your PC (Ollama, LM Studio...) or an API key: one **Translate / check** tab to translate, shorten, proofread, check the names and terms, tu / vous and the wordplay, on one subtitle (several proposals to choose from), a selection or the whole episode. The AI follows the rules of your preset and can first read the whole episode to learn the story, the characters and who says tu or vous to whom; the VO with its SDH tells it who speaks. Answers are proposals: nothing changes until you apply one, and a proposal only changes the text, never the timing (start, end) or the number of subtitles. The History gives the tokens of each request.
 - **Timing to the sound**: the sound of the video is drawn as a curve (the waveform). You create a subtitle by selecting the speech, move its start and end with the mouse or the keyboard, play the selection, and the scene changes show as lines on the curve. The video plays in sync, in its own window or locked next to the subtitle list.
 - **Scene changes**: detected from the whole video (with ffmpeg, or to the frame with flashes and light changes left out), and **Find scene change in selection** looks for one missing inside a subtitle. Starts and ends snap to them, and the checks know which subtitles cross a shot change.
 - **Speech recognition** (CrispASR): text and timings from the audio when there is no VO.
@@ -100,7 +100,8 @@ Tested before the release:
     - the sheet, in plain text, covers the story, the characters, who says tu or vous to whom, and the names and terms;
     - it is saved with the project and used for every question after that;
   - the AI gets the rules of the loaded preset (line length and line break, reading speed, dialogue dashes, italics, typography), and the speaker names of the original VO around the subtitle;
-  - answers come as proposals that you apply yourself, and nothing is sent unless you ask.
+  - answers come as proposals that you apply yourself, and nothing is sent unless you ask;
+  - the AI never touches the timing: applying a proposal only changes the text of the subtitle, not its start or end, and adds, merges or removes no subtitle.
 - **Debug log**, off by default (Preferences → General): it lists the actions, windows and error messages, with the code address of each error. Nothing is sent anywhere.
 
 ### Improvements
