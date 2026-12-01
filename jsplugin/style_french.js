@@ -76,8 +76,28 @@ VSSPlugin = {
   // - one line of a dialogue is an interjection: that line is removed, and
   //   the dash of the line left alone with it.
   FixError : function(CurrentSub, PreviousSub, NextSub) {
-    if (this.ParamInterjections.Value != 1) {
+    var plan = this.PlanFix(CurrentSub);
+    if (!plan) {
       return;
+    }
+    if (plan.del) {
+      CurrentSub.Delete = true;
+    } else {
+      CurrentSub.Text = plan.text;
+    }
+  },
+
+  // Fork: tells VSS whether FixError will change this subtitle (a lone
+  // interjection it can remove). False: the error list shows a MANUAL badge.
+  CanFixError : function(CurrentSub, PreviousSub, NextSub) {
+    return this.PlanFix(CurrentSub) != null;
+  },
+
+  // What FixError does, without doing it: {del: true}, {text: the new
+  // text}, or null when it changes nothing.
+  PlanFix : function(CurrentSub) {
+    if (this.ParamInterjections.Value != 1) {
+      return null;
     }
     var lines = CurrentSub.StrippedText.split(/\r?\n/);
     var raw = CurrentSub.Text.split(/\r?\n/);
@@ -90,24 +110,23 @@ VSSPlugin = {
       if (lone[i]) nLone++;
     }
     if (nLone == 0) {
-      return;
+      return null;
     }
     if (nLone == lines.length) {
-      CurrentSub.Delete = true;
-      return;
+      return { del : true };
     }
     // FIX: only a dialogue line (starting with a dash) is removed. The first
     // line of one sentence cut in two ("Euh... euh," / "quelque part...")
     // was removed too, and the subtitle lost its start and its capital.
     for (i = 0; i < lines.length; i++) {
       if (lone[i] && !dash[i]) {
-        return;
+        return null;
       }
     }
     // Partial: only when the raw text has the same lines and the removed
     // lines do not open or close a tag that the kept lines need.
     if (raw.length != lines.length) {
-      return;
+      return null;
     }
     var kept = [];
     for (i = 0; i < raw.length; i++) {
@@ -115,7 +134,7 @@ VSSPlugin = {
         var opens = (raw[i].match(/<[a-z][^>]*>/gi) || []).length;
         var closes = (raw[i].match(/<\/[^>]+>/g) || []).length;
         if (opens != closes || /\{\\/.test(raw[i])) {
-          return;
+          return null;
         }
       } else {
         kept.push(raw[i]);
@@ -124,7 +143,7 @@ VSSPlugin = {
     if (kept.length == 1) {
       kept[0] = kept[0].replace(/^((?:<[^>]+>)*)\s*[-–—]\s*/, "$1");
     }
-    CurrentSub.Text = kept.join("\r\n");
+    return { text : kept.join("\r\n") };
   },
 
   GetIssues : function(CurrentSub, PreviousSub) {

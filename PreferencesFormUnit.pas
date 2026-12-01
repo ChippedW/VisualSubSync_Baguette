@@ -161,6 +161,8 @@ type
     SwapSubtitlesList : Boolean;
     DisableSubtitleEdition : Boolean;
     EnableToggleCreation : Boolean;
+    // Fork: check the errors again after a fix (File menu, error list menu)
+    RecheckAfterFix : Boolean;
     EnableMouseAntiOverlapping : Boolean;
     EnableMouseSnapping : Boolean;
     SpaceKeyModifyTiming : Boolean;
@@ -262,7 +264,18 @@ type
     AIServerKey : String;
     AIProvider : Integer;        // index in the AI panel's list (3 = Claude Code)
     AIPanelVisible : Boolean;
+    // FEATURE (0.9.2): AI off by default, and each AI enabled on its own.
+    // Off: VSS never starts Claude Code or Codex, nor sends anything to an
+    // AI (AIAgentUnit's AIAllow... switches, set from these).
+    AIEnabled : Boolean;
+    AIUseClaudeCode, AIUseCodex, AIUseAPIKeys, AIUseServer : Boolean;
     AIPanelWidth : Integer;      // 0 = default
+    AIPanelDocked : Boolean;     // FEATURE: anchored on the right of the main window (else its own window)
+    AIPanelTab : Integer;        // FEATURE: the tab of the AI panel shown last
+    // FEATURE (0.9.2): in the AI panel's own window, Context and History
+    // beside the tabs (their width, 0 = default).
+    AIBesideContext, AIBesideHistory : Boolean;
+    AIBesideContextWidth, AIBesideHistoryWidth : Integer;
     // The "AI website" tab (the AI's own site, a general chat that does
     // not see the project): hidden unless asked for.
     AIWebsiteTab : Boolean;
@@ -712,6 +725,11 @@ type
       cbAICodexEffort : TComboBox;
     lblAIClaudeStatus, lblAICodexStatus : TLabel;
     chkAIWebsiteTab : TCheckBox;
+    // FEATURE (0.9.2): AI off by default, each AI enabled on its own.
+    chkAIEnabled, chkAIUseClaudeCode, chkAIUseCodex, chkAIUseAPIKeys,
+      chkAIUseServer : TCheckBox;
+    btnAIClaudeSignIn, btnAIClaudeCheck, btnAICodexSignIn, btnAICodexCheck : TButton;
+    FAILoading : Boolean;
     cbAIClaudeAPIModel, cbAIChatGPTAPIModel, cbAIGeminiAPIModel : TComboBox;
     sbAI : TScrollBox;
 
@@ -729,6 +747,8 @@ type
     procedure btnAIClaudeSignInClick(Sender : TObject);
     procedure btnAICodexSignInClick(Sender : TObject);
     procedure AISignIn(IsCodex : Boolean);
+    procedure chkAIUseClick(Sender : TObject);
+    procedure UpdateAIUseControls;
     procedure UpdateAssociationCheckBoxes;
     function CheckRegistryAccess : Boolean;
     procedure UpdateLavVideoCodecHwModeSupported;
@@ -1317,6 +1337,7 @@ begin
   SwapSubtitlesList := False;
   DisableSubtitleEdition := True;
   EnableToggleCreation := True;
+  RecheckAfterFix := False; // off by default: VSS 2's behaviour until the user turns it on
   EnableMouseAntiOverlapping := False;
   EnableMouseSnapping := True;
   SpaceKeyModifyTiming := True;
@@ -1384,7 +1405,18 @@ begin
   AICodexEffort := '';
   AIProvider := 3;
   AIPanelVisible := False;
+  AIEnabled := False;
+  AIUseClaudeCode := False;
+  AIUseCodex := False;
+  AIUseAPIKeys := False;
+  AIUseServer := False;
   AIPanelWidth := 0;
+  AIPanelDocked := False;
+  AIPanelTab := 0;
+  AIBesideContext := False;
+  AIBesideHistory := False;
+  AIBesideContextWidth := 0;
+  AIBesideHistoryWidth := 0;
   AIWebsiteTab := False;
   AIClaudeAPIModel := '';
   AIChatGPTAPIModel := '';
@@ -1864,6 +1896,7 @@ begin
   IniFile.WriteBool('Misc','SwapSubtitlesList',SwapSubtitlesList);
   IniFile.WriteBool('Misc','DisableSubtitleEdition',DisableSubtitleEdition);
   IniFile.WriteBool('Misc','EnableToggleCreation',EnableToggleCreation);
+  IniFile.WriteBool('Misc','RecheckAfterFix',RecheckAfterFix);
   IniFile.WriteBool('Misc','SpaceKeyModifyTiming',SpaceKeyModifyTiming);
   IniFile.WriteInteger('Misc','SpaceKeyCPSTarget',SpaceKeyCPSTarget);
   WriteRsTargetKeys(IniFile,'Misc',RsTargetMode,RsTargetValue,RsTargetLevel);
@@ -1915,7 +1948,18 @@ begin
   IniFile.WriteString('AI','CodexEffort',AICodexEffort);
   IniFile.WriteInteger('AI','Provider',AIProvider);
   IniFile.WriteBool('AI','PanelVisible',AIPanelVisible);
+  IniFile.WriteBool('AI','Enabled',AIEnabled);
+  IniFile.WriteBool('AI','UseClaudeCode',AIUseClaudeCode);
+  IniFile.WriteBool('AI','UseCodex',AIUseCodex);
+  IniFile.WriteBool('AI','UseAPIKeys',AIUseAPIKeys);
+  IniFile.WriteBool('AI','UseServer',AIUseServer);
   IniFile.WriteInteger('AI','PanelWidth',AIPanelWidth);
+  IniFile.WriteBool('AI','PanelDocked',AIPanelDocked);
+  IniFile.WriteInteger('AI','PanelTab',AIPanelTab);
+  IniFile.WriteBool('AI','BesideContext',AIBesideContext);
+  IniFile.WriteBool('AI','BesideHistory',AIBesideHistory);
+  IniFile.WriteInteger('AI','BesideContextWidth',AIBesideContextWidth);
+  IniFile.WriteInteger('AI','BesideHistoryWidth',AIBesideHistoryWidth);
   IniFile.WriteBool('AI','WebsiteTab',AIWebsiteTab);
   IniFile.WriteString('AI','ClaudeAPIModel',AIClaudeAPIModel);
   IniFile.WriteString('AI','ChatGPTAPIModel',AIChatGPTAPIModel);
@@ -2085,6 +2129,7 @@ begin
   SwapSubtitlesList := IniFile.ReadBool('Misc','SwapSubtitlesList',SwapSubtitlesList);
   DisableSubtitleEdition := IniFile.ReadBool('Misc','DisableSubtitleEdition',DisableSubtitleEdition);
   EnableToggleCreation := IniFile.ReadBool('Misc','EnableToggleCreation',EnableToggleCreation);
+  RecheckAfterFix := IniFile.ReadBool('Misc','RecheckAfterFix',RecheckAfterFix);
   SpaceKeyModifyTiming := IniFile.ReadBool('Misc','SpaceKeyModifyTiming',SpaceKeyModifyTiming);
   SpaceKeyCPSTarget := IniFile.ReadInteger('Misc','SpaceKeyCPSTarget',SpaceKeyCPSTarget);
   // Fork: lengthening target and language. A preset sets the active
@@ -2161,7 +2206,24 @@ begin
   AICodexEffort := IniFile.ReadString('AI','CodexEffort',AICodexEffort);
   AIProvider := IniFile.ReadInteger('AI','Provider',AIProvider);
   AIPanelVisible := IniFile.ReadBool('AI','PanelVisible',AIPanelVisible);
+  AIEnabled := IniFile.ReadBool('AI','Enabled',AIEnabled);
+  AIUseClaudeCode := IniFile.ReadBool('AI','UseClaudeCode',AIUseClaudeCode);
+  AIUseCodex := IniFile.ReadBool('AI','UseCodex',AIUseCodex);
+  AIUseAPIKeys := IniFile.ReadBool('AI','UseAPIKeys',AIUseAPIKeys);
+  AIUseServer := IniFile.ReadBool('AI','UseServer',AIUseServer);
   AIPanelWidth := IniFile.ReadInteger('AI','PanelWidth',AIPanelWidth);
+  // Settings of 0.9.1 or before (no PanelDocked): the AI panel was on the
+  // right of the main window; it stays there if it was shown. (A preset
+  // without it changes nothing.)
+  if IniFile.ValueExists('AI','PanelDocked') then
+    AIPanelDocked := IniFile.ReadBool('AI','PanelDocked',AIPanelDocked)
+  else if not IsPresets then
+    AIPanelDocked := AIPanelVisible;
+  AIPanelTab := IniFile.ReadInteger('AI','PanelTab',AIPanelTab);
+  AIBesideContext := IniFile.ReadBool('AI','BesideContext',AIBesideContext);
+  AIBesideHistory := IniFile.ReadBool('AI','BesideHistory',AIBesideHistory);
+  AIBesideContextWidth := IniFile.ReadInteger('AI','BesideContextWidth',AIBesideContextWidth);
+  AIBesideHistoryWidth := IniFile.ReadInteger('AI','BesideHistoryWidth',AIBesideHistoryWidth);
   AIWebsiteTab := IniFile.ReadBool('AI','WebsiteTab',AIWebsiteTab);
   AIClaudeAPIModel := IniFile.ReadString('AI','ClaudeAPIModel',AIClaudeAPIModel);
   AIChatGPTAPIModel := IniFile.ReadString('AI','ChatGPTAPIModel',AIChatGPTAPIModel);
@@ -2559,6 +2621,17 @@ begin
   else
     cbAIProvider.ItemIndex := 3;
   chkAIWebsiteTab.Checked := Config.AIWebsiteTab;
+  FAILoading := True;
+  try
+    chkAIEnabled.Checked := Config.AIEnabled;
+    chkAIUseClaudeCode.Checked := Config.AIUseClaudeCode;
+    chkAIUseCodex.Checked := Config.AIUseCodex;
+    chkAIUseAPIKeys.Checked := Config.AIUseAPIKeys;
+    chkAIUseServer.Checked := Config.AIUseServer;
+  finally
+    FAILoading := False;
+  end;
+  UpdateAIUseControls;
   cbAIClaudeAPIModel.Text := Config.AIClaudeAPIModel;
   cbAIChatGPTAPIModel.Text := Config.AIChatGPTAPIModel;
   cbAIGeminiAPIModel.Text := Config.AIGeminiAPIModel;
@@ -2841,6 +2914,11 @@ begin
   if cbAIProvider.ItemIndex >= 0 then
     Config.AIProvider := cbAIProvider.ItemIndex;
   Config.AIWebsiteTab := chkAIWebsiteTab.Checked;
+  Config.AIEnabled := chkAIEnabled.Checked;
+  Config.AIUseClaudeCode := chkAIUseClaudeCode.Checked;
+  Config.AIUseCodex := chkAIUseCodex.Checked;
+  Config.AIUseAPIKeys := chkAIUseAPIKeys.Checked;
+  Config.AIUseServer := chkAIUseServer.Checked;
   Config.AIClaudeAPIModel := Trim(cbAIClaudeAPIModel.Text);
   Config.AIChatGPTAPIModel := Trim(cbAIChatGPTAPIModel.Text);
   Config.AIGeminiAPIModel := Trim(cbAIGeminiAPIModel.Text);
@@ -4202,6 +4280,17 @@ var RowH, LabelW, X, Y, EditW, GroupW, BtnW : Integer;
     Result.OnClick := AOnClick;
   end;
 
+  function AddCheck(const ACaption : string; ALeft, ATop, AWidth : Integer; const AHint : string) : TCheckBox;
+  begin
+    Result := TCheckBox.Create(Self);
+    Result.Parent := Group;
+    Result.Caption := ACaption;
+    Result.SetBounds(ALeft, ATop, AWidth, editClaudeAPIKey.Height);
+    Result.Hint := AHint;
+    Result.ShowHint := True;
+    Result.OnClick := chkAIUseClick;
+  end;
+
 begin
   RowH := editClaudeAPIKey.Height + MulDiv(8, editClaudeAPIKey.Height, 21);
   LabelW := MulDiv(110, editClaudeAPIKey.Width, 320);
@@ -4223,8 +4312,31 @@ begin
   sbAI.HorzScrollBar.Visible := False;
   GroupW := GroupW - GetSystemMetrics(SM_CXVSCROLL) - 2 * X;
 
-  // The AI used
+  // FEATURE (0.9.2): AI off by default, each AI enabled on its own.
   Y := X;
+  Group := AddGroup('Use of AI (off by default)', Y, 6);
+  chkAIEnabled := AddCheck('Enable AI', X, RowH - RowH div 4, GroupW - 2 * X,
+    'Off: VSS never starts Claude Code or Codex (not even to see whether you are signed in), ' +
+    'reads none of their files, and sends nothing to any AI. The AI menu and the AI panel are off.');
+  chkAIUseClaudeCode := AddCheck('Claude, with your subscription (Claude Code)', X + 2 * X, RowH * 2 - RowH div 4,
+    GroupW div 2 - 2 * X, 'Ticked: VSS checks at once that Claude Code is signed in, then may use it.' +
+    #13#10'Not ticked: VSS never starts Claude Code.');
+  chkAIUseCodex := AddCheck('ChatGPT, with your subscription (Codex)', GroupW div 2, RowH * 2 - RowH div 4,
+    GroupW div 2 - X, 'Ticked: VSS checks at once that Codex is signed in, then may use it.' +
+    #13#10'Not ticked: VSS never starts Codex.');
+  chkAIUseAPIKeys := AddCheck('Claude, ChatGPT, Gemini with an API key', X + 2 * X, RowH * 3 - RowH div 4,
+    GroupW div 2 - 2 * X, 'Not ticked: VSS never sends anything with an API key.');
+  chkAIUseServer := AddCheck('Server (local or online)', GroupW div 2, RowH * 3 - RowH div 4,
+    GroupW div 2 - X, 'Not ticked: VSS never sends anything to a server.');
+  L := AddLabel('VSS uses only the AIs ticked here. Turning one off does not sign you out of that ' +
+    'program (Claude Code, Codex): your other uses of it stay as they are; VSS just never starts it. ' +
+    'A request already sent still finishes.', X, RowH * 4 - RowH div 4);
+  L.WordWrap := True;
+  L.AutoSize := False;
+  L.SetBounds(X, RowH * 4 - RowH div 4 + 3, GroupW - 2 * X, RowH * 2);
+
+  // The AI used
+  Inc(Y, Group.Height + X);
   Group := AddGroup('AI used by the AI panel (AI menu)', Y, 4);
   AddLabel('AI:', X, RowH - RowH div 4);
   cbAIProvider := AddCombo(X + LabelW, RowH - RowH div 4, EditW, csDropDownList,
@@ -4252,8 +4364,8 @@ begin
   AddLabel('(empty: found by itself)', X + LabelW + EditW + X, RowH - RowH div 4);
   AddLabel('Account:', X, RowH * 2 - RowH div 4);
   lblAIClaudeStatus := AddLabel('', X + LabelW, RowH * 2 - RowH div 4);
-  AddButton('Sign in...', GroupW - 2 * BtnW - 2 * X, RowH * 2 - RowH div 4, btnAIClaudeSignInClick);
-  AddButton('Check', GroupW - BtnW - X, RowH * 2 - RowH div 4, btnAICheckClick);
+  btnAIClaudeSignIn := AddButton('Sign in...', GroupW - 2 * BtnW - 2 * X, RowH * 2 - RowH div 4, btnAIClaudeSignInClick);
+  btnAIClaudeCheck := AddButton('Check', GroupW - BtnW - X, RowH * 2 - RowH div 4, btnAICheckClick);
   AddLabel('Model:', X, RowH * 3 - RowH div 4);
   cbAIClaudeModel := AddCombo(X + LabelW, RowH * 3 - RowH div 4, EditW div 2, csDropDown,
     ['', 'fable (latest)', 'opus (latest)', 'sonnet (latest)', 'haiku (latest)'],
@@ -4276,8 +4388,8 @@ begin
   AddLabel('(empty: found by itself)', X + LabelW + EditW + X, RowH - RowH div 4);
   AddLabel('Account:', X, RowH * 2 - RowH div 4);
   lblAICodexStatus := AddLabel('', X + LabelW, RowH * 2 - RowH div 4);
-  AddButton('Sign in...', GroupW - 2 * BtnW - 2 * X, RowH * 2 - RowH div 4, btnAICodexSignInClick);
-  AddButton('Check', GroupW - BtnW - X, RowH * 2 - RowH div 4, btnAICheckClick);
+  btnAICodexSignIn := AddButton('Sign in...', GroupW - 2 * BtnW - 2 * X, RowH * 2 - RowH div 4, btnAICodexSignInClick);
+  btnAICodexCheck := AddButton('Check', GroupW - BtnW - X, RowH * 2 - RowH div 4, btnAICheckClick);
   AddLabel('Model:', X, RowH * 3 - RowH div 4);
   cbAICodexModel := AddCombo(X + LabelW, RowH * 3 - RowH div 4, EditW div 2, csDropDown,
     [''], 'Empty: Codex''s own default. The list is the one Codex offers to your account.');
@@ -4400,16 +4512,31 @@ end;
 procedure TPreferencesForm.btnAICheckClick(Sender : TObject);
 var ClaudeExe, CodexExe : string;
 begin
-  ClaudeExe := FindClaudeCode(Trim(edAIClaudePath.Text));
-  CodexExe := FindCodex(Trim(edAICodexPath.Text));
-  if ClaudeExe = '' then
-    lblAIClaudeStatus.Caption := 'Claude Code is not installed (claude.com/claude-code)'
+  // FEATURE (0.9.2): only the AIs enabled at the top of the tab.
+  ClaudeExe := '';
+  CodexExe := '';
+  if not AIAllowClaudeCode then
+    lblAIClaudeStatus.Caption := 'Not enabled (tick it under "Use of AI")'
   else
-    lblAIClaudeStatus.Caption := 'Checking...';
-  if CodexExe = '' then
-    lblAICodexStatus.Caption := 'Codex is not installed (the Codex app, or npm install -g @openai/codex)'
+  begin
+    ClaudeExe := FindClaudeCode(Trim(edAIClaudePath.Text));
+    if ClaudeExe = '' then
+      lblAIClaudeStatus.Caption := 'Claude Code is not installed (claude.com/claude-code)'
+    else
+      lblAIClaudeStatus.Caption := 'Checking...';
+  end;
+  if not AIAllowCodex then
+    lblAICodexStatus.Caption := 'Not enabled (tick it under "Use of AI")'
   else
-    lblAICodexStatus.Caption := 'Checking...';
+  begin
+    CodexExe := FindCodex(Trim(edAICodexPath.Text));
+    if CodexExe = '' then
+      lblAICodexStatus.Caption := 'Codex is not installed (the Codex app, or npm install -g @openai/codex)'
+    else
+      lblAICodexStatus.Caption := 'Checking...';
+  end;
+  if (ClaudeExe = '') and (CodexExe = '') then
+    Exit;
   TThread.CreateAnonymousThread(
     procedure
     var S1, S2 : string;
@@ -4432,11 +4559,53 @@ begin
     end).Start;
 end;
 
+// FEATURE (0.9.2): ticking an AI allows it at once (to check its account
+// now); OK keeps it, Cancel puts back what was there (TMainForm.ApplyAIEnabled).
+procedure TPreferencesForm.chkAIUseClick(Sender : TObject);
+var WasClaude, WasCodex : Boolean;
+begin
+  if FAILoading then
+    Exit;
+  WasClaude := AIAllowClaudeCode;
+  WasCodex := AIAllowCodex;
+  UpdateAIUseControls;
+  if (AIAllowClaudeCode and not WasClaude) or (AIAllowCodex and not WasCodex) then
+    btnAICheckClick(nil)
+  else
+  begin
+    if not AIAllowClaudeCode then
+      lblAIClaudeStatus.Caption := 'Not enabled (tick it under "Use of AI")';
+    if not AIAllowCodex then
+      lblAICodexStatus.Caption := 'Not enabled (tick it under "Use of AI")';
+  end;
+end;
+
+procedure TPreferencesForm.UpdateAIUseControls;
+var On : Boolean;
+begin
+  On := chkAIEnabled.Checked;
+  chkAIUseClaudeCode.Enabled := On;
+  chkAIUseCodex.Enabled := On;
+  chkAIUseAPIKeys.Enabled := On;
+  chkAIUseServer.Enabled := On;
+  chkAIWebsiteTab.Enabled := On;
+  AIAllowClaudeCode := On and chkAIUseClaudeCode.Checked;
+  AIAllowCodex := On and chkAIUseCodex.Checked;
+  AIAllowAPIKeys := On and chkAIUseAPIKeys.Checked;
+  AIAllowServer := On and chkAIUseServer.Checked;
+  btnAIClaudeSignIn.Enabled := AIAllowClaudeCode;
+  btnAIClaudeCheck.Enabled := AIAllowClaudeCode;
+  btnAICodexSignIn.Enabled := AIAllowCodex;
+  btnAICodexCheck.Enabled := AIAllowCodex;
+end;
+
 // Signing in happens in the program's own window (it opens the browser):
 // VSS never sees the password. "Check" afterwards.
 procedure TPreferencesForm.AISignIn(IsCodex : Boolean);
 var Exe : string;
 begin
+  if (IsCodex and not AIAllowCodex) or ((not IsCodex) and not AIAllowClaudeCode) then
+    Exit;
   if IsCodex then
     Exe := FindCodex(Trim(edAICodexPath.Text))
   else
@@ -4794,7 +4963,11 @@ begin
  try
    Zip.Open(BackupConfigurationFile, zmWrite);
    Zip.Add(ConfigurationFile, 'VisualSubSync.ini');
-   Zip.Add(CustomDictionary, 'perso.dic');
+   // FIX: without a personal dictionary yet, the save stopped with "Cannot
+   // open file ...perso.dic" and the zip only had the settings. Now the
+   // settings are saved alone, without an error.
+   if FileExists(CustomDictionary) then
+     Zip.Add(CustomDictionary, 'perso.dic');
    Zip.Close;
  finally
    Zip.Free;
@@ -4811,7 +4984,7 @@ procedure TPreferencesForm.bttRestoreConfigurationClick(Sender: TObject);
 var
   Zip: TZipFile;
   PendingFolder : String;
-  IsZipFile : Boolean;
+  IsZipFile, HasDict : Boolean;
 begin
 
  TntRestoreConfigurationOpenDialog.InitialDir := GetUserDocumentsFolder;
@@ -4844,17 +5017,47 @@ begin
   PendingFolder := GetPendingRestoreFolder;
   ForceDirectories(PendingFolder);
 
+  // FIX: a zip without perso.dic (saved without a personal dictionary)
+  // stopped with "The specified file was not found." as if nothing was
+  // restored, yet the settings already extracted were applied at the next
+  // start without a word. Now: without the settings, nothing is restored;
+  // without perso.dic, the settings are restored and the current personal
+  // dictionary is kept. If anything fails, nothing is left pending.
+  HasDict := False;
   Zip := TZipFile.Create;
   try
-    Zip.Open(TntRestoreConfigurationOpenDialog.FileName, zmRead);
-    Zip.Extract('VisualSubSync.ini', PendingFolder, False);
-    Zip.Extract('perso.dic', PendingFolder, False);
-    Zip.Close;
+    try
+      Zip.Open(TntRestoreConfigurationOpenDialog.FileName, zmRead);
+      if Zip.IndexOf('VisualSubSync.ini') < 0 then
+      begin
+        Zip.Close;
+        RemoveDir(PendingFolder);
+        MessageDlg('This file is not a configuration saved by VisualSubSync (no VisualSubSync.ini in it). Nothing was restored.', mtError, [mbOk], 0);
+        Exit;
+      end;
+      Zip.Extract('VisualSubSync.ini', PendingFolder, False);
+      HasDict := Zip.IndexOf('perso.dic') >= 0;
+      if HasDict then
+        Zip.Extract('perso.dic', PendingFolder, False);
+      Zip.Close;
+    except
+      on E : Exception do
+      begin
+        DeleteFile(PendingFolder + 'VisualSubSync.ini');
+        DeleteFile(PendingFolder + 'perso.dic');
+        RemoveDir(PendingFolder);
+        MessageDlg('The configuration could not be restored: ' + E.Message + #13#10 + 'Nothing was changed.', mtError, [mbOk], 0);
+        Exit;
+      end;
+    end;
   finally
     Zip.Free;
   end;
 
-  MessageDlg('The configuration file and custom dictionary have been restored. The application will now close to let changes take effect.', mtInformation, [mbOk],0);
+  if HasDict then
+    MessageDlg('The configuration file and custom dictionary have been restored. The application will now close to let changes take effect.', mtInformation, [mbOk],0)
+  else
+    MessageDlg('The configuration file has been restored (this backup has no custom dictionary: yours is kept). The application will now close to let changes take effect.', mtInformation, [mbOk],0);
   Application.Terminate;
  end;
 end;

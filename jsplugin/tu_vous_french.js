@@ -93,9 +93,7 @@ VSSPlugin = {
     return s;
   },
 
-  // Report only.
-  FixError : function(CurrentSub, PreviousSub, NextSub) {
-  },
+  // Report only: no FixError, so the error list marks its errors MANUAL.
 
   Plain : function(s) {
     return s.replace(/\s+/g, " ");

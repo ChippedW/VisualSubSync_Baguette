@@ -7,6 +7,9 @@
 // is compared (when a VO line is split over two subtitles, the second one
 // starts in the middle of it). Nothing is fixed: moving the start
 // back could put it on a scene change. Does nothing without a VO file.
+// A start on the edge of a scene change zone (where Sticky blank puts it,
+// up to 50 ms earlier) may be early by a little more: see
+// ParamMaxAnticipationAtSceneChange.
 
 VSSPlugin = {
   Name : "VO timing",
@@ -20,6 +23,12 @@ VSSPlugin = {
     "Maximum delay of the start compared with the VO (default: 500 ms)." },
   ParamMaxAnticipation : { Value : 200, Unit : "ms", Description :
     "Maximum anticipation of the start compared with the VO (default: 200 ms)." },
+  ParamMaxAnticipationAtSceneChange : { Value : 250, Unit : "ms", Description :
+    "Maximum anticipation when the start is on the edge of a scene change " +
+    "zone (the scene change plus its safety zone after it), where Sticky " +
+    "blank puts a start it finds up to 50 ms after it. Example: scene " +
+    "change at 10.000 s, zone of 125 ms, VO line at 10.350 s: a start at " +
+    "10.125 s, 225 ms early, is accepted (default: 250 ms)." },
   ParamMinOverlap : { Value : 300, Unit : "ms", Description :
     "A VO line counts as translated by the subtitle when they overlap by " +
     "at least this much, or by half the VO line (default: 300 ms)." },
@@ -42,14 +51,18 @@ VSSPlugin = {
     // Starting during the previous VO line is not anticipating: the
     // subtitle also translates the end of that line.
     if (-d > this.ParamMaxAnticipation.Value && !this.InsideVO(start)) {
-      return "starts " + (-d) + " ms before the VO (" + this.ParamMaxAnticipation.Value + " max)";
+      if (!this.OnSceneChangeEdge(start)) {
+        return "starts " + (-d) + " ms before the VO (" + this.ParamMaxAnticipation.Value + " max)";
+      }
+      if (-d > this.ParamMaxAnticipationAtSceneChange.Value) {
+        return "starts " + (-d) + " ms before the VO (" +
+          this.ParamMaxAnticipationAtSceneChange.Value + " max at a scene change)";
+      }
     }
     return "";
   },
 
-  // Report only.
-  FixError : function(CurrentSub, PreviousSub, NextSub) {
-  },
+  // Report only: no FixError, so the error list marks its errors MANUAL.
 
   // First VO line (by time) translated by [start, stop], or null.
   // Values are copied at once: VSSCore reuses its subtitle objects.
@@ -80,6 +93,13 @@ VSSPlugin = {
       }
     }
     return null;
+  },
+
+  // Is the start on the edge of the zone after a scene change (scene change
+  // + its stop offset, 1 ms tolerance as in Sticky blank)?
+  OnSceneChangeEdge : function(start) {
+    var sc = SceneChange.GetPrevious(start);
+    return sc >= 0 && Math.abs(start - (sc + SceneChange.StopOffset)) <= 1;
   },
 
   // Is the time inside a VO line?

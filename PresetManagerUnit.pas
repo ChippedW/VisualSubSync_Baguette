@@ -45,6 +45,9 @@ function PresetNeedsImport(const Path : WideString) : Boolean;
 // Imports a preset file as one of the user's presets (converted copy): the
 // name given, '' when cancelled. Intro: first lines of the conversion window.
 function ImportPreset(const Src, Intro : string) : string;
+// Fork: True when Copy is what importing Src gave: the same settings once
+// converted, apart from the language the import added when Src had none.
+function IsImportedCopy(const Copy, Src : WideString) : Boolean;
 
 implementation
 
@@ -995,6 +998,55 @@ begin
   end;
   MainForm.PresetsChanged('');
   Result := Name;
+end;
+
+function IsImportedCopy(const Copy, Src : WideString) : Boolean;
+var A, B : TMemIniFile;
+    Report, Secs, Keys : TStringList;
+    i, j : Integer;
+    NoLang : Boolean;
+
+  // Every key of X is in Y with the same value (the language excepted).
+  function Within(X, Y : TMemIniFile) : Boolean;
+  var i, j : Integer;
+  begin
+    Result := False;
+    X.ReadSections(Secs);
+    for i := 0 to Secs.Count - 1 do
+    begin
+      X.ReadSection(Secs[i], Keys);
+      for j := 0 to Keys.Count - 1 do
+      begin
+        if NoLang and SameText(Secs[i], 'Misc') and SameText(Keys[j], 'TargetLanguage') then
+          Continue;
+        if (not Y.ValueExists(Secs[i], Keys[j])) or
+          (X.ReadString(Secs[i], Keys[j], '') <> Y.ReadString(Secs[i], Keys[j], '')) then
+          Exit;
+      end;
+    end;
+    Result := True;
+  end;
+
+begin
+  Result := False;
+  if (not FileExists(Copy)) or (not FileExists(Src)) then
+    Exit;
+  A := TMemIniFile.Create(Src);
+  B := TMemIniFile.Create(Copy);
+  Report := TStringList.Create;
+  Secs := TStringList.Create;
+  Keys := TStringList.Create;
+  try
+    ConvertOldChecks(A, Report);
+    NoLang := Trim(A.ReadString('Misc', 'TargetLanguage', '')) = '';
+    Result := Within(A, B) and Within(B, A);
+  finally
+    Keys.Free;
+    Secs.Free;
+    Report.Free;
+    B.Free;
+    A.Free;
+  end;
 end;
 
 // For VSS 2 / Enhanced: their old checks again, from Spirit's (the rest is

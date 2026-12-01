@@ -1,7 +1,7 @@
 object ErrorReportForm: TErrorReportForm
   Left = 427
   Top = 255
-  Width = 321
+  Width = 560
   Height = 425
   BorderStyle = bsSizeToolWin
   Caption = 'Error report'

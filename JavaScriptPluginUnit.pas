@@ -298,6 +298,7 @@ type
   TJavaScriptPlugin = class(TBaseJavascriptPlugin)
   private
     FHasErrorFunc, FFixErrorFunc : TJSFunction;
+    FCanFixErrorFunc : TJSFunction; // Fork: optional, see CanFixThisError
     FVSSPluginObject : TJSObject;
     FCurrentSub, FPreviousSub, FNextSub : TSubtitleRangeJSWrapper;
     FCurrentSubJS, FPreviousSubJS, FNextSubJS : TJSObject;
@@ -328,6 +329,8 @@ type
     function HasError(CurrentSub, PreviousSub, NextSub : TSubtitleRange) : WideString;
     procedure FixError(CurrentSub, PreviousSub, NextSub : TSubtitleRange);
     function CanFixError : Boolean;
+    function CanFixThisError(CurrentSub, PreviousSub, NextSub : TSubtitleRange) : Boolean;
+    function DryRunFix(CurrentSub, PreviousSub, NextSub : TSubtitleRange) : Boolean;
 
     property Filename;
     property OnJSPluginError;
@@ -457,6 +460,13 @@ var
   // every fix has run, after a confirmation, in the same undo step.
   g_JSDeleteAllowed : Boolean = False;
   g_JSDeleteRequests : TList = nil;
+  // Fork: "dry run" of a FixError during error checking (see
+  // TJavaScriptPlugin.DryRunFix). While g_JSDryRun is True, the plugin can only
+  // change the copies listed in g_JSDryRunSubs: any other write (real
+  // subtitles, VSSCore.DeleteSubtitle, colours, icons, settings) is ignored.
+  g_JSDryRun : Boolean = False;
+  g_JSDryRunSubs : TList = nil;
+  g_JSDryRunDeleted : Boolean = False;
 
 implementation
 
@@ -573,6 +583,13 @@ begin
   FOnChangeText := nil;
 end;
 
+// Fork: False during a dry run when this wrapper is not one of the copies.
+function JSWriteAllowed(Sub : TSubtitleRange) : Boolean;
+begin
+  Result := Assigned(Sub) and ((not g_JSDryRun) or
+    (Assigned(g_JSDryRunSubs) and (g_JSDryRunSubs.IndexOf(Sub) >= 0)));
+end;
+
 function TSubtitleRangeJSWrapper.GetIndex : Integer;
 begin
   if Assigned(FSubtitleRange.Node) then
@@ -608,9 +625,11 @@ end;
 
 procedure TSubtitleRangeJSWrapper.SetStart(Value : Integer);
 begin
+  if not JSWriteAllowed(FSubtitleRange) then
+    Exit;
   if (Value <> FSubtitleRange.StartTime) then
   begin
-    if Assigned(FOnChangeStart) then
+    if Assigned(FOnChangeStart) and (not g_JSDryRun) then
       FOnChangeStart(Self, FSubtitleRange, Value);
     FSubtitleRange.StartTime := Value;
   end;
@@ -618,9 +637,11 @@ end;
 
 procedure TSubtitleRangeJSWrapper.SetStop(Value : Integer);
 begin
+  if not JSWriteAllowed(FSubtitleRange) then
+    Exit;
   if (Value <> FSubtitleRange.StopTime) then
   begin
-    if Assigned(FOnChangeStop) then
+    if Assigned(FOnChangeStop) and (not g_JSDryRun) then
       FOnChangeStop(Self, FSubtitleRange, Value);
     FSubtitleRange.StopTime := Value;
   end;
@@ -628,9 +649,11 @@ end;
 
 procedure TSubtitleRangeJSWrapper.SetText(Value : WideString);
 begin
+  if not JSWriteAllowed(FSubtitleRange) then
+    Exit;
   if (Value <> FSubtitleRange.Text) then
   begin
-    if Assigned(FOnChangeText) then
+    if Assigned(FOnChangeText) and (not g_JSDryRun) then
       FOnChangeText(Self, FSubtitleRange, Value);
     FSubtitleRange.Text := Value;
     FStrippedTextProcessed := False;
@@ -647,7 +670,7 @@ end;
 
 procedure TSubtitleRangeJSWrapper.SetStartOrigin(Value : Integer);
 begin
-  if Assigned(FSubtitleRange) then
+  if JSWriteAllowed(FSubtitleRange) then
     FSubtitleRange.SpeedStartOrigin := Value;
 end;
 
@@ -662,7 +685,7 @@ var i : Integer;
 begin
   // Ignored outside a fix (error checking, JS actions...).
   if (not g_JSDeleteAllowed) or (not Assigned(g_JSDeleteRequests)) or
-    (not Assigned(FSubtitleRange)) then
+    (not JSWriteAllowed(FSubtitleRange)) then
     Exit;
   i := g_JSDeleteRequests.IndexOf(FSubtitleRange);
   if Value and (i < 0) then
@@ -921,7 +944,7 @@ begin
   FPreviousSub := TSubtitleRangeJSWrapper.Create;
   FNextSub := TSubtitleRangeJSWrapper.Create;
   FCurrentSubJS := nil; FPreviousSubJS := nil; FNextSubJS := nil;
-  FHasErrorFunc := nil; FFixErrorFunc := nil;
+  FHasErrorFunc := nil; FFixErrorFunc := nil; FCanFixErrorFunc := nil;
   FVSSPluginObject := nil;
 end;
 
@@ -940,6 +963,8 @@ begin
     FreeAndNil(FHasErrorFunc);
   if Assigned(FFixErrorFunc) then
     FreeAndNil(FFixErrorFunc);
+  if Assigned(FCanFixErrorFunc) then
+    FreeAndNil(FCanFixErrorFunc);
   if Assigned(FVSSPluginObject) then
     FreeAndNil(FVSSPluginObject);
   
@@ -1005,6 +1030,8 @@ begin
     FHasErrorFunc := FVSSPluginObject.GetFunction('HasError');
     if FVSSPluginObject.IsFunction('FixError') then
       FFixErrorFunc := FVSSPluginObject.GetFunction('FixError');
+    if FVSSPluginObject.IsFunction('CanFixError') then
+      FCanFixErrorFunc := FVSSPluginObject.GetFunction('CanFixError');
 
     // ----- Plugin constant -----
     FVSSPluginObject.GetProperty('Name', FName);
@@ -1171,6 +1198,101 @@ end;
 function TJavaScriptPlugin.CanFixError : Boolean;
 begin
   Result := Assigned(FFixErrorFunc);
+end;
+
+//------------------------------------------------------------------------------
+
+// Fork: will FixError remove this error? False when the plugin has no
+// FixError (report only), or when the fix would leave the error (it changes
+// nothing, or the error is still there after it). The plugin can answer itself
+// with an optional CanFixError function (Filter inside, Style: French);
+// otherwise VSS tries the fix on copies of the subtitles (DryRunFix). The
+// error list shows a MANUAL badge when False, AUTO otherwise.
+function TJavaScriptPlugin.CanFixThisError(CurrentSub, PreviousSub, NextSub : TSubtitleRange) : Boolean;
+begin
+  Result := Assigned(FFixErrorFunc);
+  if not Result then
+    Exit;
+  if Assigned(FCanFixErrorFunc) then
+  begin
+    FillParamArray(CurrentSub, PreviousSub, NextSub);
+    FCanFixErrorFunc.Call(FParamArray, Result);
+  end
+  else
+    Result := DryRunFix(CurrentSub, PreviousSub, NextSub);
+end;
+
+//------------------------------------------------------------------------------
+
+// Fork: runs FixError on copies of the 3 subtitles, then HasError on the
+// copies. True when the fix deletes a subtitle, or changes something and the
+// error is gone. The real subtitles are never changed: during the dry run the
+// plugin can only write to the copies (see JSWriteAllowed, g_JSDryRun).
+function TJavaScriptPlugin.DryRunFix(CurrentSub, PreviousSub, NextSub : TSubtitleRange) : Boolean;
+var Copies : array[0..2] of TSubtitleRange;
+    Subs : array[0..2] of TSubtitleRange;
+    DryList, OldRequests : TList;
+    OldAllowed : Boolean;
+    Changed : Boolean;
+    i : Integer;
+begin
+  Result := False;
+  if g_JSDryRun or (not Assigned(CurrentSub)) then
+    Exit;
+  Subs[0] := CurrentSub; Subs[1] := PreviousSub; Subs[2] := NextSub;
+  for i := 0 to 2 do
+    Copies[i] := nil;
+  DryList := TList.Create;
+  g_JSDryRunSubs := TList.Create;
+  OldAllowed := g_JSDeleteAllowed;
+  OldRequests := g_JSDeleteRequests;
+  try
+    for i := 0 to 2 do
+    begin
+      Copies[i] := nil;
+      if Assigned(Subs[i]) then
+      begin
+        Copies[i] := TSubtitleRange.Create;
+        Copies[i].Assign(Subs[i]);
+        Copies[i].Node := Subs[i].Node;
+        Copies[i].SpeedStartOrigin := Subs[i].SpeedStartOrigin;
+        g_JSDryRunSubs.Add(Copies[i]);
+      end;
+    end;
+    g_JSDryRun := True;
+    g_JSDryRunDeleted := False;
+    g_JSDeleteAllowed := True;
+    g_JSDeleteRequests := DryList;
+    try
+      FixError(Copies[0], Copies[1], Copies[2]);
+      Changed := g_JSDryRunDeleted or (DryList.Count > 0);
+      if Changed then
+        Result := True
+      else
+      begin
+        for i := 0 to 2 do
+          if Assigned(Copies[i]) and
+            ((Copies[i].StartTime <> Subs[i].StartTime) or
+             (Copies[i].StopTime <> Subs[i].StopTime) or
+             (Copies[i].Text <> Subs[i].Text)) then
+            Changed := True;
+        Result := Changed and (HasError(Copies[0], Copies[1], Copies[2]) = '');
+      end;
+    except
+      Result := False;
+    end;
+  finally
+    g_JSDryRun := False;
+    g_JSDryRunDeleted := False;
+    g_JSDeleteAllowed := OldAllowed;
+    g_JSDeleteRequests := OldRequests;
+    // The JS objects must not keep pointing to the copies.
+    FillParamArray(CurrentSub, PreviousSub, NextSub);
+    for i := 0 to 2 do
+      FreeAndNil(Copies[i]);
+    FreeAndNil(g_JSDryRunSubs);
+    DryList.Free;
+  end;
 end;
 
 // =============================================================================
@@ -2049,6 +2171,7 @@ end;
 
 procedure TVSSCoreWrapper.SetPluginParamValue(JsSection, JsParameter : WideString; Value : Integer);
 begin
+  if g_JSDryRun then Exit; // Fork: no side effect during a dry run
  FVSSCoreEngine.SetPluginParamValue(JsSection,JsParameter, Value)
 end;
 
@@ -2059,17 +2182,20 @@ end;
 
 procedure TVSSCoreWrapper.SetSubColor(StartIndex,LastIndex : Integer; Color : WideString);
 begin
+ if g_JSDryRun then Exit; // Fork: no side effect during a dry run
  if StartIndex <= LastIndex then
   FVSSCoreEngine.SetSubColor(StartIndex,LastIndex,StrToInt(Color));
 end;
 
 procedure TVSSCoreWrapper.SetSubIcon(Index : Integer; UpdateIconIndex : Integer);
 begin
+  if g_JSDryRun then Exit; // Fork: no side effect during a dry run
   FVSSCoreEngine.SetSubIcon(Index,UpdateIconIndex);
 end;
 
 procedure TVSSCoreWrapper.ResetSubColor;
 begin
+ if g_JSDryRun then Exit; // Fork: no side effect during a dry run
  FVSSCoreEngine.ResetSubColor;
 end;
 
@@ -2168,6 +2294,13 @@ end;
 
 function TVSSCoreWrapper.DeleteSubtitle(Index : Integer) : Boolean;
 begin
+  if g_JSDryRun then
+  begin
+    // Fork: dry run, only note that the fix deletes a subtitle.
+    g_JSDryRunDeleted := True;
+    Result := True;
+    Exit;
+  end;
   if (Index <= 0) or (Index > g_GlobalContext.SubList.Count) then
   begin
     Result:= False;

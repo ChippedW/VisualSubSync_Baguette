@@ -255,14 +255,17 @@ object PreferencesForm: TPreferencesForm
         end
         object ChkUpdates: TCheckBox
           Left = 16
-          Top = 281
-          Width = 145
+          Top = 307
+          Width = 400
           Height = 17
+          Hint = 
+            'At start, asks GitHub for the number of the latest release of Visu' +
+            'alSubSync_Baguette, and offers to open its page if it is newer. No' +
+            'thing is downloaded or installed. Same as ? > Check for updates.'
           Caption = 'Check for updates on start'
           ParentShowHint = False
           ShowHint = True
           TabOrder = 14
-          Visible = False
         end
         object chkDebugLog: TCheckBox
           Left = 16

@@ -40,6 +40,7 @@ type
     ContextMsg : WideString; // a context dependant msg (like the number of Char/s reached ...)
     Filename : WideString; // plugin filename
     PluginName : WideString;
+    Manual : Boolean; // Fork: Fix all will not change it (MANUAL badge)
   end;
   PErrorTreeData = ^TErrorTreeData;
 
@@ -104,13 +105,18 @@ type
     { Private declarations }
     BoldFont : HFONT;
     NormalFont : HFONT;
+    BadgeFont : HFONT;
+    pmiRecheckAfterFix : TTntMenuItem; // Fork: Re-check after a fix
     procedure CreateFont;
+    procedure pmiRecheckAfterFixClick(Sender: TObject);
 
     function CalculateNodeHeight : Integer;
   public
     { Public declarations }
     procedure AddError(Range : TSubtitleRange; Color : TColor;
-      GlobalMsg, ContextMsg, Filename, PluginName : WideString);
+      GlobalMsg, ContextMsg, Filename, PluginName : WideString;
+      Manual : Boolean = False);
+    function ManualCount : Integer;
     procedure Clear;
     procedure DeleteError(Range : TSubtitleRange);
     procedure GoToNextError;
@@ -121,10 +127,16 @@ type
 var
   ErrorReportForm: TErrorReportForm;
 
+// Fork: layout of an error in the list (see vtvErrorListDrawNode).
 const
-  NodeLeftMargin : Integer = 10;
-  NodeTopMargin : Integer = 2;
-  NodeInterline : Double = 1.1;
+  NodeLeftMargin : Integer = 16; // after the color bar
+  NodeTopMargin : Integer = 6;
+  NodeInterline : Double = 1.25;
+
+// Fork: the badge words (variables, so that a translation can change them).
+var
+  BadgeManualText : WideString = 'MANUAL';
+  BadgeAutoText : WideString = 'AUTO';
 
 implementation
 
@@ -150,16 +162,29 @@ begin
   // already set (i.e. what LoadFormPosition restored) instead.
   Position := poDesigned;
 
+  // FEATURE: "Re-check after a fix", under the Fix all items (the same
+  // setting as File > Re-check after a fix).
+  pmiRecheckAfterFix := TTntMenuItem.Create(Self);
+  pmiRecheckAfterFix.Caption := 'Re-check after a fix';
+  pmiRecheckAfterFix.OnClick := pmiRecheckAfterFixClick;
+  ErrorListPopupMenu.Items.Insert(ErrorListPopupMenu.Items.IndexOf(pmiFixAllYYY) + 1, pmiRecheckAfterFix);
+
   with vtvErrorList do
   begin
-    Canvas.Font.Name := 'Arial';
-    Canvas.Font.Size := 8;
+    // Fork: Segoe UI, the Windows font, instead of Arial 8.
+    Canvas.Font.Name := 'Segoe UI';
+    Canvas.Font.Size := 9;
     NodeDataSize := SizeOf(TErrorTreeData);
     TreeOptions.MiscOptions := TreeOptions.MiscOptions + [toReportMode];
     TreeOptions.SelectionOptions := TreeOptions.SelectionOptions + [toFullRowSelect];
     TreeOptions.PaintOptions := TreeOptions.PaintOptions -
       [toShowTreeLines,toShowRoot] +
-      [toHideFocusRect, toShowHorzGridLines, toShowVertGridLines];
+      [toHideFocusRect]; // Fork: separator drawn in vtvErrorListDrawNode
+    // FIX: changing the theme recreates the list's window, and VirtualTrees'
+    // AutoScale (toAutoChangeScale) then set every error back to the height
+    // of one line of text: the time and text lines were drawn over the next
+    // error. The height is computed here (CalculateNodeHeight), not by it.
+    TreeOptions.AutoOptions := TreeOptions.AutoOptions - [toAutoChangeScale];
   end;
   CreateFont;
   vtvErrorList.DefaultNodeHeight := CalculateNodeHeight;
@@ -244,76 +269,182 @@ begin
   StrCopy(FontLOG.lfFaceName,PChar(vtvErrorList.Canvas.Font.Name));
   FontLOG.lfHeight := vtvErrorList.Canvas.Font.Height;
   FontLOG.lfCharSet := vtvErrorList.Canvas.Font.Charset;
-  FontLOG.lfWeight := FW_BOLD;
+  FontLOG.lfQuality := CLEARTYPE_QUALITY;
+  FontLOG.lfWeight := FW_SEMIBOLD;
   BoldFont := CreateFontIndirect(FontLOG);
   FontLOG.lfWeight := FW_NORMAL;
   NormalFont := CreateFontIndirect(FontLOG);
+  if BadgeFont <> 0 then
+    DeleteObject(BadgeFont);
+  FontLOG.lfHeight := Round(vtvErrorList.Canvas.Font.Height * 0.8);
+  FontLOG.lfWeight := FW_BOLD;
+  BadgeFont := CreateFontIndirect(FontLOG);
 end;
 
 //------------------------------------------------------------------------------
 
+// Fork: a more modern look that follows the theme (Default, Dark, Slate
+// Gray, Amethyst): a rounded bar of the check's color on the left, the
+// message on the first line with a badge on the right (MANUAL: Fix all
+// will not change it, it must be fixed by hand; AUTO: Fix all fixes it),
+// then the times and the text in a softer color. Long lines end with "...".
+// The colors come from the active VCL style, except the badges' own colors
+// (a light and a dark version).
+
+function ErrMixColor(A, B : TColor; Amount : Double) : TColor;
+var CA, CB : Cardinal;
+begin
+  CA := ColorToRGB(A); CB := ColorToRGB(B);
+  Result := RGB(
+    Round(GetRValue(CA) * (1 - Amount) + GetRValue(CB) * Amount),
+    Round(GetGValue(CA) * (1 - Amount) + GetGValue(CB) * Amount),
+    Round(GetBValue(CA) * (1 - Amount) + GetBValue(CB) * Amount));
+end;
+
+function ErrIsDarkColor(C : TColor) : Boolean;
+var CC : Cardinal;
+begin
+  CC := ColorToRGB(C);
+  Result := (GetRValue(CC) * 299 + GetGValue(CC) * 587 + GetBValue(CC) * 114) div 1000 < 128;
+end;
+
 procedure TErrorReportForm.vtvErrorListDrawNode(Sender: TBaseVirtualTree;
   const PaintInfo: TVTPaintInfo);
-var x, y : Integer;
+var x, y, LineH, BadgeW, BadgeH, BadgeX, BadgeY : Integer;
     OldColor : Cardinal;
     OldFont : HFONT;
     DC : HDC;
-    Msg : WideString;
+    Msg, Badge : WideString;
     xysize : Size;
     pErrorData : PErrorTreeData;
     OldBrush, CurrentBrush : HBRUSH;
     OldPen, CurrentPen : HPEN;
+    R, TextR : TRect;
+    TextColor, BackColor, SoftColor : TColor;
+    BadgeFill, BadgeBorder, BadgeInk : TColor;
+    Dark : Boolean;
+const
+  DT_LINE = DT_SINGLELINE or DT_NOPREFIX or DT_END_ELLIPSIS or DT_VCENTER;
 begin
   pErrorData := vtvErrorList.GetNodeData(PaintInfo.Node);
+  R := PaintInfo.CellRect;
 
   vtvErrorList.Canvas.Lock;
   DC := PaintInfo.Canvas.Handle;
   OldColor := GetTextColor(DC);
-
-  x := NodeLeftMargin;
-  y := NodeTopMargin;
-
-  if (vtvErrorList.Focused) and (vtvErrorList.Selected[PaintInfo.Node]) then
-    SetTextColor(DC, ColorToRGB(StyleServices.GetSystemColor(clHighlightText)))
-  else
-    SetTextColor(DC, ColorToRGB(StyleServices.GetSystemColor(clWindowText)));
   SetBKMode(DC, TRANSPARENT);
 
-  OldFont := SelectObject(DC, BoldFont);
+  BackColor := StyleServices.GetSystemColor(clWindow);
+  if (vtvErrorList.Focused) and (vtvErrorList.Selected[PaintInfo.Node]) then
+  begin
+    TextColor := StyleServices.GetSystemColor(clHighlightText);
+    BackColor := StyleServices.GetSystemColor(clHighlight);
+  end
+  else
+    TextColor := StyleServices.GetSystemColor(clWindowText);
+  SoftColor := ErrMixColor(TextColor, BackColor, 0.38);
+  Dark := ErrIsDarkColor(StyleServices.GetSystemColor(clWindow));
 
-  Msg := pErrorData.GlobalMsg + PluginOriginTag(pErrorData.Filename);
-  if pErrorData.ContextMsg <> '' then
-    Msg := Msg + ' (' + pErrorData.ContextMsg +')';
-  GetTextExtentPoint32W(DC, PWideChar(Msg), Length(Msg), xysize);
-  TextOutW(DC, x + xysize.cy + 2, y, PWideChar(Msg), Length(Msg));
-
-  CurrentPen := CreatePen(PS_SOLID,1,0);
+  // Color bar of the check
+  CurrentPen := CreatePen(PS_SOLID, 1, ColorToRGB(pErrorData.Color));
   OldPen := SelectObject(DC, CurrentPen);
-
-  CurrentBrush := CreateSolidBrush(pErrorData.Color);
+  CurrentBrush := CreateSolidBrush(ColorToRGB(pErrorData.Color));
   OldBrush := SelectObject(DC, CurrentBrush);
-  Ellipse(DC, x, y+2, x+xysize.cy-4, y+xysize.cy-2);
+  RoundRect(DC, R.Left + 5, R.Top + NodeTopMargin, R.Left + 9,
+    R.Bottom - NodeTopMargin, 4, 4);
   SelectObject(DC, OldBrush);
   DeleteObject(CurrentBrush);
   SelectObject(DC, OldPen);
   DeleteObject(CurrentPen);
-  y := Round(y + (xysize.cy * NodeInterline));
 
+  x := R.Left + NodeLeftMargin;
+  y := R.Top + NodeTopMargin;
+
+  // Badge
+  OldFont := SelectObject(DC, BoldFont);
+  GetTextExtentPoint32W(DC, 'W', 1, xysize);
+  LineH := Round(xysize.cy * NodeInterline);
+  if pErrorData.Manual then
+  begin
+    Badge := BadgeManualText;
+    if Dark then
+    begin
+      BadgeFill := RGB($63, $38, $06); BadgeBorder := RGB($BA, $75, $17); BadgeInk := RGB($FA, $C7, $75);
+    end else begin
+      BadgeFill := RGB($FA, $EE, $DA); BadgeBorder := RGB($BA, $75, $17); BadgeInk := RGB($63, $38, $06);
+    end;
+  end
+  else
+  begin
+    Badge := BadgeAutoText;
+    if Dark then
+    begin
+      BadgeFill := RGB($27, $50, $0A); BadgeBorder := RGB($63, $99, $22); BadgeInk := RGB($C0, $DD, $97);
+    end else begin
+      BadgeFill := RGB($EA, $F3, $DE); BadgeBorder := RGB($97, $C4, $59); BadgeInk := RGB($27, $50, $0A);
+    end;
+  end;
+  SelectObject(DC, BadgeFont);
+  GetTextExtentPoint32W(DC, PWideChar(Badge), Length(Badge), xysize);
+  BadgeW := xysize.cx + 14;
+  BadgeH := xysize.cy + 4;
+  BadgeX := R.Right - BadgeW - 8;
+  BadgeY := y + (LineH - BadgeH) div 2;
+  CurrentPen := CreatePen(PS_SOLID, 1, BadgeBorder);
+  OldPen := SelectObject(DC, CurrentPen);
+  CurrentBrush := CreateSolidBrush(BadgeFill);
+  OldBrush := SelectObject(DC, CurrentBrush);
+  RoundRect(DC, BadgeX, BadgeY, BadgeX + BadgeW, BadgeY + BadgeH, BadgeH, BadgeH);
+  SelectObject(DC, OldBrush);
+  DeleteObject(CurrentBrush);
+  SelectObject(DC, OldPen);
+  DeleteObject(CurrentPen);
+  SetTextColor(DC, BadgeInk);
+  TextR := Rect(BadgeX, BadgeY, BadgeX + BadgeW, BadgeY + BadgeH);
+  DrawTextW(DC, PWideChar(Badge), Length(Badge), TextR,
+    DT_SINGLELINE or DT_NOPREFIX or DT_CENTER or DT_VCENTER);
+
+  // Message
+  SelectObject(DC, BoldFont);
+  SetTextColor(DC, ColorToRGB(TextColor));
+  Msg := pErrorData.GlobalMsg + PluginOriginTag(pErrorData.Filename);
+  if pErrorData.ContextMsg <> '' then
+    Msg := Msg + ' (' + pErrorData.ContextMsg +')';
+  TextR := Rect(x, y, BadgeX - 8, y + LineH);
+  DrawTextW(DC, PWideChar(Msg), Length(Msg), TextR, DT_LINE);
+  y := y + LineH;
+
+  // Times, then the text
   SelectObject(DC, NormalFont);
-  Msg := TimeMsToString(pErrorData.Range.StartTime) + ' -> ' + TimeMsToString(pErrorData.Range.StopTime);
-  TextOutW(DC, x, y, PWideChar(Msg), Length(Msg));
-  GetTextExtentPoint32W(DC, PWideChar(Msg), Length(Msg), xysize);
-  y := Round(y + (xysize.cy * NodeInterline));
+  GetTextExtentPoint32W(DC, 'W', 1, xysize);
+  LineH := Round(xysize.cy * NodeInterline);
+  SetTextColor(DC, ColorToRGB(SoftColor));
+  Msg := TimeMsToString(pErrorData.Range.StartTime) + '  ' + WideChar($2192) + '  ' +
+    TimeMsToString(pErrorData.Range.StopTime);
+  TextR := Rect(x, y, R.Right - 8, y + LineH);
+  DrawTextW(DC, PWideChar(Msg), Length(Msg), TextR, DT_LINE);
+  y := y + LineH;
 
+  SetTextColor(DC, ColorToRGB(ErrMixColor(TextColor, BackColor, 0.18)));
   Msg := StringConvertCRLFToPipe(pErrorData.Range.Text);
-  TextOutW(DC, x, y, PWideChar(Msg), Length(Msg));
+  TextR := Rect(x, y, R.Right - 8, y + LineH);
+  DrawTextW(DC, PWideChar(Msg), Length(Msg), TextR, DT_LINE);
+
+  // Separator, visible in the light and the dark themes
+  CurrentPen := CreatePen(PS_SOLID, 1, ColorToRGB(ErrMixColor(
+    StyleServices.GetSystemColor(clWindowText), StyleServices.GetSystemColor(clWindow), 0.85)));
+  OldPen := SelectObject(DC, CurrentPen);
+  MoveToEx(DC, R.Left, R.Bottom - 1, nil);
+  LineTo(DC, R.Right, R.Bottom - 1);
+  SelectObject(DC, OldPen);
+  DeleteObject(CurrentPen);
 
   if (vtvErrorList.FocusedNode = PaintInfo.Node) then
     DrawFocusRect(DC, PaintInfo.CellRect);
 
   SelectObject(DC, OldFont);
   SetTextColor(DC, OldColor);
-  vtvErrorList.Canvas.Unlock;  
+  vtvErrorList.Canvas.Unlock;
 end;
 
 //------------------------------------------------------------------------------
@@ -324,12 +455,14 @@ begin
     DeleteObject(BoldFont);
   if NormalFont <> 0 then
     DeleteObject(NormalFont);
+  if BadgeFont <> 0 then
+    DeleteObject(BadgeFont);
 end;
 
 //------------------------------------------------------------------------------
 
 procedure TErrorReportForm.AddError(Range : TSubtitleRange; Color : TColor;
-  GlobalMsg, ContextMsg, Filename, PluginName : WideString);
+  GlobalMsg, ContextMsg, Filename, PluginName : WideString; Manual : Boolean);
 var Node : PVirtualNode;
     pError : PErrorTreeData;
 begin
@@ -345,6 +478,22 @@ begin
   pError.ContextMsg := ContextMsg;
   pError.Filename := Filename;
   pError.PluginName := PluginName;
+  pError.Manual := Manual;
+end;
+
+//------------------------------------------------------------------------------
+
+function TErrorReportForm.ManualCount : Integer;
+var Node : PVirtualNode;
+begin
+  Result := 0;
+  Node := vtvErrorList.GetFirst;
+  while Assigned(Node) do
+  begin
+    if PErrorTreeData(vtvErrorList.GetNodeData(Node)).Manual then
+      Inc(Result);
+    Node := vtvErrorList.GetNext(Node);
+  end;
 end;
 
 //------------------------------------------------------------------------------
@@ -450,6 +599,14 @@ begin
 
   pmiSelectAllXXX.Enabled := (vtvErrorList.FocusedNode <> nil);
   pmiSelectAllYYY.Enabled := (vtvErrorList.FocusedNode <> nil);
+  pmiRecheckAfterFix.Checked := MainForm.ConfigObject.RecheckAfterFix;
+end;
+
+//------------------------------------------------------------------------------
+
+procedure TErrorReportForm.pmiRecheckAfterFixClick(Sender: TObject);
+begin
+  MainForm.MenuItemRecheckAfterFixClick(Sender);
 end;
 
 //------------------------------------------------------------------------------
@@ -694,7 +851,13 @@ begin
       pErrorData := vtvErrorList.GetNodeData(Node);
       Msg := '<tr>';
       Msg := Msg + '<td style="border: 1px solid black; background-color: #' + IntToHex(SwapColor(pErrorData.Color), 6) + ';">&nbsp;&nbsp;</td>';
-      Msg := Msg + '<td class="CellError">' + UTF8Encode(pErrorData.GlobalMsg) + '<br><i>' + UTF8Encode(pErrorData.ContextMsg) + '</i></td>';
+      Msg := Msg + '<td class="CellError">' + UTF8Encode(pErrorData.GlobalMsg) + '<br><i>' + UTF8Encode(pErrorData.ContextMsg) + '</i>';
+      // Fork: same badge as in the list
+      if pErrorData.Manual then
+        Msg := Msg + ' <b style="color: #633806; background-color: #FAEEDA; border: 1px solid #BA7517; border-radius: 8px; padding: 0 6px; font-size: 80%;">' + UTF8Encode(BadgeManualText) + '</b>'
+      else
+        Msg := Msg + ' <b style="color: #27500A; background-color: #EAF3DE; border: 1px solid #97C459; border-radius: 8px; padding: 0 6px; font-size: 80%;">' + UTF8Encode(BadgeAutoText) + '</b>';
+      Msg := Msg + '</td>';
       Msg := Msg + '<td class="CellIndex">' + IntToStr(pErrorData.Range.Node.Index + 1) + '</td>';
       Msg := Msg + '<td class="CellFromTo">' + TimeMsToString(pErrorData.Range.StartTime)
         + ' - ' + TimeMsToString(pErrorData.Range.StopTime) + '</td>';

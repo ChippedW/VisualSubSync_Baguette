@@ -371,7 +371,7 @@ type
   end;
 
 const
-  PARAM_LABEL : array[0..27] of TParamLabel = (
+  PARAM_LABEL : array[0..28] of TParamLabel = (
     (Plugin: 'Duration'; Param: 'ParamBreakSceneChanges'; Lbl: 'Go past a scene change if needed'),
     (Plugin: 'Filter inside'; Param: 'ParamLimitStartDelay'; Lbl: 'Scene change just after the start'),
     (Plugin: 'Filter inside'; Param: 'ParamMaxStartAdvance'; Lbl: 'Start may move earlier by up to'),
@@ -399,6 +399,7 @@ const
     (Plugin: 'Tu / vous: French'; Param: 'ParamServiceScenes'; Lbl: 'Also in service scenes'),
     (Plugin: 'VO timing'; Param: 'ParamMaxDelay'; Lbl: 'Start late by at most'),
     (Plugin: 'VO timing'; Param: 'ParamMaxAnticipation'; Lbl: 'Start early by at most'),
+    (Plugin: 'VO timing'; Param: 'ParamMaxAnticipationAtSceneChange'; Lbl: 'Start early at a scene change'),
     (Plugin: 'VO timing'; Param: 'ParamMinOverlap'; Lbl: 'Min overlap with the VO line')
   );
 

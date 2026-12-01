@@ -1,8 +1,81 @@
 # Journal des changements
 
-Chaque version de VisualSubSync_Baguette, de la plus récente à la plus ancienne. Pour chaque version, les changements sont classés en **Nouveautés**, **Améliorations** (ce qui existait déjà et fonctionne mieux), **Corrections de bugs**, **Retiré** et **Problèmes connus**. Le détail complet, réglage par réglage, avec la façon dont chaque changement a été testé, se trouve dans [CHANGES_FR.md](CHANGES_FR.md).
+Chaque version de VisualSubSync_Baguette, de la plus récente à la plus ancienne. Pour chaque version, les changements sont classés par sujet (comme **IA** ou **Vérifications**) ou en **Nouveautés** et **Améliorations** (ce qui existait déjà et fonctionne mieux), puis **Corrections de bugs**, **Retiré** et **Problèmes connus**. Le détail complet, réglage par réglage, avec la façon dont chaque changement a été testé, se trouve dans [CHANGES_FR.md](CHANGES_FR.md).
 
 English version: [CHANGELOG.md](CHANGELOG.md).
+
+## [0.9.2 bêta] - 2026-12-01
+
+Pour mettre à jour : lancez le nouvel installeur par-dessus la 0.9.1 (vos réglages sont gardés), ou copiez le contenu du nouveau zip portable par-dessus votre dossier.
+
+### IA
+
+- **L'IA est désactivée par défaut, et chaque IA s'active à part.**
+  - Préférences → AI → *Use of AI* : *Enable AI*, puis une case par IA (Claude, ChatGPT, clés API, serveur).
+  - Tant qu'une IA n'est pas cochée, VSS ne la lance jamais et ne lui envoie rien.
+  - **Après la mise à jour, l'IA est désactivée** : vos réglages sont gardés, un clic la réactive.
+  - En bas à droite, la barre d'état dit où en est l'IA (« AI: off », « AI: Claude ready », « AI: checking 41-80 of 885... ») ; un clic ouvre le panneau IA.
+
+- **Un seul panneau IA, avec 3 onglets : Translate / check, Context et History.**
+  - Dans sa propre fenêtre par défaut, ou ancré à droite de la fenêtre principale (*Anchor right* / *Float*).
+  - En haut : la fiche de contexte (verte si prête, orange sinon) et la VO SDH.
+  - Dans sa fenêtre, Context et History peuvent s'afficher à côté au lieu d'être des onglets (*Context beside*, *History beside*).
+
+- **Translate / check : tout ce qu'on demande à l'IA sur les sous-titres, au même endroit.**
+  - 6 lignes à cocher : *Translate the VO*, *Shorten*, *Proofread* (sens, orthographe, grammaire), *Names and terms*, *tu / vous* et *Wordplay*.
+  - **Sur un sous-titre** : plusieurs propositions au choix. *Shorten* le raccourcit même s'il est dans les normes, puisque vous le demandez.
+  - **Sur plusieurs sous-titres ou tout l'épisode** : une liste de propositions. Vous cochez celles à garder, puis *Apply the ticked* (une seule annulation pour tout).
+  - Une consigne facultative part avec la demande (« plus familier », « il la vouvoie »).
+  - Aussi par le clic droit sur la liste : *Ask the AI about the selected subtitles*.
+  - Remplace les 4 tâches de l'ancien panneau ; *Explain the problems* disparaît.
+
+- **tu / vous : sur tout l'épisode, avec la VO SDH.**
+  - La VO SDH (avec les noms des personnages) dit à l'IA qui parle à qui ; sans elle, VSS explique quoi faire.
+  - La VO SDH se règle en haut du panneau : *Load...* (VSS vérifie que c'est bien le SDH de cet épisode, sans l'IA), *From the video* (VSS la cherche dans les pistes de la vidéo), ou *Clean the SDH of the VO*, qui garde l'original comme VO SDH.
+
+- **Ce que ça vous coûte : tokens et quota.**
+  - Chaque demande donne ses tokens, et l'History donne le total depuis le lancement de VSS.
+  - Avec Claude Code ou Codex : le quota de votre compte au début et à la fin.
+  - Avec une clé API de Claude : une estimation du prix.
+  - Avant une demande qui envoie tout l'épisode, VSS prévient qu'elle utilise beaucoup de tokens.
+  - Conseil : demandez pour plusieurs sous-titres à la fois plutôt qu'une demande par sous-titre (chaque demande renvoie les normes, la fiche et le glossaire).
+
+- **La fiche de contexte, plus facile à trouver.**
+  - Sans fiche, VSS propose de la faire avant la première demande (une fois par projet).
+  - L'onglet Context donne le chemin du fichier (à côté du fichier projet, pas forcément de la vidéo) et *Show in its folder*.
+
+- **History : chaque demande à l'IA depuis le lancement de VSS**, avec l'heure, le résultat, le modèle, les tokens et le quota. On peut réafficher les propositions d'une demande précédente pour les appliquer.
+
+### Vérifications
+
+- **AUTO / MANUAL sur chaque erreur** : vous savez avant de cliquer si *Fix all* la corrige (AUTO) ou vous la laisse (MANUAL).
+- **Revérifier après une correction** (menu File, ou clic droit sur la liste d'erreurs) : après *Fix all*, la liste ne montre que ce qui reste. Décoché par défaut.
+- **Nouvelle présentation de la liste d'erreurs**, aux couleurs de chaque thème.
+- **Filter inside avec deux changements de plan rapprochés** : le sous-titre n'est plus abîmé (avant, il perdait son début). Il est laissé tel quel et marqué MANUAL.
+- **Timing VO et Sticky blank ne se contredisent plus.**
+
+### Divers
+
+- **Recherche de mises à jour** (? → Check for updates, et au démarrage) : propose la page de téléchargement d'une nouvelle version. Rien n'est téléchargé tout seul.
+- **Version du dictionnaire** affichée dans File → Current settings et dans Edit → Spell check.
+
+### Corrections de bugs
+
+#### Venus de VSS 2
+
+- **Snap Assist de Windows** ne proposait pas VSS.
+- **Un mot ajouté au dictionnaire (Edit → Spell check → Add)** était perdu si VSS plantait avant d'être fermé.
+- **Save configuration** affichait une erreur quand il n'y avait pas de dictionnaire perso.
+- **Changer de thème** marquait le projet comme modifié, et écrasait les lignes de la liste d'erreurs.
+
+#### Dans la 0.9.1
+
+- **Presets → Browse...** avec un preset d'un autre dossier : son dictionnaire n'était pas chargé, et le preset était oublié au démarrage suivant.
+- **Restore configuration** d'un zip sans dictionnaire perso : erreur affichée, mais réglages remplacés quand même au démarrage suivant.
+
+### Problèmes connus
+
+Les problèmes de la 0.9.0 ci-dessous sont toujours là.
 
 ## [0.9.1 bêta] - 2026-11-29
 

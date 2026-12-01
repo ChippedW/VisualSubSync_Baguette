@@ -1,7 +1,8 @@
 ﻿// Filter inside plugin for VisualSubSync
 // Nathbot <nathbot (at) gmail.com>
 // Spirit <hiddenspirit (at) gmail.com>
-// Start fix limited to the preset's filter offset: VisualSubSync_Baguette fork, 2026 (GPL v2).
+// Start fix limited to the preset's filter offset, fix applied only when it
+// removes the error: VisualSubSync_Baguette fork, 2026 (GPL v2).
 //
 
 LoadScript("common/common.js");
@@ -57,21 +58,66 @@ VSSPlugin = {
         return '';
     }
 
-    return Common.formatMessage(this.Messages[result.error], result);
+    var msg = Common.formatMessage(this.Messages[result.error], result);
+    // Fork: when Fix all will not touch it (see FixError), the reason is
+    // given and the error list marks it MANUAL (see CanFixError).
+    var plan = this.PlanFix(CurrentSub, PreviousSub, NextSub);
+    if (!plan.ok) {
+        if (plan.rest && plan.rest.sc != result.sc) {
+            msg += ", 2 scene changes too close";
+        } else if (plan.rest && plan.rest.error != result.error) {
+            msg += ", scene change in the middle";
+        }
+    }
+    return msg;
+  },
+
+  // Fork: tells VSS whether FixError will change this subtitle. False: the
+  // error list shows a MANUAL badge, the subtitle must be fixed by hand.
+  CanFixError : function(CurrentSub, PreviousSub, NextSub) {
+    return this.PlanFix(CurrentSub, PreviousSub, NextSub).ok;
   },
 
   // Fork: in a run of close scene changes (flashes, quick cuts), one fix
   // only got past one of them, and every Fix all moved the subtitle by one
   // more shot. Now the fix is repeated until nothing changes any more (at
   // most 10 times): the same result as Fix all clicked again and again.
+  // Fork (decision of 30/11/2026): the fix is tried on a copy first and
+  // applied only if it removes the error. Before, with two scene changes
+  // close together, the start went after the first one, the second one was
+  // still inside (error still there) and the line had lost its beginning
+  // (e.g. 1.25 s cut to 0.92 s, shown 333 ms after the voice). Now the
+  // subtitle is left as it is and the error list marks it MANUAL.
   FixError : function(CurrentSub, PreviousSub, NextSub) {
+    var plan = this.PlanFix(CurrentSub, PreviousSub, NextSub);
+    if (!plan.ok) {
+      return;
+    }
+    CurrentSub.Start = plan.cur.Start;
+    CurrentSub.Stop = plan.cur.Stop;
+    if (PreviousSub && plan.prev.Stop != PreviousSub.Stop) {
+      PreviousSub.Stop = plan.prev.Stop;
+    }
+  },
+
+  // The fix on copies of the subtitles: {ok: the error is gone, rest: the
+  // error left after it (another scene change, or the same one now at the
+  // other end), cur, prev: the new timings}.
+  PlanFix : function(CurrentSub, PreviousSub, NextSub) {
+    var cur = { Start : CurrentSub.Start, Stop : CurrentSub.Stop,
+      StrippedText : CurrentSub.StrippedText };
+    var prev = PreviousSub ? { Start : PreviousSub.Start,
+      Stop : PreviousSub.Stop, StrippedText : PreviousSub.StrippedText } : null;
     for (var i = 0; i < 10; i++) {
-      var start = CurrentSub.Start, stop = CurrentSub.Stop;
-      this.FixOnce(CurrentSub, PreviousSub, NextSub);
-      if (CurrentSub.Start == start && CurrentSub.Stop == stop) {
+      var start = cur.Start, stop = cur.Stop;
+      this.FixOnce(cur, prev, NextSub);
+      if (cur.Start == start && cur.Stop == stop) {
         break;
       }
     }
+    var moved = cur.Start != CurrentSub.Start || cur.Stop != CurrentSub.Stop;
+    var rest = moved ? this.CheckError(cur) : null;
+    return { ok : moved && !rest, rest : rest, cur : cur, prev : prev };
   },
 
   FixOnce : function(CurrentSub, PreviousSub, NextSub) {

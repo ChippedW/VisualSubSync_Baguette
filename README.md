@@ -9,11 +9,11 @@ Each line of the original version (VO) is shown next to the subtitle you are tra
 ## What it can do
 
 - **Translation**: the original version (VO) is shown next to each subtitle, and "Translate" builds a new file from the VO's timings for you to translate. A **translation memory** keeps your terminology, acronyms, names, places and past translations, per series. The VO's hearing-impaired descriptions can be removed in one go.
-- **AI help**, in a panel next to the subtitle list: translate, shorten, proofread or explain a subtitle with your own **Claude** or **ChatGPT** subscription, a **local AI** running on your PC (Ollama, LM Studio...) or an API key. The AI follows the rules of your preset and can first read the whole episode to learn the story, the characters and who says tu or vous to whom. Answers are proposals: nothing changes until you apply one.
+- **AI help**, in the AI panel, next to the subtitles or in its own window, with your own **Claude** or **ChatGPT** subscription, a **local AI** running on your PC (Ollama, LM Studio...) or an API key: one **Translate / check** tab to translate, shorten, proofread, check the names and terms, tu / vous and the wordplay, on one subtitle (several proposals to choose from), a selection or the whole episode. The AI follows the rules of your preset and can first read the whole episode to learn the story, the characters and who says tu or vous to whom; the VO with its SDH tells it who speaks. Answers are proposals: nothing changes until you apply one. The History gives the tokens of each request.
 - **Timing to the sound**: the sound of the video is drawn as a curve (the waveform). You create a subtitle by selecting the speech, move its start and end with the mouse or the keyboard, play the selection, and the scene changes show as lines on the curve. The video plays in sync, in its own window or locked next to the subtitle list.
 - **Scene changes**: detected from the whole video (with ffmpeg, or to the frame with flashes and light changes left out), and **Find scene change in selection** looks for one missing inside a subtitle. Starts and ends snap to them, and the checks know which subtitles cross a shot change.
 - **Speech recognition** (CrispASR): text and timings from the audio when there is no VO.
-- **Quality checks and fixes**: more than twenty checks (reading speed, characters per second, line length, minimum and maximum duration, overlaps and minimum gap, scene changes, French typography and style, tu / vous...), each with a fix. Fix all corrects a whole file in one go.
+- **Quality checks and fixes**: more than twenty checks (reading speed, characters per second, line length, minimum and maximum duration, overlaps and minimum gap, scene changes, French typography and style, tu / vous...), most with a fix. Fix all corrects a whole file in one go, and the error list says for each error whether Fix all corrects it (**AUTO**) or leaves it to you (**MANUAL**).
 - **Presets** for the norms you work with: the SW presets (UK / US, English / French), an ITASA preset (Italian) and a Greek preset are built in, and you can make your own in the preset manager.
 - **Text tools**: spell check (also as you type), find and replace, typography for each language, styles, karaoke, split and merge.
 - **Formats**: works on SRT, SSA / ASS and WebVTT files. Save As writes SRT, SSA, ASS, WebVTT, Netflix Timed Text (DFXP), YouTube (SBV), CUE, CSV or plain text. The audio can be exported to WAV.
@@ -86,13 +86,14 @@ Tested before the release:
   - They are your own settings: a preset can override them while it is active.
   - To change them later: the "Spirit / VSS 2 / Enhanced..." button in Preferences.
 - **Clean the SDH of the VO**: removes sound descriptions, speaker names, song lyrics and hearing-impaired dashes, and keeps a copy of the original.
-- **AI with your own subscription**, in a panel next to the subtitle list:
-  - the **AI** menu shows the panel (on the right of the list, resizable) and opens the AI settings;
+- **AI with your own subscription**, in the AI panel:
+  - **off by default**: nothing happens until you tick *Enable AI* and the AI to use in Preferences → AI (Claude, ChatGPT, API keys, server, each on its own). VSS never starts the program of an AI that is not ticked, not even to check the account;
+  - the **AI** menu shows the panel, in its own window or anchored on the right of the main window, and opens the AI settings. The panel has 3 tabs: *Translate / check*, *Context* (the context sheet, with where its file is) and *History* (the requests since VSS was started, with their tokens); at its top, the state of the context sheet and of the VO SDH (*Load...*, or *From the video*); in its own window, the context sheet and the History can also be shown beside the tabs; the status bar says where the AI is ("AI: off", "AI: Claude ready", "AI: checking 41-80 of 885...");
   - use your **Claude** subscription (through Claude Code) or your **ChatGPT** subscription (through Codex), at no extra cost. You sign in and choose the model and the effort in Preferences → AI;
   - or use any **OpenAI-compatible server** (Ollama, LM Studio, OpenRouter...);
   - VSS 2's API keys (Claude, ChatGPT, Gemini) are still there, and now do all of this too. An API key is paid separately, per use, and is not included in the Claude or ChatGPT subscriptions;
   - VSS 2's **AI website** tab (a general chat that does not see the project) is off by default (Preferences → AI);
-  - 4 tasks on the selected subtitle: translate, shorten, proofread, explain the problems. You can add an instruction about it ("shorter", "he says vous to her"). There is no general chat: the AI only works on the subtitles;
+  - the Translate / check tab: 6 lines to tick (translate the VO, shorten, proofread, names and terms, tu / vous, wordplay), on one subtitle (several proposals), the selection or the whole episode, with an optional instruction ("more familiar", "he says vous to her"). tu / vous works on the whole episode with the VO SDH. VSS asks before a request with no context sheet, and before a request that sends the whole episode (it uses a lot of tokens). There is no general chat: the AI only works on the subtitles;
   - **Get context** writes a context sheet for what you are translating:
     - the AI works out what it is, from the file names and the dialogue, or from what you tell it;
     - it reads the whole VO, the original VO with its speaker names, and the translation so far, and it searches the web;
@@ -140,7 +141,7 @@ Tested before the release:
 #### Spirit's checks and tools
 
 - **SW presets**: the same values, each now with its language. Filter inside now flags errors from the same reading speed as the Speed check.
-- **Filter inside fix**: it no longer delays a start by more than the preset's scene change filter (500 ms in the US presets, 480 ms in the UK ones). Otherwise it moves the start earlier, by up to 200 ms.
+- **Filter inside fix**: it no longer delays a start by more than the preset's scene change filter (500 ms in the US presets, 480 ms in the UK ones). Otherwise it moves the start earlier, by up to 200 ms. Since 0.9.2 the fix is applied only when it removes the error (two scene changes close together: left as it is and marked MANUAL).
   - On a test video, this removed the 7 starts that came more than half a second after the line was spoken.
   - Setting `ParamLimitStartDelay` to 0 gives back Spirit's fix.
 - **Duration check**: VSS 2's version, with Spirit's detection level and tolerance added. The SW presets use Spirit's level.

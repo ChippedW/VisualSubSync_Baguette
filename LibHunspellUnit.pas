@@ -96,6 +96,7 @@ type
     FDictListPath : WideString;
     FInitCC : TCriticalSection;
     FCurrentDictName : WideString;
+    FCurrentDictVersion : WideString; // Fork: read from the .aff header, '' = none
     FThesaurusDict : Boolean;
     FCurrentThesaurusDictName : WideString;
     FThesaurusDbWord : TClientDataSet;
@@ -130,6 +131,9 @@ type
     function GetDictIdx(Name : WideString) : Integer; overload;
 
     function GetCurrentDictName : WideString;
+    // Fork: the version written in the dictionary's .aff file ("7.7"), '' = none.
+    function GetCurrentDictVersion : WideString;
+    function GetDictVersion(Index : Integer) : WideString;
 
     procedure Ignore(Word : WideString);
     procedure LoadPersonalDict(Filename : WideString);
@@ -157,6 +161,9 @@ function ContainDigit(Text : WideString) : Boolean;
 function IsUpperCase(Text : WideString) : Boolean;
 function GetWordAt(CursorIndex : Integer; Text : WideString; var WordInfo : TWordInfo) : Boolean; overload;
 function GetWordAt(RichEdit : TTntRichEdit; X,Y : Integer; var WordInfo : TWordInfo) : Boolean; overload;
+// Fork: the version a dictionary's .aff file gives in its first comment
+// lines ("# ... v7.7", "# Version 4.2", "# R 2.29, 2015-10-01"), '' if none.
+function ReadDictVersion(const AffFile : WideString) : WideString;
 
 // -----------------------------------------------------------------------------
 
@@ -469,6 +476,7 @@ begin
       FDictEncoding := GetAffFileEncoding(DictAff);
       FDictCodePage := GetDicoCodePage(FDictEncoding);
       FCurrentDictName := WideExtractFileName(DictDic);
+      FCurrentDictVersion := ReadDictVersion(DictAff);
       FCurrentThesaurusDictName := 'th_'+AnsiReplaceStr(FCurrentDictName, WideExtractFileExt(FCurrentDictName), '')+'_v2';
       if (FileExists(WideExtractFileDir(DictDic)+'\'+FCurrentThesaurusDictName+'.dat') = True) AND
          (FileExists(WideExtractFileDir(DictDic)+'\'+FCurrentThesaurusDictName+'.idx') = True) then
@@ -612,6 +620,7 @@ begin
       Hunspell_destroy(FHunspell);
       FHunspell := 0;
       FCurrentDictName := '';
+      FCurrentDictVersion := '';
     end;
   finally
     FInitCC.Release;
@@ -766,9 +775,130 @@ begin
   Result := FDictList.IndexOf(Name);
 end;
 
+// Fork: see the declaration.
+function ReadDictVersion(const AffFile : WideString) : WideString;
+var
+  FS : TFileStream;
+  Buf : AnsiString;
+  N, i, Pass, P : Integer;
+  Lines : TStringList;
+  S, L, V : string;
+
+  // From P: a number such as 7.7 or 1.1.0 (letters and '+' too if AllowLetters).
+  function TakeVer(const T : string; P : Integer; AllowLetters : Boolean) : string;
+  begin
+    Result := '';
+    if (P > Length(T)) or not CharInSet(T[P], ['0'..'9']) then
+      Exit;
+    while (P <= Length(T)) and (CharInSet(T[P], ['0'..'9', '.']) or
+      (AllowLetters and CharInSet(T[P], ['A'..'Z', 'a'..'z', '+', '-']))) do
+    begin
+      Result := Result + T[P];
+      Inc(P);
+    end;
+    while (Result <> '') and (Result[Length(Result)] = '.') do
+      Delete(Result, Length(Result), 1);
+  end;
+
+  function IsDate(const T : string; P : Integer) : Boolean;
+  var k : Integer;
+  begin
+    Result := P + 9 <= Length(T);
+    if Result then
+      for k := 0 to 9 do
+        if k in [4, 7] then
+          Result := Result and (T[P + k] = '-')
+        else
+          Result := Result and CharInSet(T[P + k], ['0'..'9']);
+  end;
+
+begin
+  Result := '';
+  if not FileExists(AffFile) then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    try
+      FS := TFileStream.Create(AffFile, fmOpenRead or fmShareDenyNone);
+      try
+        N := FS.Size;
+        if N > 8192 then
+          N := 8192;
+        SetLength(Buf, N);
+        if N > 0 then
+          FS.ReadBuffer(Buf[1], N);
+      finally
+        FS.Free;
+      end;
+    except
+      Exit;
+    end;
+    // Only ASCII digits and words are looked for: the code page does not matter.
+    Lines.Text := string(Buf);
+    // 1: "# Version 4.2", "# version: 1.1.0"; 2: "... v7.7"; 3: "# R 2.29, 2015-10-01".
+    for Pass := 1 to 3 do
+      for i := 0 to Lines.Count - 1 do
+      begin
+        if i >= 80 then
+          Break;
+        S := Trim(Lines[i]);
+        if (S = '') or (S[1] <> '#') then
+          Continue;
+        S := Trim(Copy(S, 2, MaxInt));
+        L := LowerCase(S);
+        V := '';
+        case Pass of
+          1 :
+            if Copy(L, 1, 7) = 'version' then
+            begin
+              P := 8;
+              while (P <= Length(S)) and CharInSet(S[P], [' ', ':', '=', #9]) do
+                Inc(P);
+              V := TakeVer(S, P, True);
+            end;
+          2 :
+            for P := 1 to Length(L) - 1 do
+              if (L[P] = 'v') and ((P = 1) or CharInSet(L[P - 1], [' ', #9])) and
+                CharInSet(L[P + 1], ['0'..'9']) then
+              begin
+                V := TakeVer(S, P + 1, False);
+                if Pos('.', V) > 0 then
+                  Break;
+                V := '';
+              end;
+          3 :
+            if (Copy(L, 1, 2) = 'r ') then
+            begin
+              V := TakeVer(S, 3, False);
+              P := 3 + Length(V);
+              if (V <> '') and (Copy(S, P, 2) = ', ') and IsDate(S, P + 2) then
+                V := V + ' (' + Copy(S, P + 2, 10) + ')';
+            end;
+        end;
+        if V <> '' then
+          Exit(V);
+      end;
+  finally
+    Lines.Free;
+  end;
+end;
+
 function THunspellChecker.GetCurrentDictName : WideString;
 begin
   Result := FCurrentDictName;
+end;
+
+function THunspellChecker.GetCurrentDictVersion : WideString;
+begin
+  Result := FCurrentDictVersion;
+end;
+
+function THunspellChecker.GetDictVersion(Index : Integer) : WideString;
+begin
+  if (Index >= 0) and (Index < FDictList.Count) then
+    Result := ReadDictVersion(FDictListPath + WideChangeFileExt(FDictList.Strings[Index], '.aff'))
+  else
+    Result := '';
 end;
 
 procedure THunspellChecker.Ignore(Word : WideString);

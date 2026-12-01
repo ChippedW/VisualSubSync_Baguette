@@ -295,6 +295,7 @@ end;
 procedure TSpellCheckForm.bttAddClick(Sender: TObject);
 begin
   MainForm.GetSpellChecker.Add(CurrentWord);
+  MainForm.SavePersonalDictNow; // fork: saved at once, as with the right-click menu
   NextError;
 end;
 

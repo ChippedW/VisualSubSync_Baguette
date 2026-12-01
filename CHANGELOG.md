@@ -1,8 +1,81 @@
 # Changelog
 
-Every version of VisualSubSync_Baguette, newest first. Each version lists its changes in these groups: **New features**, **Improvements** (something that was there works better), **Bug fixes**, **Removed** and **Known issues**. The full detail, setting by setting and with how each change was tested, is in [CHANGES.md](CHANGES.md).
+Every version of VisualSubSync_Baguette, newest first. Each version lists its changes by subject (such as **AI** or **Checks**) or as **New features** and **Improvements** (something that was there works better), then **Bug fixes**, **Removed** and **Known issues**. The full detail, setting by setting and with how each change was tested, is in [CHANGES.md](CHANGES.md).
 
 Version française : [CHANGELOG_FR.md](CHANGELOG_FR.md).
+
+## [0.9.2 beta] - 2026-12-01
+
+To update: run the new installer over 0.9.1 (your settings are kept), or copy the content of the new portable zip over your folder.
+
+### AI
+
+- **The AI is off by default, and each AI is turned on on its own.**
+  - Preferences → AI → *Use of AI*: *Enable AI*, then one box per AI (Claude, ChatGPT, API keys, server).
+  - As long as an AI is not ticked, VSS never starts it and sends it nothing.
+  - **After the update, the AI is off**: your settings are kept, one click turns it back on.
+  - At the bottom right, the status bar says where the AI is ("AI: off", "AI: Claude ready", "AI: checking 41-80 of 885..."); a click opens the AI panel.
+
+- **One AI panel, with 3 tabs: Translate / check, Context and History.**
+  - In its own window by default, or anchored to the right of the main window (*Anchor right* / *Float*).
+  - At its top: the context sheet (green when ready, orange when not) and the VO SDH.
+  - In its own window, Context and History can be shown beside the tabs instead (*Context beside*, *History beside*).
+
+- **Translate / check: everything you ask the AI about the subtitles, in one place.**
+  - 6 lines to tick: *Translate the VO*, *Shorten*, *Proofread* (meaning, spelling, grammar), *Names and terms*, *tu / vous* and *Wordplay*.
+  - **On one subtitle**: several proposals to choose from. *Shorten* shortens it even when it is within the norms, since you ask for it.
+  - **On several subtitles or the whole episode**: a list of proposals. Tick the ones to keep, then *Apply the ticked* (one Undo for all).
+  - An optional instruction goes with the request ("more familiar", "he says vous to her").
+  - Also from the right-click menu of the list: *Ask the AI about the selected subtitles*.
+  - Replaces the 4 tasks of the former panel; *Explain the problems* is gone.
+
+- **tu / vous: on the whole episode, with the VO SDH.**
+  - The VO SDH (with the names of the characters) tells the AI who speaks to whom; without it, VSS says what to do.
+  - The VO SDH is set at the top of the panel: *Load...* (VSS checks that it is the SDH of this episode, without the AI), *From the video* (VSS looks for it in the tracks of the video), or *Clean the SDH of the VO*, which keeps the original as the VO SDH.
+
+- **What it costs you: tokens and quota.**
+  - Each request gives its tokens, and the History gives the total since VSS was started.
+  - With Claude Code or Codex: the quota of your account at the start and at the end.
+  - With a Claude API key: an estimate of the price.
+  - Before a request that sends the whole episode, VSS warns that it uses a lot of tokens.
+  - Tip: ask for several subtitles at once rather than one request per subtitle (each request sends the norms, the sheet and the glossary again).
+
+- **The context sheet, easier to find.**
+  - Without a sheet, VSS offers to make it before the first request (once per project).
+  - The Context tab gives the path of the file (next to the project file, not always next to the video) and *Show in its folder*.
+
+- **History: every request to the AI since VSS was started**, with the time, the result, the model, the tokens and the quota. The proposals of an earlier request can be shown again to apply them.
+
+### Checks
+
+- **AUTO / MANUAL on each error**: you know before clicking whether *Fix all* fixes it (AUTO) or leaves it to you (MANUAL).
+- **Re-check after a fix** (File menu, or right-click on the error list): after *Fix all*, the list only shows what is left. Off by default.
+- **New look for the error list**, in the colours of each theme.
+- **Filter inside with two scene changes close together**: the subtitle is no longer damaged (before, it lost its start). It is left as it is and marked MANUAL.
+- **Timing VO and Sticky blank no longer contradict each other.**
+
+### Other
+
+- **Check for updates** (? → Check for updates, and at start): offers the download page of a new version. Nothing is downloaded by itself.
+- **Version of the dictionary** shown in File → Current settings and in Edit → Spell check.
+
+### Bug fixes
+
+#### From VSS 2
+
+- **Windows Snap Assist** did not offer VSS.
+- **A word added to the dictionary (Edit → Spell check → Add)** was lost if VSS crashed before being closed.
+- **Save configuration** showed an error when there was no personal dictionary.
+- **Changing the theme** marked the project as modified, and squashed the lines of the error list.
+
+#### In 0.9.1
+
+- **Presets → Browse...** with a preset from another folder: its dictionary was not loaded, and the preset was forgotten at the next start.
+- **Restore configuration** of a zip without a personal dictionary: an error was shown, yet the settings were replaced at the next start anyway.
+
+### Known issues
+
+The issues of 0.9.0 below are still there.
 
 ## [0.9.1 beta] - 2026-11-29
 

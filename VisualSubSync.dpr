@@ -72,6 +72,7 @@ uses
   PresetManagerUnit in 'PresetManagerUnit.pas',
   ParamHelpUnit in 'ParamHelpUnit.pas',
   AIAgentUnit in 'AIAgentUnit.pas',
+  AIChecksUnit in 'AIChecksUnit.pas',
   SceneCutUnit in 'SceneCutUnit.pas',
   CurrentSettingsFormUnit in 'CurrentSettingsFormUnit.pas',
   Vcl.Themes,
@@ -96,6 +97,13 @@ begin
   // EDIT : this is breaking UTF-8 support, we do the conversion using GetACP (see WC2MB and MC2WC in MiscUnit)
 
   Application.Title := 'VisualSubSync_Baguette';
+  // FIX: the main window was missing from Windows Snap Assist (the windows
+  // offered to fill the other half of the screen after snapping one), because
+  // it belonged to the hidden window of the application. With this, it is a
+  // window of its own on the taskbar, as Windows expects; the other windows
+  // of VSS belong to it and stay above it.
+  Application.MainFormOnTaskbar := True;
+  StartupDialogsOnTaskbar(True);
   TntCompatUnit.RegisterTntCompatClasses;
   Application.CreateForm(TMainForm, MainForm);
   Application.CreateForm(TProjectForm, ProjectForm);
@@ -111,5 +119,6 @@ begin
   Application.ProcessMessages;
   MainForm.ProcessParams;
   MainForm.LoadAfterParamsSettings;
+  StartupDialogsOnTaskbar(False);
   Application.Run;
 end.

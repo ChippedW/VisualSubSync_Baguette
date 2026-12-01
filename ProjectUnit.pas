@@ -47,6 +47,8 @@ type
     PeakFile : WideString;
     SubtitlesFile : WideString;
     SubtitlesVO : WideString;
+    // FEATURE (0.9.2): the VO SDH for the AI (AI panel)
+    SubtitlesVOSdh : WideString;
     WAVMode : TProjectWAVMode;
     IsUTF8 : Boolean;
     TextPipeSource : WideString;
@@ -387,6 +389,7 @@ begin
     WAVMode := TProjectWAVMode(ProjectFileIni.ReadInteger('VisualSubsync','WAVMode',1));
     SubtitlesFile := ProjectFileIni.ReadString('VisualSubsync','SubtitlesFile','');
     SubtitlesVO := ProjectFileIni.ReadString('VisualSubsync','SubtitlesVO','');
+    SubtitlesVOSdh := ProjectFileIni.ReadString('VisualSubsync','SubtitlesVOSdh','');
     TextPipeSource := ProjectFileIni.ReadString('VisualSubsync','TextPipeSource','');
     TextPipePosition := ProjectFileIni.ReadInteger('VisualSubsync','TextPipePosition',0);
 
@@ -422,6 +425,8 @@ begin
     PeakFile := WideResolveRelativePath(Filename, PeakFile);
     SubtitlesFile := WideResolveRelativePath(Filename, SubtitlesFile);
     SubtitlesVO := WideResolveRelativePath(Filename, SubtitlesVO);
+    if SubtitlesVOSdh <> '' then
+      SubtitlesVOSdh := WideResolveRelativePath(Filename, SubtitlesVOSdh);
     TextPipeSource := WideResolveRelativePath(Filename, TextPipeSource);
 end;
 

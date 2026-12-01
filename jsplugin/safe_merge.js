@@ -94,9 +94,7 @@ VSSPlugin = {
     return "";
   },
 
-  // Report only.
-  FixError : function(CurrentSub, PreviousSub, NextSub) {
-  },
+  // Report only: no FixError, so the error list marks its errors MANUAL.
 
   // "Regroupement": two one-line subtitles of the same person
   // that together form one or two whole sentences.
@@ -106,13 +104,17 @@ VSSPlugin = {
       return false;
     }
     var fa = this.Trim(a.plain), fb = this.Trim(b.plain);
-    if (!/^["«]?[A-ZÀ-Ý0-9]/.test(fa) ||
-        !/[^.][.?!]\W*$/.test(fb) || /(\.\.\.|…)$/.test(fb) ||
-        !(/[.?!]\W*$/.test(fa) || this.StartsLower(fb))) {
+    // The marks that end a sentence in the language of the subtitles
+    // (Greek: ";" is its question mark) and a capital of any alphabet.
+    var m = this.EndMarks();
+    var reEnd = new RegExp("[" + m + "]" + this.CLOSERS + "$");
+    if (!this.StartsUpper(fa) ||
+        !new RegExp("[^.][" + m + "]" + this.CLOSERS + "$").test(fb) || /(\.\.\.|…)$/.test(fb) ||
+        !(reEnd.test(fa) || this.StartsLower(fb))) {
       return false;
     }
     // Two sentences at most, not counting one-word sentences.
-    var parts = (fa + " " + fb).split(/[.?!…]+\s+/);
+    var parts = (fa + " " + fb).split(new RegExp("[" + m + "…]+\\s+"));
     var count = 0;
     for (var i = 0; i < parts.length; i++) {
       if (this.Trim(parts[i]).split(/\s+/).length >= 2) {
@@ -261,9 +263,32 @@ VSSPlugin = {
     return c != c.toUpperCase() && c == c.toLowerCase();
   },
 
+  // A capital letter (of any alphabet: Latin, Greek...) or a digit, after
+  // an opening quote.
+  StartsUpper : function(s) {
+    var c = s.replace(/^["«“„]+/, "").charAt(0);
+    return /[0-9]/.test(c) || (c != c.toLowerCase() && c == c.toUpperCase());
+  },
+
+  // What may follow the final mark: quotes, brackets, spaces (not \W,
+  // which in this JavaScript also matches every non-Latin letter).
+  CLOSERS : "[\\s\"»”’')\\]]*",
+
+  // The marks that end a sentence: Greek writes its question mark ";"
+  // (or U+037E); in the other languages ";" is inside a sentence.
+  EndMarks : function() {
+    var lang = "";
+    try {
+      lang = String(VSSCore.GetTargetLanguage()).replace(/^\s+|\s+$/g, "").toUpperCase();
+    } catch (e) {
+      lang = "";
+    }
+    return lang == "EL" ? ".?!;\u037E" : ".?!";
+  },
+
   EndsSentence : function(s) {
-    s = s.replace(/["»)\s]+$/, "");
-    return /[.?!]$/.test(s) && !/(\.\.\.|…)$/.test(s);
+    s = s.replace(/["»”’)\s]+$/, "");
+    return new RegExp("[" + this.EndMarks() + "]$").test(s) && !/(\.\.\.|…)$/.test(s);
   },
 
   // {\an8} and the like: subtitles at different positions are never merged.

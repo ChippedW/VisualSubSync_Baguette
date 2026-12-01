@@ -44,7 +44,7 @@ uses
   VirtualTrees.BaseAncestorVCL, VirtualTrees.BaseTree, VirtualTrees.AncestorVCL,
   Winapi.ActiveX, TMUnit, TMNomenclatureFormUnit, TMTerminologyFormUnit,
   TMCompletionHistoryFormUnit, TMImportConflictsFormUnit,
-  TMToponymsFormUnit, TMMemoryFormUnit;
+  TMToponymsFormUnit, TMMemoryFormUnit, AIAgentUnit, AIChecksUnit, System.Generics.Collections;
 
 type
   // -----
@@ -942,6 +942,7 @@ type
     pmiExtractPreciseSC : TTntMenuItem;
     MenuItemExtractPreciseSC : TTntMenuItem;
     MenuItemCurrentSettings : TTntMenuItem;
+    MenuItemRecheckAfterFix : TTntMenuItem; // Fork: File > Re-check after a fix
     pmiFindSCInSelection : TTntMenuItem;
     // Fork: Checks menu items created in code (see CreateChecksMenuItems).
     MenuItemChecksDetectSC : TTntMenuItem;
@@ -963,6 +964,67 @@ type
     FAIBusy : Boolean;
     FAIContextHint : string;
     FAIModelUsed : string;  // FEATURE: "claude-opus-5-5 (Claude Code)", '' = not known
+    // FEATURE: the quota of the account after the last answer ("5 h: 12 %,
+    // week: 33 %"), and before it when asked (Codex only can say it without
+    // using any); '' = not known.
+    FAIQuotaUsed, FAIQuotaBefore : string;
+    FAIQuotaBeforeWanted : Boolean;
+    FUpdateCheckRunning : Boolean;  // a "Check for updates" thread is running
+    FUpdateCheckLoud : Boolean;     // ... and its result is shown even when up to date
+    FAIChecks : TAIChecksRun;       // FEATURE: "AI checks", created on first use
+    // FEATURE (0.9.2): the tokens of the last answer (see RunAIRequest)
+    FAIUsageLast : TAIUsage;
+    // FEATURE (0.9.2): the projects for which "no context sheet yet" was
+    // already asked in this session
+    FAIContextAsked : TStringList;
+    // FEATURE (0.9.2): the VO SDH in the header of the AI panel; the file
+    // checked last (and its date), and what the check found
+    LabelAISdhState : TLabel;
+    ButtonAISdhLoad, ButtonAISdhExtract : TTntButton;
+    FAISdhCheckedFile : WideString;
+    FAISdhCheckedTime : TDateTime;
+    FAISdhValid : Boolean;
+    FAISdhReport : WideString;
+    FAISdhExtracting : Boolean;
+    FAISdhExtractMsg : WideString;   // what "From the video" found last
+    // FEATURE (0.9.2): where the context sheet is (Context tab)
+    LabelAIContextPath : TLabel;
+    ButtonAIContextFolder : TTntButton;
+    // FEATURE (0.9.2): for the test bench: 0 = ask; 1 = the questions before
+    // a request are answered "go on" (no context sheet: go on without)
+    AIConfirmAuto : Integer;
+    // FEATURE: the AI panel (see CreateAISidePanel)
+    PanelMainContent : TPanel;
+    PanelAIHeader : TPanel;
+    PageControlAI : TPageControl;
+    TabAISubtitle, TabAIChecks, TabAIContext, TabAIHistory : TTabSheet;
+    LabelAIContextState : TLabel;
+    MemoAIContext : TTntRichEdit;
+    ButtonAIDock : TTntButton;
+    MenuItemAIDock : TTntMenuItem;
+    StatusBarPanelAI : TPanel;
+    // FEATURE (0.9.2): AI off by default, each AI enabled on its own (see
+    // ApplyAIEnabled).
+    MenuItemAISettings : TTntMenuItem;
+    MenuItemAIAskPopup : TTntMenuItem;
+    FAIStatusBusy : WideString;      // what the AI is doing, '' = nothing
+    FAIAccountGen : Integer;         // the last account check started
+    // 0 Claude Code, 1 Codex: -1 checking, 0 not signed in, 1 signed in,
+    // 2 not installed, 3 not enabled
+    FAIAccountState : array[0..1] of Integer;
+    FAIAccountText : array[0..1] of string;
+    FAIFloatForm : TForm;
+    // FEATURE (0.9.2): in the panel's own window, Context and History beside
+    // the tabs (see ApplyAIBeside).
+    CheckBoxAIBesideContext, CheckBoxAIBesideHistory : TCheckBox;
+    PanelAIBesideContext, PanelAIBesideHistory : TPanel;
+    PanelAIBesideContextBody, PanelAIBesideHistoryBody : TPanel;
+    SplitterAIBesideContext, SplitterAIBesideHistory : TSplitter;
+    FAIBesideApplying : Boolean;
+    FAIBesideNoGrow : Boolean;       // at the start: the saved window size has them
+    FAIFloatPending : Boolean;       // shown with the main window, at the start
+    FAIContextRunning : Boolean;     // "Get context" is running
+    FAIChecksEntry : TAIHistoryEntry; // the History entry of the proposals shown in Checks
     // FEATURE: "No VO (sign/caption)" - created in code (no .dfm change),
     // see CreateNoVOMenuItems.
     pmiMemoSubtitleVONoVO : TTntMenuItem;
@@ -1099,6 +1161,9 @@ type
     // the user's edit back to whichever one is actually on screen, not
     // blindly assume it's always the grid's FocusedNode.
     FVOMemoNodeData : PTreeData;
+    // The text VSS itself last put in the VO field (or the user last typed):
+    // a change event with this same text is not the user typing.
+    FVOMemoKnownText : WideString;
 
     WavDisplayerCursorPos : Integer;
 
@@ -1434,6 +1499,8 @@ type
     // one row per setting in use, "Group<TAB>Setting<TAB>Value<TAB>Origin".
     procedure GetCurrentSettings(Rows : TStrings);
     procedure ActionCurrentSettingsClick(Sender : TObject);
+    procedure MenuItemRecheckAfterFixClick(Sender : TObject);
+    procedure AfterFixRecheck(const FixMsg, DoneMsg : WideString);
 
     // FEATURE: "Lock video window with columns" (public, because the
     // detached video window's right-click menu uses it too).
@@ -1444,6 +1511,7 @@ type
     procedure SelectNode(Node : PVirtualNode);
     procedure SelectNodeFromTimestamps(Start, Stop : Integer);
     procedure SelectNodeAtIndex(Index : Integer);
+    procedure SavePersonalDictNow;
     procedure StartStopServer(Stop : Boolean = False);
     procedure SaveSettings;
     procedure LoadSettings;
@@ -1465,7 +1533,16 @@ type
     procedure ButtonAIApplyClick(Sender : TObject);
     procedure AskAIAgent;
     procedure CreateAISidePanel;
+    function CreateAIBesidePane(const ACaption : string; out Body : TPanel; out Split : TSplitter) : TPanel;
+    procedure ApplyAIBeside(Grow : Boolean);
+    procedure CheckBoxAIBesideClick(Sender : TObject);
+    procedure SplitterAIBesideMoved(Sender : TObject);
     procedure ApplyAISettings;
+    procedure ApplyAIEnabled;
+    procedure StartAIAccountCheck;
+    procedure UpdateAIStatusBar;
+    function AIProviderAllowed(Index : Integer) : Boolean;
+    function AIMenuEnabledText : string;
     procedure ApplyAIWebsiteTab;
     procedure SetAIPanelVisible(Show : Boolean);
     procedure MenuItemAIShowPanelClick(Sender : TObject);
@@ -1474,15 +1551,61 @@ type
     procedure SplitterAISideMoved(Sender : TObject);
     procedure ComboBoxChatAPIProviderChangeAI(Sender : TObject);
     procedure EditAIInstructionKeyPress(Sender : TObject; var Key : Char);
+    // FEATURE: the AI panel (tabs, anchored or floating, history, status bar)
+    function MainContentWidth : Integer;
+    function AIPanelShowing : Boolean;
+    procedure SetAIPanelDocked(Docked : Boolean);
+    procedure UpdateAIDockControls;
+    procedure ButtonAIDockClick(Sender : TObject);
+    procedure MenuItemAIDockClick(Sender : TObject);
+    procedure AIFloatFormClose(Sender : TObject; var Action : TCloseAction);
+    procedure AIFloatFormActivate(Sender : TObject);
+    procedure ShowAIPanelTab(Tab : TTabSheet);
+    procedure ShowAIPanelTabIndex(Index : Integer);
+    procedure PageControlAIChange(Sender : TObject);
+    procedure MenuItemAIHistoryClick(Sender : TObject);
+    procedure SetAIStatusBar(const S : WideString);
+    procedure StatusBarPanelAIClick(Sender : TObject);
+    procedure UpdateAIContextState;
+    procedure AddAIHistory(Kind : TAIHistoryKind; StartTime : TDateTime; StartTick : UInt64;
+      const Title, Outcome, Detail : WideString);
+    function AIPanelState : string;
+    procedure AIChecksPrepare;
+    procedure AIChecksArchive;
+    function AIChecksRestore(Entry : TAIHistoryEntry) : string;
+    function AIQuotaSpan(const A, B : string) : WideString;
     function AIContextFile : WideString;
     function AIReadContext : WideString;
     function AIAllSubtitles(VO : Boolean) : WideString;
     function AIModelLine : WideString;
     procedure RunAIRequest(const SystemPrompt, Prompt : WideString; AllowWeb : Boolean;
-      TimeoutMs : Cardinal; const OnDone : TAIDoneProc);
+      TimeoutMs : Cardinal; const OnDone : TAIDoneProc; const Busy : WideString = '');
     procedure ButtonAIGetContextClick(Sender : TObject);
+    // FEATURE: "AI checks" (AIChecksUnit.pas).
+    procedure AIAddNorms(Lines : TStringList);
+    function AIReadGlossary : WideString;
+    procedure MenuItemAIChecksClick(Sender : TObject);
+    function StartAIChecks(Kinds : TAICheckKinds; OnlySelected : Boolean) : string;
+    procedure StopAIChecks;
+    function BuildAIChecksPrompt(Run : TAIChecksRun) : WideString;
+    procedure AIChecksNextBatch;
+    function AIChecksRunInfo : WideString;
+    function ApplyAIChecks(Issues : TList<TAICheckIssue>) : string;
+    function AIChecksState : string;
     procedure ButtonAIContextOpenClick(Sender : TObject);
     function AISdhVOFile : WideString;
+    // FEATURE (0.9.2): the VO SDH of the AI panel (load, check, extract)
+    procedure UpdateAISdhState;
+    function AISdhCheck(const F : WideString; out Report : WideString; out Score : Double) : Boolean;
+    function AISdhValid : Boolean;
+    procedure SetAISdhFile(const F : WideString);
+    procedure ButtonAISdhLoadClick(Sender : TObject);
+    procedure ButtonAISdhExtractClick(Sender : TObject);
+    procedure AISdhExtractDone(const ProjectFile, Listing : string; const Tracks : TArray<string>;
+      const OutDir : string);
+    procedure ButtonAIContextFolderClick(Sender : TObject);
+    function AIAskButtons(const Title, Msg : WideString; const Captions : array of string) : Integer;
+    function StartAITranslate(Index : Integer) : string;
     function AISdhVOText(Start, Stop : Integer) : WideString;
     procedure ActionCleanSdhVOClick(Sender : TObject);
     // FEATURE: "No VO" override for on-screen signs/captions that have no
@@ -1610,6 +1733,7 @@ type
     function GetSubIcon(Index : Integer) : Integer;
     procedure CheckResynchToolMenu;
     procedure CheckUpdates(Silent:Boolean);
+    procedure ReportUpdateCheck(const Tag, Err : string; Silent : Boolean);
     function GetUTF8Default : boolean;
 
     procedure ConvertSubToNetFlixFormat(Filename, NewFileName : WideString);
@@ -1722,6 +1846,10 @@ function LangLineNote(const Lang : WideString; MaxPerLine : Integer) : WideStrin
 // on the very next startup, while nothing has them open yet.
 function GetPendingRestoreFolder : WideString;
 procedure ApplyPendingRestoreIfAny;
+// Fork: while VSS starts (main window not shown yet), its message boxes and
+// the First start window get a taskbar button of their own. Called from the
+// .dpr: True before the main window is made, False before it is shown.
+procedure StartupDialogsOnTaskbar(Enable : Boolean);
 
 implementation
 
@@ -1736,7 +1864,7 @@ uses Math, StrUtils, FindFormUnit, AboutFormUnit,
   SubtitleTimingFormUnit, System.Zip, mshtml, ClipBrd, uLkJSON, WinINet,
   Registry, SourceFileOperationCancel,
   CrispASRUnit, CrispASRTranslateFormUnit, CrispASRSettingsFormUnit,
-  SdhCleanUnit, PresetManagerUnit, AIAgentUnit, System.IOUtils, DebugLogUnit,
+  SdhCleanUnit, PresetManagerUnit, System.IOUtils, DebugLogUnit,
   CurrentSettingsFormUnit;
 
 {$R *.dfm}
@@ -1748,6 +1876,28 @@ uses Math, StrUtils, FindFormUnit, AboutFormUnit,
 // in this unit, for the full explanation.
 const
   SSA_BOX_LINE_EFFECT_MARKER = 'VSSAutoBox';
+
+//==============================================================================
+// FIX: once the user has agreed to close VSS (the project and the settings
+// are saved by then), an error that comes up while VSS shuts down only goes
+// in the debug log, without an error window. Something in the process
+// (an embedded browser, a video decoder) could still get a Windows message
+// after its DLL was unloaded: "Access violation ... Execution of address
+// ..." then came up several times in a row while closing, with nothing to
+// do about it and nothing lost.
+type
+  TClosingErrorGuard = class
+  public
+    class procedure AppException(Sender : TObject; E : Exception);
+  end;
+
+var
+  GVSSClosing : Boolean = False;
+
+class procedure TClosingErrorGuard.AppException(Sender : TObject; E : Exception);
+begin
+  DiagLogException(E, ExceptAddr);
+end;
 
 //==============================================================================
 // FEATURE: "Lock video window with columns" - the panel that shows the video
@@ -2154,6 +2304,9 @@ begin
     MenuItem.RadioItem := True;
     MenuItem.AutoCheck := True;
     MenuItem.Caption := FSpellChecker.GetDict(i);
+    // Fork: the version written in the dictionary file (the item is found by its Tag).
+    if FSpellChecker.GetDictVersion(i) <> '' then
+      MenuItem.Caption := MenuItem.Caption + '  (version ' + FSpellChecker.GetDictVersion(i) + ')';
     MenuItem.Tag := i;
     MenuItem.OnClick := OnSpellcheckLanguageMenuItemClick;
     SubMenuItemSpellcheck.Insert(
@@ -2225,9 +2378,14 @@ begin
     FDiagHeapTimer.Enabled := False;
   Application.OnActionExecute := FDiagPrevActionExecute;
   Screen.OnActiveFormChange := FDiagPrevActiveFormChange;
-  Application.OnException := FDiagPrevOnException;
+  // Not back to the previous handler: an error while VSS shuts down is only
+  // logged (see TClosingErrorGuard); this handler does not need MainForm.
+  GVSSClosing := True;
+  Application.OnException := TClosingErrorGuard.AppException;
   DiagLog('FormDestroy (normal exit)');
   FreeAndNil(FDelayIconOriginal);
+  AIChecksSetIssues(nil);
+  FreeAndNil(FAIChecks);
   if Assigned(FSpellChecker) then
   begin
     {$IFNDEF enhanced}
@@ -2566,6 +2724,51 @@ end;
 
 //------------------------------------------------------------------------------
 
+// FIX: with the main window on the taskbar (MainFormOnTaskbar, for Snap
+// Assist), a window shown before it belongs to it while it is still hidden,
+// so it had no taskbar button: the First start window, or a message of a
+// project opened from the Explorer, could no longer be found once another
+// window was in front. Before, the hidden window of the application had the
+// button. Only while VSS starts, and only for these dialog windows: the
+// windows of VSS made at that time and shown later keep no button of their
+// own.
+var
+  StartupCBTHook : HHOOK = 0;
+
+function StartupCBTProc(Code : Integer; WP : WPARAM; LP : LPARAM) : LRESULT; stdcall;
+var Owner : HWND;
+    ClassName : array[0..63] of Char;
+    MainShown : Boolean;
+begin
+  if Code = HCBT_CREATEWND then
+  begin
+    MainShown := Assigned(MainForm) and MainForm.HandleAllocated and IsWindowVisible(MainForm.Handle);
+    Owner := PCBTCreateWnd(LP)^.lpcs^.hwndParent;
+    if (not MainShown) and (Owner <> 0) and
+      ((PCBTCreateWnd(LP)^.lpcs^.style and WS_CHILD) = 0) and
+      ((Owner = Application.Handle) or (Assigned(MainForm) and MainForm.HandleAllocated and
+        (Owner = MainForm.Handle))) and
+      (GetClassName(HWND(WP), ClassName, Length(ClassName)) > 0) and
+      ((StrComp(ClassName, '#32770') = 0) or (StrComp(ClassName, 'TMessageForm') = 0) or
+       (StrComp(ClassName, 'THabitForm') = 0)) then
+      SetWindowLong(HWND(WP), GWL_EXSTYLE, GetWindowLong(HWND(WP), GWL_EXSTYLE) or WS_EX_APPWINDOW);
+  end;
+  Result := CallNextHookEx(StartupCBTHook, Code, WP, LP);
+end;
+
+procedure StartupDialogsOnTaskbar(Enable : Boolean);
+begin
+  if Enable and (StartupCBTHook = 0) then
+    StartupCBTHook := SetWindowsHookEx(WH_CBT, @StartupCBTProc, 0, GetCurrentThreadId)
+  else if (not Enable) and (StartupCBTHook <> 0) then
+  begin
+    UnhookWindowsHookEx(StartupCBTHook);
+    StartupCBTHook := 0;
+  end;
+end;
+
+//------------------------------------------------------------------------------
+
 function GetPendingRestoreFolder : WideString;
 begin
   // FIX (user data folder, 20/11/2026): inside the user data folder.
@@ -2648,6 +2851,8 @@ begin
     SaveFormPosition(IniFile, LogForm);
     SaveFormPosition(IniFile, FindForm);
     SaveFormPosition(IniFile, DiffSubsForm);
+    if Assigned(FAIFloatForm) then
+      SaveFormPosition(IniFile, FAIFloatForm);
     if PrefFormInitialized then
       SaveFormPosition(IniFile, PreferencesFormInstance);
     if Assigned(SilentZoneForm) then
@@ -2837,11 +3042,20 @@ begin
     MainForm.WindowState := wsMaximized;
   LoadFormPosition(IniFile,MainForm);
   LoadFormPosition(IniFile,ErrorReportForm);
+  // Fork (0.9.2): the error list is wider by default (560 instead of 321),
+  // so that a message and its MANUAL / AUTO badge fit. VSS saves the size of
+  // the window even when nobody changed it: the old default width is taken
+  // as "never changed" and replaced by the new one.
+  if Abs(IniFile.ReadInteger('Windows', 'ErrorReportForm_Width', 0) -
+    MulDiv(321, Screen.PixelsPerInch, 96)) <= 1 then
+    ErrorReportForm.Width := MulDiv(560, Screen.PixelsPerInch, 96);
   LoadFormPosition(IniFile,SuggestionForm);
   LoadFormPosition(IniFile,DetachedVideoForm);
   LoadFormPosition(IniFile,LogForm);
   LoadFormPosition(IniFile,FindForm);
   LoadFormPosition(IniFile,DiffSubsForm);
+  if Assigned(FAIFloatForm) then
+    LoadFormPosition(IniFile, FAIFloatForm);
 
   Show;
 
@@ -3150,6 +3364,7 @@ begin
 
   ApplyAutoBackupSettings;
   ApplyAISettings;
+  MenuItemRecheckAfterFix.Checked := ConfigObject.RecheckAfterFix;
 
   // Fork: tick the active preset remembered from the last session (the
   // menu is built in FormCreate, before the settings are read).
@@ -5352,6 +5567,7 @@ begin
     MemoSubtitleVO.Lines.EndUpdate;
     MemoSubtitleVO.Perform(EM_SETEVENTMASK, 0, eventMask);
     MemoSubtitleVO.Tag := 1;
+    FVOMemoKnownText := MemoSubtitleVO.Text;
     Exit;
   end;
 
@@ -5370,6 +5586,7 @@ begin
     MemoSubtitleVO.Tag := 0;
     MemoSubtitleVO.Text := EnhText;
     MemoSubtitleVO.Tag := 1;
+    FVOMemoKnownText := MemoSubtitleVO.Text;
     exit;
   end;
 
@@ -5469,6 +5686,7 @@ begin
   MemoSubtitleVO.Lines.EndUpdate;
   MemoSubtitleVO.Perform(EM_SETEVENTMASK, 0, eventMask);
   MemoSubtitleVO.Tag := 1;
+  FVOMemoKnownText := MemoSubtitleVO.Text;
 end;
 
 //------------------------------------------------------------------------------
@@ -5656,6 +5874,12 @@ begin
 
    NodeData := vtvSubsList.GetNodeData(vtvSubsList.FocusedNode);
 
+   // FIX (VSS 2): a change of theme (View > Theme) makes the text field
+   // again, which fires OnChange with the same text: the project was marked
+   // modified ("do you want to save?") although nothing had changed.
+   if MemoSubtitleText.Text = NodeData.Range.Text then
+     Exit;
+
    if (ConfigObject.AccentsAssistant And (CurrentProject.Dictionary = 'it_IT.dic') And MenuItemLiveSpellcheck.Checked And FSpellChecker.IsInitialized And not CurrentMemoSubtitleTextSelectionOn )  then
      begin
        if Assigned(vtvSubsList.GetPrevious(vtvSubsList.FocusedNode)) then
@@ -5762,6 +5986,13 @@ begin
   // the override onto the wrong subtitle.
   if Assigned(FVOMemoNodeData) and (MemoSubtitleVO.Tag = 1) then
   begin
+    // FIX (VSS 2): a change of theme (View > Theme) makes the VO field
+    // again, which fires this event with the same text: the VO shown became
+    // a manual VO of the subtitle (.override file) and the project was
+    // marked modified, although nothing had been typed.
+    if MemoSubtitleVO.Text = FVOMemoKnownText then
+      Exit;
+    FVOMemoKnownText := MemoSubtitleVO.Text;
     FVOMemoNodeData.Range.VOTextOverride := MemoSubtitleVO.Text;
     // New real text typed: it replaces whatever "No VO" was keeping aside.
     // (Typed spaces still mean "No VO", so the kept text stays.)
@@ -6259,6 +6490,14 @@ begin
   MenuItemCurrentSettings.OnClick := ActionCurrentSettingsClick;
   ParentItem := MenuItemLoadPresets.Parent;
   ParentItem.Insert(ParentItem.IndexOf(MenuItemLoadPresets) + 1, MenuItemCurrentSettings);
+  // FEATURE: File > Re-check after a fix (also in the menu of the error
+  // list): see AfterFixRecheck. Ticked from the settings in FinishLoadSettings.
+  MenuItemRecheckAfterFix := TTntMenuItem.Create(Self);
+  MenuItemRecheckAfterFix.Caption := 'Re-check after a fix';
+  MenuItemRecheckAfterFix.Hint := 'After Fix errors, Fix selected errors or a Fix all of the error ' +
+    'list, check the errors again: the list shows only the ones left.';
+  MenuItemRecheckAfterFix.OnClick := MenuItemRecheckAfterFixClick;
+  ParentItem.Insert(ParentItem.IndexOf(MenuItemCurrentSettings) + 1, MenuItemRecheckAfterFix);
 end;
 
 // Fork: "Clean the SDH of the VO..." (see SdhCleanUnit). Writes <VO>.nosdh.srt next to the VO (the original is kept)
@@ -6342,10 +6581,13 @@ begin
 
   if not SameText(CurrentProject.SubtitlesVO, OutName) then
   begin
+    // FEATURE (0.9.2): the original, with its SDH, is the VO SDH of the AI
+    CurrentProject.SubtitlesVOSdh := CurrentProject.SubtitlesVO;
     CurrentProject.SubtitlesVO := OutName;
     SaveProject(CurrentProject, True);
   end;
   LoadVO(CurrentProject.SubtitlesVO);
+  UpdateAISdhState;
 
   Msg := Format('%d subtitles in the VO, %d kept, %d removed, %d changed.',
     [Report.Total, Report.Kept, Report.Removed, Report.Changed]);
@@ -6356,6 +6598,9 @@ begin
   if Report.SecondSpeakerDashes > 0 then
     Msg := Msg + #13#10 + Format('%d dialogues got the dash of their first line.', [Report.SecondSpeakerDashes]);
   Msg := Msg + #13#10#13#10 + 'The VO is now:' + #13#10 + OutName;
+  if AISdhVOFile <> '' then
+    Msg := Msg + #13#10#13#10 + 'The original, with its SDH, is the VO SDH of the AI panel (it tells the AI ' +
+      'who speaks):' + #13#10 + AISdhVOFile;
   MessageBoxW(Handle, PWideChar(Msg), PWideChar(WideString('Clean the SDH of the VO')),
     MB_OK or MB_ICONINFORMATION);
 end;
@@ -6814,6 +7059,8 @@ end;
 procedure TMainForm.DiagAppException(Sender : TObject; E : Exception);
 begin
   DiagLogException(E, ExceptAddr);
+  if GVSSClosing then
+    Exit; // VSS is closing: logged only (see TClosingErrorGuard)
   if Assigned(FDiagPrevOnException) then
     FDiagPrevOnException(Sender, E)
   else
@@ -7375,6 +7622,9 @@ begin
   UpdateTMCompletionStatus; // 14/11/2026
 
   PageControlMain.ActivePage := TabSheetSub;
+  UpdateAIContextState;
+  if Assigned(TabAIChecks) and (PageControlAI.ActivePage = TabAIChecks) then
+    AIChecksPrepare;
 
 
 end;
@@ -7594,6 +7844,12 @@ begin
     WideMakeRelativePath(Project.Filename, Project.SubtitlesFile));
   ProjectFileIni.WriteString('VisualSubsync','SubtitlesVO',
     WideMakeRelativePath(Project.Filename, Project.SubtitlesVO));
+  // FEATURE (0.9.2): the VO SDH, for the AI (AI panel)
+  if Project.SubtitlesVOSdh <> '' then
+    ProjectFileIni.WriteString('VisualSubsync','SubtitlesVOSdh',
+      WideMakeRelativePath(Project.Filename, Project.SubtitlesVOSdh))
+  else
+    ProjectFileIni.DeleteKey('VisualSubsync','SubtitlesVOSdh');
 
   if Length(Trim(MemoTextPipe.Text)) > 0 then
   begin
@@ -9475,6 +9731,8 @@ begin
   begin
     SaveProjectStateSilently;
     SaveSettings;
+    // From here on, an error is only logged (see TClosingErrorGuard).
+    GVSSClosing := True;
   end;
 end;
 
@@ -9781,6 +10039,7 @@ begin
         MemoSubtitleVO.Tag := 0;
         MemoSubtitleVO.Text := '';
         MemoSubtitleVO.Tag := 1;
+        FVOMemoKnownText := MemoSubtitleVO.Text;
         FVOMemoNodeData := nil;
       end;
       OldAutoScrollIdx := Idx;
@@ -10028,6 +10287,9 @@ begin
     ConfigObject.WavColors := ConfigObject.WavColorsTemp;
     WAVDisplayer.UpdateColors;
   end;
+  // FEATURE (0.9.2): the AI switches as saved (Cancel: as before)
+  if Assigned(MenuItemAI) then
+    ApplyAIEnabled;
 end;
 
 //------------------------------------------------------------------------------
@@ -10110,6 +10372,7 @@ begin
   MemoSubtitleText.Tag := TmpTag;
   MemoSubtitleVO.Text := TmpTextVO;
   MemoSubtitleVO.Tag := 1;
+  FVOMemoKnownText := MemoSubtitleVO.Text;
 
   
   // Update line counter size so we have at least 3 digit
@@ -10162,6 +10425,35 @@ var EmptyArray : TIntegerDynArray;
 begin
   DiagLog('CloseProject');
   TimerAutoScrollSub.Enabled := False;
+  // FIX: the proposals of the AI checks stayed after the project was closed:
+  // another project showed them, on its own subtitles. A run still going on
+  // went on with the next batch on a list being emptied. Now the run stops
+  // (an answer still on its way is ignored) and the proposals are cleared.
+  // FEATURE: they stay in the History tab (shown again only on this project).
+  if Assigned(FAIChecks) then
+  begin
+    if FAIChecks.Running then
+    begin
+      FAIChecks.Running := False;
+      FAIChecks.LastStatus := Format('Stopped: the project was closed. %d proposals.', [FAIChecks.Issues.Count]) +
+        AIChecksRunInfo;
+      AIChecksArchive;
+      AIChecksProgress('Stopped: the project was closed.', False);
+    end
+    else
+    begin
+      AIChecksArchive;
+      AIChecksProgress('', False);
+    end;
+    FAIChecksEntry := nil;
+    SetAIStatusBar('');
+    FAIChecks.Running := False;
+    AIChecksSetIssues(nil);
+    FAIChecks.Issues.Clear;
+    FAIChecks.Queue.Clear;
+    FAIChecks.Position := 0;
+    AIChecksSetIssues(FAIChecks.Issues);
+  end;
   // FIX: remember the focused subtitle / waveform position before the
   // list is cleared - see SaveProjectStateSilently.
   SaveProjectStateSilently;
@@ -10188,6 +10480,7 @@ begin
     CurrentProject.PeakFile := '';
     CurrentProject.SubtitlesFile := '';
     CurrentProject.SubtitlesVO := '';
+    CurrentProject.SubtitlesVOSdh := '';
     // FIX: the closed project's preset stayed attached to the empty project.
     CurrentProject.Presets := '';
     // Fork: and its settings stayed in use: back to the app settings.
@@ -10208,6 +10501,7 @@ begin
   MemoSubtitleVO.Tag := 0;
   MemoSubtitleVO.Text := '';
   MemoSubtitleVO.Tag := 1;
+  FVOMemoKnownText := MemoSubtitleVO.Text;
   FVOMemoNodeData := nil;
 
   EnableControl(False);
@@ -10233,6 +10527,7 @@ begin
   ActionRedo.Enabled := False;
   ResynchToolForm.Clear;
   ComboBoxSilentZone.Items.Clear;
+  UpdateAIContextState;
 
 end;
 
@@ -10624,6 +10919,27 @@ begin
 end;
 
 //------------------------------------------------------------------------------
+
+// FIX: previously the personal dictionary was only written to disk in
+// FormDestroy, i.e. on a clean app close - any word added during a
+// session that ended in a crash or a forced close (Task Manager, power
+// loss, etc.) was silently lost, with no warning to the user. Saving
+// right after every addition (right-click > Add to dictionary, and the
+// Add button of the spell check window) means a word is safe the moment
+// it's added, regardless of how the session later ends. Wrapped in
+// try/except so a save hiccup (e.g. a locked file) can never crash the
+// app over something as minor as a dictionary addition.
+procedure TMainForm.SavePersonalDictNow;
+begin
+  try
+    {$IFNDEF enhanced}
+    FSpellChecker.SavePersonalDict(g_DictPath + 'perso.dic');
+    {$ELSE}
+    FSpellChecker.SavePersonalDict(WideIncludeTrailingBackslash(g_AppDataDictPath) + 'perso.dic');
+    {$ENDIF}
+  except
+  end;
+end;
 
 procedure TMainForm.FocusNodeAt(Index : Integer);
 var SubRange : TSubtitleRange;
@@ -11269,7 +11585,8 @@ begin
         if (ResultMsg <> '') then
         begin
           ErrorReportForm.AddError(SubRangeCurrent, JSColorToTColor(JPlugin.Color),
-            JPlugin.Msg, ResultMsg, JPlugin.Filename, JPlugin.Name);
+            JPlugin.Msg, ResultMsg, JPlugin.Filename, JPlugin.Name,
+            not JPlugin.CanFixThisError(SubRangeCurrent, SubRangePrevious, SubRangeNext));
         end;
         if JPlugin.FatalError then
           Break;
@@ -11290,6 +11607,9 @@ begin
     ErrorReportForm.PopupParent := Self;
     ErrorReportForm.Visible := True;
     Msg := Format('%d error(s) found', [ErrorReportForm.vtvErrorList.TotalCount]);
+    // Fork: how many Fix all will not change (MANUAL badge)
+    if ErrorReportForm.ManualCount > 0 then
+      Msg := Msg + Format(', %d MANUAL', [ErrorReportForm.ManualCount]);
   end
   else
     Msg := 'No error found';
@@ -11447,6 +11767,7 @@ begin
   begin
     FreeAndNil(UndoableMultiChangeTask);
   end;
+  AfterFixRecheck('Errors of the subtitle fixed.', 'Errors of the subtitle fixed.');
 end;
 
 //------------------------------------------------------------------------------
@@ -11516,6 +11837,7 @@ begin
     MemoSubtitleVO.Tag := 0;
     MemoSubtitleVO.Text := '';
     MemoSubtitleVO.Tag := 1;
+    FVOMemoKnownText := MemoSubtitleVO.Text;
     FVOMemoNodeData := nil;
   end;
 end;
@@ -11664,7 +11986,7 @@ var NodeData : PErrorTreeData;
     i, j : Integer;
     Start, ExecTime : Cardinal;
     FixedCount : Cardinal;
-    Msg : WideString;
+    Msg, Done : WideString;
     DeleteTask : TUndoableDeleteTask;
     Composite : TUndoableCompositeTask;
 begin
@@ -11785,9 +12107,56 @@ begin
   end;
 
   Msg := Format('%d error(s) fixed (in %d ms).', [FixedCount, ExecTime]);
+  Done := Format('Fixed in %d ms.', [ExecTime]);
   if Assigned(DeleteTask) then
+  begin
     Msg := Msg + Format(' %d subtitle(s) deleted.', [DeleteTask.Count]);
+    Done := Done + Format(' %d subtitle(s) deleted.', [DeleteTask.Count]);
+  end;
+  AfterFixRecheck(Msg, Done);
+end;
+
+//------------------------------------------------------------------------------
+
+procedure TMainForm.MenuItemRecheckAfterFixClick(Sender : TObject);
+begin
+  ConfigObject.RecheckAfterFix := not ConfigObject.RecheckAfterFix;
+  MenuItemRecheckAfterFix.Checked := ConfigObject.RecheckAfterFix;
+end;
+
+// FEATURE: "Re-check after a fix" (on by default). A fix never updated the
+// error list (VSS 2 already): the fixed errors stayed listed, and the status
+// bar only said how many were fixed. With the option, the errors are checked
+// again at once: the list shows the ones left, the status bar both counts
+// ("Fixed in 157 ms. 650 error(s) before, 144 left, 140 MANUAL.": the
+// number VSS 2 gave, "650 error(s) fixed", counted the fixes tried). The
+// list keeps its scroll position, and stays closed if it was. Also removes
+// the rows of the subtitles a fix deleted.
+procedure TMainForm.AfterFixRecheck(const FixMsg, DoneMsg : WideString);
+var WasVisible : Boolean;
+    TopY, Before : Integer;
+    Msg : WideString;
+begin
+  // (a list with no error: nothing to refresh, no check made)
+  if (not ConfigObject.RecheckAfterFix) or (not Assigned(CurrentProject)) or
+    (ErrorReportForm.vtvErrorList.TotalCount = 0) then
+  begin
+    ErrorReportForm.TntStatusBar1.Panels[0].Text := FixMsg;
+    Exit;
+  end;
+  WasVisible := ErrorReportForm.Visible;
+  TopY := ErrorReportForm.vtvErrorList.OffsetY;
+  Before := ErrorReportForm.vtvErrorList.TotalCount;
+  ActionCheckErrorsExecute(nil);
+  if not WasVisible then
+    ErrorReportForm.Visible := False;
+  ErrorReportForm.vtvErrorList.OffsetY := TopY;
+  Msg := Format('%d error(s) before, %d left', [Before, ErrorReportForm.vtvErrorList.TotalCount]);
+  if ErrorReportForm.ManualCount > 0 then
+    Msg := Msg + Format(', %d MANUAL', [ErrorReportForm.ManualCount]);
+  Msg := DoneMsg + ' ' + Msg + '.';
   ErrorReportForm.TntStatusBar1.Panels[0].Text := Msg;
+  LogForm.SilentLogMsg(Msg);
 end;
 
 //------------------------------------------------------------------------------
@@ -11795,6 +12164,19 @@ end;
 procedure TMainForm.TntFormActivate(Sender: TObject);
 begin
   FormHasBeenActivated := True;
+  // FEATURE: the floating AI panel, shown at the start with the main window
+  if FAIFloatPending then
+  begin
+    FAIFloatPending := False;
+    if (not ConfigObject.AIPanelDocked) and ConfigObject.AIPanelVisible then
+    begin
+      SetAIPanelVisible(True);
+      if Visible and Enabled then
+        SetFocus;
+    end;
+  end
+  else if Assigned(PanelAISide) and AIPanelShowing then
+    UpdateAIContextState;
 end;
 
 //------------------------------------------------------------------------------
@@ -13488,7 +13870,7 @@ end;
 procedure TMainForm.EnforceVideoPanelWidth;
 begin
   if PanelVideo.Visible then
-    PanelVideo.Width := ClientWidth div 3;
+    PanelVideo.Width := MainContentWidth div 3;
 
   // NOTE: WordReference / Glosbe / Chat API / Chat AI panel widths are
   // intentionally NOT enforced here anymore. They're now user-resizable
@@ -13501,7 +13883,7 @@ begin
 
   // Same for Urban Dictionary.
   if Assigned(PanelUrbanDictionaryHalf) then
-    PanelUrbanDictionaryHalf.Width := ClientWidth div 2;
+    PanelUrbanDictionaryHalf.Width := MainContentWidth div 2;
 end;
 
 procedure TMainForm.FormResize(Sender: TObject);
@@ -18023,24 +18405,54 @@ end;
 
 //------------------------------------------------------------------------------
 
+// Fork: same bytes in both files?
+function SameFileContent(const A, B : WideString) : Boolean;
+var BA, BB : TBytes;
+begin
+  Result := False;
+  try
+    BA := TFile.ReadAllBytes(A);
+    BB := TFile.ReadAllBytes(B);
+    Result := (Length(BA) = Length(BB)) and
+      ((Length(BA) = 0) or CompareMem(@BA[0], @BB[0], Length(BA)));
+  except
+  end;
+end;
+
 procedure TMainForm.ActionLoadPresetsExecute(Sender: TObject);
-var Name : string;
+var Name, FileName, Existing : string;
 begin
   OpenDialogPresets.Filter := 'Presets file|*.INI' + '|' + 'All files (*.*)|*.*';
   if not OpenDialogPresets.Execute then
     Exit;
+  FileName := ExpandFileName(OpenDialogPresets.FileName);
+  // FIX: a preset loaded from another folder was applied but its dictionary
+  // was not loaded (the Presets menu loads it), and it was forgotten at the
+  // next start (only its name is kept, and it was not among the presets:
+  // back to the app settings without a word). It is now used like a preset
+  // of the menu: one of the presets (or an identical copy of one) at once,
+  // any other one copied into your presets first (Import).
+  // FIX: the same file browsed again asked for another name, because the
+  // copy made the first time has the language the import added (or was
+  // converted): a preset that is the import of this file is used at once.
+  Name := ExtractFileName(FileName);
+  Existing := PresetFilePath(Name);
+  if (Existing <> '') and (SameText(ExpandFileName(Existing), FileName) or
+    SameFileContent(Existing, FileName) or IsImportedCopy(Existing, FileName)) then
+  begin
+    UsePreset(Name);
+    Exit;
+  end;
   // Fork: a VSS 2 / Enhanced preset whose old checks this version replaces
   // is imported (converted copy) and that copy is used, never applied as it
   // is (its old checks would be read but not shown).
-  if PresetNeedsImport(OpenDialogPresets.FileName) then
-  begin
-    Name := ImportPreset(OpenDialogPresets.FileName,
-      'To be used, this preset must be imported: a converted copy is saved in your presets.');
-    if Name <> '' then
-      UsePreset(Name);
-    Exit;
-  end;
-  LoadPresetFile(OpenDialogPresets.FileName);
+  if PresetNeedsImport(FileName) then
+    Name := ImportPreset(FileName,
+      'To be used, this preset must be imported: a converted copy is saved in your presets.')
+  else
+    Name := ImportPreset(FileName, '');
+  if Name <> '' then
+    UsePreset(Name);
 end;
 
 //------------------------------------------------------------------------------
@@ -18470,23 +18882,7 @@ begin
     Exit;
   AWord := Copy(MemoSubtitleText.Text, WordInfo.Position, WordInfo.Length);
   FSpellChecker.Add(AWord);
-
-  // FIX: previously the personal dictionary was only written to disk in
-  // FormDestroy, i.e. on a clean app close - any word added during a
-  // session that ended in a crash or a forced close (Task Manager, power
-  // loss, etc.) was silently lost, with no warning to the user. Saving
-  // right here, immediately after every addition, means a word is safe
-  // the moment it's added, regardless of how the session later ends.
-  // Wrapped in try/except so a save hiccup (e.g. a locked file) can never
-  // crash the app over something as minor as a dictionary addition.
-  try
-    {$IFNDEF enhanced}
-    FSpellChecker.SavePersonalDict(g_DictPath + 'perso.dic');
-    {$ELSE}
-    FSpellChecker.SavePersonalDict(WideIncludeTrailingBackslash(g_AppDataDictPath) + 'perso.dic');
-    {$ENDIF}
-  except
-  end;
+  SavePersonalDictNow;
 
   if (MemoSubtitleText.Tag = 1) then
   begin
@@ -20206,7 +20602,12 @@ begin
     end
     else
     begin
-      V := Dict;
+      // Fork: with the version written in the dictionary file, so that an
+      // updated dictionary shows.
+      if FSpellChecker.GetCurrentDictVersion <> '' then
+        V := Dict + ', version ' + FSpellChecker.GetCurrentDictVersion
+      else
+        V := Dict + ' (its file gives no version)';
       if (C.PresetDictionary <> '') and SameText(Dict, C.PresetDictionary) then
         Origin := 'Preset ' + PresetName
       else if SameText(Dict, DictionaryForLanguage(Lang)) then
@@ -21312,13 +21713,81 @@ begin
   ListBoxAIProposals.OnDblClick := ButtonAIApplyClick;
 end;
 
+// FEATURE: the norms of the preset, as the AI gets them ("Ask the AI" and
+// "AI checks").
+procedure TMainForm.AIAddNorms(Lines : TStringList);
+var MaxPerLine, MaxLines, StrictMax, MaxDur, DurationMax : Integer;
+    RsTarget : Double;
+    FS : TFormatSettings;
+begin
+  FS := TFormatSettings.Invariant;
+  RsTarget := ConfigObject.EffectiveRsTarget;
+  MaxPerLine := GetPluginParamValue('Line', 'ParamMaxPerLine');
+  if MaxPerLine <= 0 then
+    MaxPerLine := 37;
+  Lines.Add('NORMS');
+  // The line break rules of the preset's Line check (line.js), so the AI
+  // breaks the lines the way that check will judge them.
+  MaxLines := GetPluginParamValue('Line', 'ParamMaxLines');
+  if MaxLines <= 0 then
+    MaxLines := 2;
+  StrictMax := GetPluginParamValue('Line', 'ParamStrictMaxPerLine');
+  if StrictMax < MaxPerLine then
+    StrictMax := MaxPerLine;
+  Lines.Add(Format('- At most %d lines. One line: at most %d characters. Two lines: at most %d ' +
+    'characters each.', [MaxLines, MaxPerLine, StrictMax]));
+  if GetPluginParamValue('Line', 'ParamNoNeedForTwoLines') > 0 then
+    Lines.Add(Format('- If the text fits on one line (%d characters), keep it on one line.', [MaxPerLine]));
+  Lines.Add('- Line break: between two units of meaning (after punctuation if possible), with lines ' +
+    'of similar length.' + AINonEndingWords);
+  if RsTarget > 0 then
+    Lines.Add('- Reading speed (RS) = characters * 1000 / (duration in ms - 500). Target: at most RS ' +
+      FormatFloat('0.##', RsTarget, FS) + '.');
+  // Fork: the maximum the checks accept: the Duration check's own maximum
+  // when it is on and stricter than the common setting.
+  MaxDur := ConfigObject.MaximumSubtitleDuration;
+  if GetPluginParamValue('Duration', 'Enabled') = 1 then
+  begin
+    DurationMax := GetPluginParamValue('Duration', 'ParamStrictMaxDuration');
+    if (DurationMax > 0) and ((MaxDur <= 0) or (DurationMax < MaxDur)) then
+      MaxDur := DurationMax;
+  end;
+  Lines.Add(Format('- Duration from %d to %d ms, at least %d ms between two subtitles.',
+    [ConfigObject.SpaceKeyMinimalDuration, MaxDur,
+     ConfigObject.SpaceKeyBlankBetweenSubtitles]));
+  Lines.Add('- ' + AITypographyRule);
+  Lines.Add('- Two people speaking in the same subtitle: two lines, each starting with "' +
+    AIDialogDash + '" (dialogue check). One speaker: no dash.');
+  Lines.Add('- Italics only as <i>...</i>, closed on the same subtitle (Tag check).');
+  Lines.Add('');
+end;
+
+// Glossary of the series: <project>.glossary.txt, else glossary.txt next to
+// the project (characters, places, terms, as the user writes it).
+function TMainForm.AIReadGlossary : WideString;
+var GlossaryFile : WideString;
+begin
+  Result := '';
+  if Assigned(CurrentProject) and (CurrentProject.Filename <> '') then
+  begin
+    GlossaryFile := WideChangeFileExt(CurrentProject.Filename, '.glossary.txt');
+    if not WideFileExists(GlossaryFile) then
+      GlossaryFile := WideExtractFilePath(CurrentProject.Filename) + 'glossary.txt';
+    if WideFileExists(GlossaryFile) then
+    try
+      Result := Copy(TFile.ReadAllText(GlossaryFile), 1, 6000);
+    except
+      Result := '';
+    end;
+  end;
+end;
+
 function TMainForm.BuildAIPrompt(Task : Integer; out Prompt, ErrorText : WideString) : Boolean;
 var Node, N : PVirtualNode;
     NodeData, ND : PTreeData;
-    LangName, VO, Text, Glossary, GlossaryFile, Context, Sdh : WideString;
+    LangName, VO, Text, Glossary, Context, Sdh : WideString;
     Lines : TStringList;
-    Dur, Len, MaxPerLine, MaxChars, i, SC, Count, SdhStart, MaxLines, StrictMax : Integer;
-    MaxDur, DurationMax : Integer;
+    Dur, Len, MaxPerLine, MaxChars, i, SC, Count, SdhStart : Integer;
     Rs, RsTarget : Double;
     FS : TFormatSettings;
 
@@ -21388,41 +21857,7 @@ begin
     else
       Lines.Add('Subtitles in ' + LangName + '.');
     Lines.Add('');
-    Lines.Add('NORMS');
-    // The line break rules of the preset's Line check (line.js), so the AI
-    // breaks the lines the way that check will judge them.
-    MaxLines := GetPluginParamValue('Line', 'ParamMaxLines');
-    if MaxLines <= 0 then
-      MaxLines := 2;
-    StrictMax := GetPluginParamValue('Line', 'ParamStrictMaxPerLine');
-    if StrictMax < MaxPerLine then
-      StrictMax := MaxPerLine;
-    Lines.Add(Format('- At most %d lines. One line: at most %d characters. Two lines: at most %d ' +
-      'characters each.', [MaxLines, MaxPerLine, StrictMax]));
-    if GetPluginParamValue('Line', 'ParamNoNeedForTwoLines') > 0 then
-      Lines.Add(Format('- If the text fits on one line (%d characters), keep it on one line.', [MaxPerLine]));
-    Lines.Add('- Line break: between two units of meaning (after punctuation if possible), with lines ' +
-      'of similar length.' + AINonEndingWords);
-    if RsTarget > 0 then
-      Lines.Add('- Reading speed (RS) = characters * 1000 / (duration in ms - 500). Target: at most RS ' +
-        FormatFloat('0.##', RsTarget, FS) + '.');
-    // Fork: the maximum the checks accept: the Duration check's own maximum
-    // when it is on and stricter than the common setting.
-    MaxDur := ConfigObject.MaximumSubtitleDuration;
-    if GetPluginParamValue('Duration', 'Enabled') = 1 then
-    begin
-      DurationMax := GetPluginParamValue('Duration', 'ParamStrictMaxDuration');
-      if (DurationMax > 0) and ((MaxDur <= 0) or (DurationMax < MaxDur)) then
-        MaxDur := DurationMax;
-    end;
-    Lines.Add(Format('- Duration from %d to %d ms, at least %d ms between two subtitles.',
-      [ConfigObject.SpaceKeyMinimalDuration, MaxDur,
-       ConfigObject.SpaceKeyBlankBetweenSubtitles]));
-    Lines.Add('- ' + AITypographyRule);
-    Lines.Add('- Two people speaking in the same subtitle: two lines, each starting with "' +
-      AIDialogDash + '" (dialogue check). One speaker: no dash.');
-    Lines.Add('- Italics only as <i>...</i>, closed on the same subtitle (Tag check).');
-    Lines.Add('');
+    AIAddNorms(Lines);
 
     Lines.Add('CONTEXT (before)');
     N := Node;
@@ -21481,19 +21916,7 @@ begin
 
     // Glossary of the series: <project>.glossary.txt, else glossary.txt
     // next to the project (characters, places, terms, as the user writes it).
-    Glossary := '';
-    if Assigned(CurrentProject) and (CurrentProject.Filename <> '') then
-    begin
-      GlossaryFile := WideChangeFileExt(CurrentProject.Filename, '.glossary.txt');
-      if not WideFileExists(GlossaryFile) then
-        GlossaryFile := WideExtractFilePath(CurrentProject.Filename) + 'glossary.txt';
-      if WideFileExists(GlossaryFile) then
-      try
-        Glossary := Copy(TFile.ReadAllText(GlossaryFile), 1, 6000);
-      except
-        Glossary := '';
-      end;
-    end;
+    Glossary := AIReadGlossary;
     if Trim(Glossary) <> '' then
     begin
       Lines.Add('GLOSSARY OF THE SERIES (use these names and terms)');
@@ -21555,11 +21978,12 @@ begin
         'against the norms (length, line break, reading speed, timing against the scene changes, ' +
         'translation of the VO, spelling). If nothing is wrong, say so. No proposal.');
     end;
-    if Assigned(EditAIInstruction) and (Trim(EditAIInstruction.Text) <> '') then
+    // FEATURE (0.9.2): the instruction of the "Translate / check" tab
+    if AIChecksInstruction <> '' then
     begin
       Lines.Add('');
       Lines.Add('INSTRUCTION OF THE SUBTITLER ABOUT THIS SUBTITLE (follow it, within the norms): ' +
-        Trim(EditAIInstruction.Text));
+        AIChecksInstruction);
     end;
     if Task <= 2 then
       Lines.Add('Answer format: one proposal per line, numbered (1., 2., ...), nothing else. ' +
@@ -21666,48 +22090,86 @@ begin
 end;
 
 // -----------------------------------------------------------------------------
-// Fork: the AI panel on the right of the subtitles (AI > Show the AI panel)
-// and "Get context". The panel is the former "Chat API" tab, moved next to
-// the list so the subtitle stays in view. The AI itself is chosen in
-// Preferences > AI (provider, sign-in, model, effort). No free chat: the AI
-// only works on the selected subtitle (an optional instruction about it) and
-// on the context sheet of the work.
+// Fork: the AI panel (AI > Show the AI panel). One panel for everything the
+// AI does: a header (the AI used, the state of the context sheet, Get
+// context, anchor / float), then four tabs: "This subtitle" (the former
+// "Chat API" tab: translate, shorten, proofread, explain one subtitle),
+// "Checks" (AI checks, AIChecksUnit.pas), "Context" (the context sheet) and
+// "History" (the requests of this session). The panel floats in its own
+// window, or is anchored on the right of the main window, over its whole
+// height. The AI itself is chosen in the header or in AI > AI settings
+// (provider, sign-in, model, effort). No free chat: the AI only works on
+// the subtitles and on the context sheet of the work.
 // -----------------------------------------------------------------------------
 
 procedure TMainForm.CreateAISidePanel;
 var Item : TTntMenuItem;
-    RowH : Integer;
+    RowH, W : Integer;
 begin
   RowH := ButtonAskAI.Height;
+  W := RowH * 17;
+
+  // FEATURE: the content of the main window in one panel, so that the AI
+  // panel, when anchored, takes the whole height on the right (from the menu
+  // to the status bar). The status bar stays under both.
+  PanelMainContent := TPanel.Create(Self);
+  PanelMainContent.Parent := Self;
+  PanelMainContent.BevelOuter := bvNone;
+  PanelMainContent.Align := alClient;
+  PanelTop.Parent := PanelMainContent;
+  Splitter2.Parent := PanelMainContent;
+  PageControlMain.Parent := PanelMainContent;
+  PanelTop.Top := 0;
+  Splitter2.Top := PanelTop.Top + PanelTop.Height;
+  PageControlMain.Top := Splitter2.Top + Splitter2.Height;
+
+  // FEATURE: what the AI is doing, on the right of the status bar.
+  StatusBarPanelAI := TPanel.Create(Self);
+  StatusBarPanelAI.Parent := StatusBarMainPanel;
+  StatusBarPanelAI.Align := alRight;
+  StatusBarPanelAI.Width := 300;
+  StatusBarPanelAI.Left := StatusBarMainPanel.Width;
+  StatusBarPanelAI.BevelOuter := bvLowered;
+  StatusBarPanelAI.Alignment := taLeftJustify;
+  StatusBarPanelAI.Caption := '';
+  StatusBarPanelAI.ShowHint := True;
+  StatusBarPanelAI.Hint := 'What the AI is doing (empty when it does nothing). Click: the AI panel.';
+  StatusBarPanelAI.OnClick := StatusBarPanelAIClick;
 
   PanelAISide := TPanel.Create(Self);
-  PanelAISide.Parent := TabSheetSub;
+  PanelAISide.Parent := Self;
   PanelAISide.BevelOuter := bvNone;
   PanelAISide.Align := alRight;
-  PanelAISide.Width := RowH * 16;
+  PanelAISide.Width := W;
   PanelAISide.Visible := False;
 
   SplitterAISide := TSplitter.Create(Self);
-  SplitterAISide.Parent := TabSheetSub;
+  SplitterAISide.Parent := Self;
   SplitterAISide.Align := alRight;
   SplitterAISide.Width := 5;
-  SplitterAISide.MinSize := RowH * 8;
+  SplitterAISide.MinSize := RowH * 12;
   SplitterAISide.Visible := False;
   SplitterAISide.OnMoved := SplitterAISideMoved;
 
-  // The former tab's content, as it is, in the side panel.
-  PanelChatAPIHalf.Parent := PanelAISide;
-  PanelChatAPIHalf.Align := alClient;
-  TabSheetChatAPI.TabVisible := False;
+  // Header, row 1: the AI used; anchor / float.
+  PanelAIHeader := TPanel.Create(Self);
+  PanelAIHeader.Parent := PanelAISide;
+  PanelAIHeader.BevelOuter := bvNone;
+  PanelAIHeader.Align := alTop;
+  PanelAIHeader.Width := W;
+  PanelAIHeader.Height := RowH * 3 + 16;
 
-  // Toolbar on three rows: Ask + task / the AI used + Get context / the
-  // instruction about the subtitle.
-  PanelChatAPIToolbar.Height := RowH * 3 + 10;
-  ButtonAskAI.SetBounds(2, 2, RowH * 3, RowH);
-  ComboBoxAITask.SetBounds(ButtonAskAI.Left + ButtonAskAI.Width + 4, 2 + (RowH - ComboBoxAITask.Height) div 2,
-    RowH * 7, ComboBoxAITask.Height);
-  ComboBoxChatAPIProvider.SetBounds(2, RowH + 6 + (RowH - ComboBoxChatAPIProvider.Height) div 2,
-    RowH * 8, ComboBoxChatAPIProvider.Height);
+  ButtonAIDock := TTntButton.Create(Self);
+  ButtonAIDock.Parent := PanelAIHeader;
+  ButtonAIDock.SetBounds(W - RowH * 5 - 4, 4, RowH * 5, RowH);
+  ButtonAIDock.Anchors := [akTop, akRight];
+  ButtonAIDock.ShowHint := True;
+  ButtonAIDock.OnClick := ButtonAIDockClick;
+
+  ComboBoxChatAPIProvider.Parent := PanelAIHeader;
+  ComboBoxChatAPIProvider.SetBounds(4, 4 + (RowH - ComboBoxChatAPIProvider.Height) div 2,
+    ButtonAIDock.Left - 8, ComboBoxChatAPIProvider.Height);
+  ComboBoxChatAPIProvider.Anchors := [akLeft, akTop, akRight];
   ComboBoxChatAPIProvider.DropDownCount := 8;
   ComboBoxChatAPIProvider.Hint := 'The AI used. Its sign-in, model and effort: AI > AI settings.' + #13#10 +
     'With "your subscription", it uses your Claude or ChatGPT account, at no extra cost.' + #13#10 +
@@ -21716,31 +22178,113 @@ begin
   ComboBoxChatAPIProvider.ShowHint := True;
   ComboBoxChatAPIProvider.OnChange := ComboBoxChatAPIProviderChangeAI;
 
-  ButtonAIGetContext := TTntButton.Create(Self);
-  ButtonAIGetContext.Parent := PanelChatAPIToolbar;
-  ButtonAIGetContext.Caption := 'Get context';
-  ButtonAIGetContext.SetBounds(ComboBoxChatAPIProvider.Left + ComboBoxChatAPIProvider.Width + 4,
-    RowH + 6, RowH * 4, RowH);
-  ButtonAIGetContext.Hint := 'The AI finds out what is being translated (from the file names, ' +
-    'the dialogue, and what you tell it),'#13#10'reads the whole VO and the translation so far, ' +
-    'searches the web for the series and this episode,'#13#10'and writes a context sheet (story, ' +
-    'characters, who says tu or vous to whom, names and terms).'#13#10'It is saved with the project ' +
-    '(<project>.context.txt) and given to the AI with every question after that.';
-  ButtonAIGetContext.ShowHint := True;
-  ButtonAIGetContext.OnClick := ButtonAIGetContextClick;
-
+  // Header, row 2: the context sheet (its state, Get context, Context...).
   ButtonAIContextOpen := TTntButton.Create(Self);
-  ButtonAIContextOpen.Parent := PanelChatAPIToolbar;
+  ButtonAIContextOpen.Parent := PanelAIHeader;
   ButtonAIContextOpen.Caption := 'Context...';
-  ButtonAIContextOpen.SetBounds(ButtonAIGetContext.Left + ButtonAIGetContext.Width + 4,
-    RowH + 6, RowH * 3, RowH);
+  ButtonAIContextOpen.SetBounds(W - RowH * 3 - 4, RowH + 8, RowH * 3, RowH);
+  ButtonAIContextOpen.Anchors := [akTop, akRight];
   ButtonAIContextOpen.Hint := 'Opens the context sheet in Notepad, to read or correct it.';
   ButtonAIContextOpen.ShowHint := True;
   ButtonAIContextOpen.OnClick := ButtonAIContextOpenClick;
 
+  ButtonAIGetContext := TTntButton.Create(Self);
+  ButtonAIGetContext.Parent := PanelAIHeader;
+  ButtonAIGetContext.Caption := 'Get context';
+  ButtonAIGetContext.SetBounds(ButtonAIContextOpen.Left - RowH * 4 - 4, RowH + 8, RowH * 4, RowH);
+  ButtonAIGetContext.Anchors := [akTop, akRight];
+  ButtonAIGetContext.Hint := 'The AI finds out what is being translated (from the file names, ' +
+    'the dialogue, and what you tell it),'#13#10'reads the whole VO and the translation so far, ' +
+    'searches the web for the series and this episode,'#13#10'and writes a context sheet (story, ' +
+    'characters, who says tu or vous to whom, names and terms).'#13#10'It is saved with the project ' +
+    '(<project>.context.txt) and given to the AI with every question and every check after that.';
+  ButtonAIGetContext.ShowHint := True;
+  ButtonAIGetContext.OnClick := ButtonAIGetContextClick;
+
+  LabelAIContextState := TLabel.Create(Self);
+  LabelAIContextState.Parent := PanelAIHeader;
+  LabelAIContextState.AutoSize := False;
+  LabelAIContextState.Layout := tlCenter;
+  LabelAIContextState.EllipsisPosition := epEndEllipsis;
+  LabelAIContextState.SetBounds(6, RowH + 8, ButtonAIGetContext.Left - 10, RowH);
+  LabelAIContextState.Anchors := [akLeft, akTop, akRight];
+  LabelAIContextState.Font.Style := [fsBold];
+  // its own colour (green / orange), whatever the theme
+  LabelAIContextState.StyleElements := [seClient, seBorder];
+  LabelAIContextState.ShowHint := True;
+
+  // FEATURE (0.9.2): header, row 3: the VO SDH (its state, Load..., From
+  // the video).
+  ButtonAISdhExtract := TTntButton.Create(Self);
+  ButtonAISdhExtract.Parent := PanelAIHeader;
+  ButtonAISdhExtract.Caption := 'From the video';
+  ButtonAISdhExtract.SetBounds(W - RowH * 5 - 4, RowH * 2 + 12, RowH * 5, RowH);
+  ButtonAISdhExtract.Anchors := [akTop, akRight];
+  ButtonAISdhExtract.Hint := 'Looks for the VO SDH in the subtitle tracks of the video, by what they ' +
+    'contain (speaker names, sounds in brackets, music notes),'#13#10'even when the track is not marked ' +
+    'SDH or "hearing impaired"; it must be in the language of the VO and at the same times.'#13#10 +
+    'The track found is saved next to the project (<project>.vo-sdh.srt). A picture track (Blu-ray, DVD) ' +
+    'cannot be read: it needs OCR.';
+  ButtonAISdhExtract.ShowHint := True;
+  ButtonAISdhExtract.OnClick := ButtonAISdhExtractClick;
+  ButtonAISdhLoad := TTntButton.Create(Self);
+  ButtonAISdhLoad.Parent := PanelAIHeader;
+  ButtonAISdhLoad.Caption := 'Load...';
+  ButtonAISdhLoad.SetBounds(ButtonAISdhExtract.Left - RowH * 3 - 4, RowH * 2 + 12, RowH * 3, RowH);
+  ButtonAISdhLoad.Anchors := [akTop, akRight];
+  ButtonAISdhLoad.Hint := 'Loads the VO SDH from a subtitle file. VSS checks it without the AI: it must ' +
+    'have SDH marks (speaker names, sounds, music)'#13#10'and be at the same times as the VO.';
+  ButtonAISdhLoad.ShowHint := True;
+  ButtonAISdhLoad.OnClick := ButtonAISdhLoadClick;
+  LabelAISdhState := TLabel.Create(Self);
+  LabelAISdhState.Parent := PanelAIHeader;
+  LabelAISdhState.AutoSize := False;
+  LabelAISdhState.Layout := tlCenter;
+  LabelAISdhState.EllipsisPosition := epEndEllipsis;
+  LabelAISdhState.SetBounds(6, RowH * 2 + 12, ButtonAISdhLoad.Left - 10, RowH);
+  LabelAISdhState.Anchors := [akLeft, akTop, akRight];
+  LabelAISdhState.Font.Style := [fsBold];
+  LabelAISdhState.StyleElements := [seClient, seBorder];
+  LabelAISdhState.ShowHint := True;
+
+  // The tabs.
+  PageControlAI := TPageControl.Create(Self);
+  PageControlAI.Parent := PanelAISide;
+  PageControlAI.SetBounds(0, PanelAIHeader.Height, W, RowH * 24);
+  PageControlAI.OnChange := PageControlAIChange;
+  TabAISubtitle := TTabSheet.Create(Self);
+  TabAISubtitle.PageControl := PageControlAI;
+  TabAISubtitle.Caption := 'This subtitle';
+  TabAIChecks := TTabSheet.Create(Self);
+  TabAIChecks.PageControl := PageControlAI;
+  // FEATURE (0.9.2): one tab for everything asked about the subtitles; the
+  // former "This subtitle" tab is hidden (its controls stay, unused)
+  TabAIChecks.Caption := 'Translate / check';
+  TabAISubtitle.TabVisible := False;
+  PageControlAI.ActivePage := TabAIChecks;
+  TabAIContext := TTabSheet.Create(Self);
+  TabAIContext.PageControl := PageControlAI;
+  TabAIContext.Caption := 'Context';
+  TabAIHistory := TTabSheet.Create(Self);
+  TabAIHistory.PageControl := PageControlAI;
+  TabAIHistory.Caption := 'History';
+  PageControlAI.Align := alClient;
+
+  // "This subtitle": the former tab's content. Its toolbar: Ask + the task,
+  // then the instruction about the subtitle.
+  PanelChatAPIHalf.Parent := TabAISubtitle;
+  PanelChatAPIHalf.Align := alNone;
+  PanelChatAPIHalf.SetBounds(0, 0, W - 8, RowH * 20);
+  TabSheetChatAPI.TabVisible := False;
+  PanelChatAPIToolbar.Height := RowH * 2 + 8;
+  ButtonAskAI.SetBounds(2, 2, RowH * 3, RowH);
+  ComboBoxAITask.SetBounds(ButtonAskAI.Left + ButtonAskAI.Width + 4, 2 + (RowH - ComboBoxAITask.Height) div 2,
+    PanelChatAPIToolbar.ClientWidth - ButtonAskAI.Width - 10, ComboBoxAITask.Height);
+  ComboBoxAITask.Anchors := [akLeft, akTop, akRight];
+
   EditAIInstruction := TEdit.Create(Self);
   EditAIInstruction.Parent := PanelChatAPIToolbar;
-  EditAIInstruction.SetBounds(2, RowH * 2 + 8, RowH * 15, EditAIInstruction.Height);
+  EditAIInstruction.SetBounds(2, RowH + 6, PanelChatAPIToolbar.ClientWidth - 6, EditAIInstruction.Height);
   EditAIInstruction.Anchors := [akLeft, akTop, akRight];
   EditAIInstruction.TextHint := 'Instruction about this subtitle (optional), e.g. shorter, ' +
     'he says vous to her, it is ironic';
@@ -21749,6 +22293,106 @@ begin
     '"Explain the problems". Enter asks.'#13#10'Only about the subtitle: anything else is refused.';
   EditAIInstruction.ShowHint := True;
   EditAIInstruction.OnKeyPress := EditAIInstructionKeyPress;
+  PanelChatAPIHalf.Align := alClient;
+
+  // "Checks" and "History" (AIChecksUnit.pas).
+  if not Assigned(FAIChecks) then
+    FAIChecks := TAIChecksRun.Create;
+  AIChecksCreateView(TabAIChecks,
+    function(Kinds : TAICheckKinds; OnlySelected : Boolean) : string
+    begin
+      Result := StartAIChecks(Kinds, OnlySelected);
+    end,
+    procedure
+    begin
+      StopAIChecks;
+    end,
+    procedure(Index : Integer)
+    begin
+      if (Index >= 0) and (Index < WAVDisplayer.RangeList.Count) then
+        FocusNodeAt(Index);
+    end,
+    function(Issues : TList<TAICheckIssue>) : string
+    begin
+      Result := ApplyAIChecks(Issues);
+    end);
+  AIChecksSetIssues(FAIChecks.Issues);
+  AIHistoryCreateView(TabAIHistory,
+    function(Entry : TAIHistoryEntry) : string
+    begin
+      Result := AIChecksRestore(Entry);
+    end);
+
+  // "Context": the context sheet, shown apart from the answers.
+  // FEATURE (0.9.2): at the top, where the file is, and a button to show it
+  // in its folder.
+  ButtonAIContextFolder := TTntButton.Create(Self);
+  ButtonAIContextFolder.Parent := TabAIContext;
+  ButtonAIContextFolder.Caption := 'Show in its folder';
+  ButtonAIContextFolder.Align := alTop;
+  ButtonAIContextFolder.Height := RowH;
+  ButtonAIContextFolder.Hint := 'Opens the folder of the context sheet, the file selected. It is next to ' +
+    'the project file (.vssprj), with its name, which may not be the folder of the video.';
+  ButtonAIContextFolder.ShowHint := True;
+  ButtonAIContextFolder.OnClick := ButtonAIContextFolderClick;
+  LabelAIContextPath := TLabel.Create(Self);
+  LabelAIContextPath.Parent := TabAIContext;
+  LabelAIContextPath.AutoSize := False;
+  LabelAIContextPath.WordWrap := True;
+  LabelAIContextPath.Align := alTop;
+  LabelAIContextPath.Height := RowH * 2;
+  LabelAIContextPath.ShowHint := True;
+  ButtonAIContextFolder.Top := LabelAIContextPath.Top + LabelAIContextPath.Height;
+  MemoAIContext := TTntRichEdit.Create(Self);
+  MemoAIContext.Parent := TabAIContext;
+  MemoAIContext.Align := alClient;
+  MemoAIContext.ReadOnly := True;
+  MemoAIContext.HideSelection := False;
+  MemoAIContext.ScrollBars := ssVertical;
+  MemoAIContext.Font.Assign(MemoAIResult.Font);
+
+  // The window of the panel when it floats.
+  FAIFloatForm := TForm.CreateNew(Self);
+  FAIFloatForm.Name := 'AIPanelForm';
+  FAIFloatForm.Caption := 'AI';
+  FAIFloatForm.BorderIcons := [biSystemMenu, biMaximize];
+  FAIFloatForm.Position := poDesigned;
+  FAIFloatForm.SetBounds(Screen.WorkAreaLeft + (Screen.WorkAreaWidth - 760) div 2,
+    Screen.WorkAreaTop + (Screen.WorkAreaHeight - 760) div 2, 760, 760);
+  // small enough for a laptop screen, big enough for the Checks tab (it
+  // makes its status text smaller and hides its detail box when short)
+  FAIFloatForm.Constraints.MinWidth := 420;
+  FAIFloatForm.Constraints.MinHeight := 560;
+  FAIFloatForm.OnClose := AIFloatFormClose;
+  FAIFloatForm.OnActivate := AIFloatFormActivate;
+
+  // FEATURE (0.9.2): in its own window, Context and History can be beside
+  // the tabs, ticked in the header (row 3, only there); anchored on the
+  // right, they are tabs.
+  CheckBoxAIBesideContext := TCheckBox.Create(Self);
+  CheckBoxAIBesideContext.Parent := PanelAIHeader;
+  CheckBoxAIBesideContext.Caption := 'Context beside';
+  CheckBoxAIBesideContext.SetBounds(6, RowH * 2 + 12, RowH * 6, RowH);
+  CheckBoxAIBesideContext.Hint := 'Shows the context sheet in a column on the right of this window, ' +
+    'instead of its tab'#13#10'(the window gets wider). Only in the AI panel''s own window: anchored ' +
+    'on the right, it is a tab.';
+  CheckBoxAIBesideContext.ShowHint := True;
+  CheckBoxAIBesideContext.Visible := False;
+  CheckBoxAIBesideContext.OnClick := CheckBoxAIBesideClick;
+  CheckBoxAIBesideHistory := TCheckBox.Create(Self);
+  CheckBoxAIBesideHistory.Parent := PanelAIHeader;
+  CheckBoxAIBesideHistory.Caption := 'History beside';
+  CheckBoxAIBesideHistory.SetBounds(CheckBoxAIBesideContext.Left + CheckBoxAIBesideContext.Width + 8,
+    RowH * 2 + 12, RowH * 6, RowH);
+  CheckBoxAIBesideHistory.Hint := 'Shows the History in a column on the right of this window, ' +
+    'instead of its tab'#13#10'(the window gets wider). Only in the AI panel''s own window: anchored ' +
+    'on the right, it is a tab.';
+  CheckBoxAIBesideHistory.ShowHint := True;
+  CheckBoxAIBesideHistory.Visible := False;
+  CheckBoxAIBesideHistory.OnClick := CheckBoxAIBesideClick;
+  // the rightmost one first: History is on the right of Context
+  PanelAIBesideHistory := CreateAIBesidePane('History', PanelAIBesideHistoryBody, SplitterAIBesideHistory);
+  PanelAIBesideContext := CreateAIBesidePane('Context', PanelAIBesideContextBody, SplitterAIBesideContext);
 
   // AI menu, before "?" (Help).
   MenuItemAI := TTntMenuItem.Create(Self);
@@ -21760,9 +22404,26 @@ begin
   MenuItemAIShowPanel.OnClick := MenuItemAIShowPanelClick;
   MenuItemAI.Add(MenuItemAIShowPanel);
 
+  MenuItemAIDock := TTntMenuItem.Create(Self);
+  MenuItemAIDock.Caption := 'Anchor the AI panel on the right';
+  MenuItemAIDock.Hint := 'On: the AI panel is on the right of the main window, over its whole height. ' +
+    'Off: it is in its own window.';
+  MenuItemAIDock.OnClick := MenuItemAIDockClick;
+  MenuItemAI.Add(MenuItemAIDock);
+
   Item := TTntMenuItem.Create(Self);
-  Item.Caption := 'Ask the AI about the selected subtitle';
+  Item.Caption := '-';
+  MenuItemAI.Add(Item);
+
+  Item := TTntMenuItem.Create(Self);
+  Item.Caption := 'Ask the AI about the selected subtitles';
+  Item.Hint := 'What is ticked in the Translate / check tab, on the selected subtitles.';
   Item.OnClick := MenuItemAIAskClick;
+  MenuItemAI.Add(Item);
+
+  Item := TTntMenuItem.Create(Self);
+  Item.Caption := 'Translate / check...';
+  Item.OnClick := MenuItemAIChecksClick;
   MenuItemAI.Add(Item);
 
   Item := TTntMenuItem.Create(Self);
@@ -21776,6 +22437,11 @@ begin
   MenuItemAI.Add(Item);
 
   Item := TTntMenuItem.Create(Self);
+  Item.Caption := 'History of the AI requests';
+  Item.OnClick := MenuItemAIHistoryClick;
+  MenuItemAI.Add(Item);
+
+  Item := TTntMenuItem.Create(Self);
   Item.Caption := '-';
   MenuItemAI.Add(Item);
 
@@ -21783,56 +22449,542 @@ begin
   Item.Caption := 'AI settings...';
   Item.OnClick := MenuItemAISettingsClick;
   MenuItemAI.Add(Item);
+  MenuItemAISettings := Item;
 
   // Right-click on a subtitle.
   Item := TTntMenuItem.Create(Self);
   Item.Caption := 'Ask the AI';
   Item.OnClick := MenuItemAIAskClick;
   SubListPopupMenu.Items.Add(Item);
+  MenuItemAIAskPopup := Item;
+
+  UpdateAIDockControls;
+  UpdateAIContextState;
+end;
+
+// The width of the main window's content (without the anchored AI panel).
+function TMainForm.MainContentWidth : Integer;
+begin
+  if Assigned(PanelMainContent) then
+    Result := PanelMainContent.ClientWidth
+  else
+    Result := ClientWidth;
+end;
+
+// FEATURE (0.9.2): a column beside the tabs, in the panel's own window: its
+// title, its content (Body: what the tab had), and the splitter on its left.
+function TMainForm.CreateAIBesidePane(const ACaption : string; out Body : TPanel;
+  out Split : TSplitter) : TPanel;
+var L : TLabel;
+begin
+  Result := TPanel.Create(Self);
+  Result.Parent := FAIFloatForm;
+  Result.BevelOuter := bvNone;
+  Result.Visible := False;
+  Result.Align := alRight;
+  Result.Width := ButtonAskAI.Height * 15;
+  L := TLabel.Create(Self);
+  L.Parent := Result;
+  L.Align := alTop;
+  L.Caption := ' ' + ACaption;
+  L.Font.Style := [fsBold];
+  L.Layout := tlCenter;
+  L.AutoSize := False;
+  L.Height := ButtonAskAI.Height + 4;
+  Body := TPanel.Create(Self);
+  Body.Parent := Result;
+  Body.BevelOuter := bvNone;
+  Body.Align := alClient;
+  Split := TSplitter.Create(Self);
+  Split.Parent := FAIFloatForm;
+  Split.Align := alRight;
+  Split.Width := 5;
+  Split.MinSize := ButtonAskAI.Height * 8;
+  Split.Visible := False;
+  Split.OnMoved := SplitterAIBesideMoved;
+end;
+
+// FEATURE (0.9.2): Context and History beside the tabs when the panel is in
+// its own window and they are ticked; else their tabs. What the tab had moves
+// into the column (and back). Grow: the window gets wider (narrower) by the
+// columns shown (hidden), on the screen; not at the start, where the saved
+// size of the window already has them.
+procedure TMainForm.ApplyAIBeside(Grow : Boolean);
+var Floating, WantCtx, WantHist, HadCtx, HadHist : Boolean;
+    CtxW, HistW, OldPanes, NewPanes, MinMain, NewW : Integer;
+    Txt : WideString;
+    WA : TRect;
+
+  procedure MoveAll(Src, Dst : TWinControl);
+  begin
+    while Src.ControlCount > 0 do
+      Src.Controls[0].Parent := Dst;
+  end;
+
+begin
+  if FAIBesideApplying or not Assigned(PanelAIBesideContext) then
+    Exit;
+  FAIBesideApplying := True;
+  try
+    Floating := not ConfigObject.AIPanelDocked;
+    WantCtx := Floating and ConfigObject.AIBesideContext;
+    WantHist := Floating and ConfigObject.AIBesideHistory;
+    HadCtx := PanelAIBesideContext.Visible;
+    HadHist := PanelAIBesideHistory.Visible;
+    CheckBoxAIBesideContext.Checked := ConfigObject.AIBesideContext;
+    CheckBoxAIBesideHistory.Checked := ConfigObject.AIBesideHistory;
+    CheckBoxAIBesideContext.Visible := Floating;
+    CheckBoxAIBesideHistory.Visible := Floating;
+    if Floating then
+      PanelAIHeader.Height := ButtonAskAI.Height * 3 + 14
+    else
+      PanelAIHeader.Height := ButtonAskAI.Height * 2 + 12;
+    CtxW := ConfigObject.AIBesideContextWidth;
+    if CtxW < SplitterAIBesideContext.MinSize then
+      CtxW := ButtonAskAI.Height * 15;
+    HistW := ConfigObject.AIBesideHistoryWidth;
+    if HistW < SplitterAIBesideHistory.MinSize then
+      HistW := ButtonAskAI.Height * 15;
+    OldPanes := 0;
+    if HadCtx then
+      Inc(OldPanes, PanelAIBesideContext.Width + SplitterAIBesideContext.Width);
+    if HadHist then
+      Inc(OldPanes, PanelAIBesideHistory.Width + SplitterAIBesideHistory.Width);
+    NewPanes := 0;
+    if WantCtx then
+      Inc(NewPanes, CtxW + SplitterAIBesideContext.Width);
+    if WantHist then
+      Inc(NewPanes, HistW + SplitterAIBesideHistory.Width);
+    // the page shown must stay a tab
+    if (WantCtx and (PageControlAI.ActivePage = TabAIContext)) or
+      (WantHist and (PageControlAI.ActivePage = TabAIHistory)) then
+      PageControlAI.ActivePage := TabAIChecks;
+    Txt := MemoAIContext.Text;
+    FAIFloatForm.DisableAlign;
+    try
+      SplitterAIBesideContext.Visible := False;
+      SplitterAIBesideHistory.Visible := False;
+      PanelAIBesideContext.Visible := False;
+      PanelAIBesideHistory.Visible := False;
+      if WantCtx <> HadCtx then
+      begin
+        if WantCtx then
+          MoveAll(TabAIContext, PanelAIBesideContextBody)
+        else
+          MoveAll(PanelAIBesideContextBody, TabAIContext);
+      end;
+      if WantHist <> HadHist then
+      begin
+        if WantHist then
+          MoveAll(TabAIHistory, PanelAIBesideHistoryBody)
+        else
+          MoveAll(PanelAIBesideHistoryBody, TabAIHistory);
+      end;
+      TabAIContext.TabVisible := not WantCtx;
+      TabAIHistory.TabVisible := not WantHist;
+      // alRight: the one with the largest Left is the rightmost
+      if WantHist then
+      begin
+        PanelAIBesideHistory.Width := HistW;
+        PanelAIBesideHistory.Left := 30000;
+        SplitterAIBesideHistory.Left := 29000;
+        PanelAIBesideHistory.Visible := True;
+        SplitterAIBesideHistory.Visible := True;
+      end;
+      if WantCtx then
+      begin
+        PanelAIBesideContext.Width := CtxW;
+        PanelAIBesideContext.Left := 28000;
+        SplitterAIBesideContext.Left := 27000;
+        PanelAIBesideContext.Visible := True;
+        SplitterAIBesideContext.Visible := True;
+      end;
+    finally
+      FAIFloatForm.EnableAlign;
+    end;
+    if WantCtx <> HadCtx then
+      SetRichEditUnicodeText(MemoAIContext, Txt);
+    // the window: wider or narrower by the columns, on the screen
+    MinMain := 420;
+    FAIFloatForm.Constraints.MinWidth := MinMain;
+    if Grow and (not FAIBesideNoGrow) and (NewPanes <> OldPanes) and
+      (FAIFloatForm.WindowState = wsNormal) then
+    begin
+      WA := Screen.MonitorFromWindow(FAIFloatForm.Handle).WorkareaRect;
+      NewW := Min(FAIFloatForm.Width + NewPanes - OldPanes, WA.Right - WA.Left);
+      FAIFloatForm.Width := NewW;
+      if FAIFloatForm.Left + FAIFloatForm.Width > WA.Right then
+        FAIFloatForm.Left := Max(WA.Left, WA.Right - FAIFloatForm.Width);
+    end;
+    FAIFloatForm.Constraints.MinWidth := Min(MinMain + NewPanes,
+      Screen.MonitorFromWindow(FAIFloatForm.Handle).WorkareaRect.Width);
+    if WantCtx then
+      UpdateAIContextState;
+    if WantHist then
+      AIHistoryChanged;
+  finally
+    FAIBesideApplying := False;
+  end;
+end;
+
+procedure TMainForm.CheckBoxAIBesideClick(Sender : TObject);
+begin
+  if FAIBesideApplying then
+    Exit;
+  ConfigObject.AIBesideContext := CheckBoxAIBesideContext.Checked;
+  ConfigObject.AIBesideHistory := CheckBoxAIBesideHistory.Checked;
+  ApplyAIBeside(True);
+end;
+
+// A column made wider by its splitter: the tabs keep their width (the
+// window gets wider when the tabs would be narrower than 420).
+procedure TMainForm.SplitterAIBesideMoved(Sender : TObject);
+var WA : TRect;
+begin
+  if PanelAIBesideContext.Visible then
+    ConfigObject.AIBesideContextWidth := PanelAIBesideContext.Width;
+  if PanelAIBesideHistory.Visible then
+    ConfigObject.AIBesideHistoryWidth := PanelAIBesideHistory.Width;
+  if (PanelAISide.Width < 420) and (FAIFloatForm.WindowState = wsNormal) then
+  begin
+    WA := Screen.MonitorFromWindow(FAIFloatForm.Handle).WorkareaRect;
+    FAIFloatForm.Width := Min(FAIFloatForm.Width + 420 - PanelAISide.Width, WA.Right - WA.Left);
+    if FAIFloatForm.Left + FAIFloatForm.Width > WA.Right then
+      FAIFloatForm.Left := Max(WA.Left, WA.Right - FAIFloatForm.Width);
+  end;
+  FAIFloatForm.Constraints.MinWidth := 420 + FAIFloatForm.ClientWidth - PanelAISide.Width;
 end;
 
 // Once the settings are read (FinishLoadSettings).
 procedure TMainForm.ApplyAISettings;
+var Show : Boolean;
 begin
+  // read first: SetAIPanelDocked below hides the panel while it moves it
+  // (and notes it as hidden)
+  Show := ConfigObject.AIPanelVisible;
   if (ConfigObject.AIProvider >= 0) and (ConfigObject.AIProvider < ComboBoxChatAPIProvider.Items.Count) then
     ComboBoxChatAPIProvider.ItemIndex := ConfigObject.AIProvider;
   if ConfigObject.AIPanelWidth >= SplitterAISide.MinSize then
     PanelAISide.Width := ConfigObject.AIPanelWidth;
-  SetAIPanelVisible(ConfigObject.AIPanelVisible);
+  if (ConfigObject.AIPanelTab >= 0) and (ConfigObject.AIPanelTab < PageControlAI.PageCount) then
+    PageControlAI.ActivePageIndex := ConfigObject.AIPanelTab;
+  // FEATURE (0.9.2): the former "This subtitle" tab: the new one
+  if PageControlAI.ActivePage = TabAISubtitle then
+    PageControlAI.ActivePage := TabAIChecks;
+  FAIBesideNoGrow := True;
+  try
+    SetAIPanelDocked(ConfigObject.AIPanelDocked);
+  finally
+    FAIBesideNoGrow := False;
+  end;
+  SetAIPanelVisible(Show);
+  ApplyAIEnabled;
+end;
+
+// FEATURE (0.9.2): AI off by default, and each AI enabled on its own
+// (Preferences > AI > Use of AI). Off: the AI menu and the AI panel are off,
+// and AIAgentUnit's switches stop VSS from starting Claude Code or Codex
+// (even to ask whether the account is signed in) or sending anything to an
+// AI. Called once the settings are read and after Preferences (OK or Cancel:
+// Cancel puts back the switches ticked there).
+procedure TMainForm.ApplyAIEnabled;
+const ORDER : array[0..5] of Integer = (3, 5, 4, 0, 1, 2);
+var i : Integer;
+    On : Boolean;
+begin
+  On := ConfigObject.AIEnabled;
+  AIAllowClaudeCode := On and ConfigObject.AIUseClaudeCode;
+  AIAllowCodex := On and ConfigObject.AIUseCodex;
+  AIAllowAPIKeys := On and ConfigObject.AIUseAPIKeys;
+  AIAllowServer := On and ConfigObject.AIUseServer;
+  for i := 0 to MenuItemAI.Count - 1 do
+    if MenuItemAI.Items[i] <> MenuItemAISettings then
+      MenuItemAI.Items[i].Enabled := On;
+  MenuItemAIAskPopup.Visible := On;
+  if (not On) and AIPanelShowing then
+    SetAIPanelVisible(False);
+  // The AI chosen in the panel is not enabled: the first one that is.
+  if not AIProviderAllowed(ComboBoxChatAPIProvider.ItemIndex) then
+    for i := Low(ORDER) to High(ORDER) do
+      if AIProviderAllowed(ORDER[i]) and (ORDER[i] < ComboBoxChatAPIProvider.Items.Count) then
+      begin
+        ComboBoxChatAPIProvider.ItemIndex := ORDER[i];
+        ConfigObject.AIProvider := ORDER[i];
+        Break;
+      end;
   ApplyAIWebsiteTab;
+  StartAIAccountCheck;
+  UpdateAIStatusBar;
+end;
+
+// The index of the AI panel's list: 0-2 API keys, 3 Claude Code, 4 server,
+// 5 Codex.
+function TMainForm.AIProviderAllowed(Index : Integer) : Boolean;
+begin
+  case Index of
+    0, 1, 2 : Result := AIAllowAPIKeys;
+    3 : Result := AIAllowClaudeCode;
+    4 : Result := AIAllowServer;
+    5 : Result := AIAllowCodex;
+  else
+    Result := False;
+  end;
+end;
+
+// FEATURE (0.9.2): for the status bar, whether Claude Code and Codex are
+// signed in, asked only to the ones enabled (in a thread: a second or two).
+procedure TMainForm.StartAIAccountCheck;
+var ClaudeExe, CodexExe : string;
+    Gen : Integer;
+begin
+  Inc(FAIAccountGen);
+  Gen := FAIAccountGen;
+  ClaudeExe := '';
+  CodexExe := '';
+  FAIAccountText[0] := '';
+  FAIAccountText[1] := '';
+  FAIAccountState[0] := 3;
+  FAIAccountState[1] := 3;
+  if AIAllowClaudeCode then
+  begin
+    ClaudeExe := FindClaudeCode(ConfigObject.AIClaudeCodePath);
+    if ClaudeExe = '' then
+      FAIAccountState[0] := 2
+    else
+      FAIAccountState[0] := -1;
+  end;
+  if AIAllowCodex then
+  begin
+    CodexExe := FindCodex(ConfigObject.AICodexPath);
+    if CodexExe = '' then
+      FAIAccountState[1] := 2
+    else
+      FAIAccountState[1] := -1;
+  end;
+  if (ClaudeExe = '') and (CodexExe = '') then
+    Exit;
+  TThread.CreateAnonymousThread(
+    procedure
+    var S1, S2 : string;
+        B1, B2 : Boolean;
+    begin
+      S1 := '';
+      S2 := '';
+      B1 := False;
+      B2 := False;
+      if ClaudeExe <> '' then
+        S1 := AIAccountStatus(ClaudeExe, False, B1);
+      if CodexExe <> '' then
+        S2 := AIAccountStatus(CodexExe, True, B2);
+      TThread.Queue(nil,
+        procedure
+        begin
+          if GVSSClosing or (Gen <> FAIAccountGen) then
+            Exit;
+          if ClaudeExe <> '' then
+          begin
+            FAIAccountState[0] := Ord(B1);
+            FAIAccountText[0] := S1;
+          end;
+          if CodexExe <> '' then
+          begin
+            FAIAccountState[1] := Ord(B2);
+            FAIAccountText[1] := S2;
+          end;
+          UpdateAIStatusBar;
+        end);
+    end).Start;
 end;
 
 // The "AI website" tab (the AI's own site, a general chat that does not see
 // the project): hidden unless Preferences > AI asks for it.
 procedure TMainForm.ApplyAIWebsiteTab;
 begin
-  if (not ConfigObject.AIWebsiteTab) and (PageControlMain.ActivePage = TabSheetChatAI) then
+  if not (ConfigObject.AIEnabled and ConfigObject.AIWebsiteTab) and (PageControlMain.ActivePage = TabSheetChatAI) then
     PageControlMain.ActivePage := TabSheetSub;
-  TabSheetChatAI.TabVisible := ConfigObject.AIWebsiteTab;
+  TabSheetChatAI.TabVisible := ConfigObject.AIEnabled and ConfigObject.AIWebsiteTab;
+end;
+
+function TMainForm.AIPanelShowing : Boolean;
+begin
+  if ConfigObject.AIPanelDocked then
+    Result := PanelAISide.Visible
+  else
+    Result := FAIFloatForm.Visible or FAIFloatPending;
 end;
 
 procedure TMainForm.SetAIPanelVisible(Show : Boolean);
 begin
-  if Show then
+  if not ConfigObject.AIEnabled then
+    Show := False;
+  if ConfigObject.AIPanelDocked then
   begin
-    PanelAISide.Visible := True;
-    SplitterAISide.Visible := True;
-    SplitterAISide.Left := PanelAISide.Left - SplitterAISide.Width;
-    if PageControlMain.ActivePage <> TabSheetSub then
-      PageControlMain.ActivePage := TabSheetSub;
+    FAIFloatPending := False;
+    if FAIFloatForm.Visible then
+      FAIFloatForm.Hide;
+    if Show then
+    begin
+      PanelAISide.Visible := True;
+      SplitterAISide.Visible := True;
+      SplitterAISide.Left := PanelAISide.Left - SplitterAISide.Width;
+    end
+    else
+    begin
+      SplitterAISide.Visible := False;
+      PanelAISide.Visible := False;
+    end;
   end
   else
   begin
     SplitterAISide.Visible := False;
-    PanelAISide.Visible := False;
+    PanelAISide.Visible := True;
+    if not Show then
+    begin
+      FAIFloatPending := False;
+      FAIFloatForm.Hide;
+    end
+    else if not Visible then
+      // the main window is not shown yet (start): shown with it, see TntFormActivate
+      FAIFloatPending := True
+    else if not FAIFloatForm.Visible then
+    begin
+      FAIFloatForm.PopupMode := pmExplicit;
+      FAIFloatForm.PopupParent := Self;
+      FAIFloatForm.Show;
+    end;
   end;
   MenuItemAIShowPanel.Checked := Show;
   ConfigObject.AIPanelVisible := Show;
+  if Show then
+    UpdateAIContextState;
+end;
+
+// FEATURE: anchored on the right of the main window, or in its own window.
+// The panel moves with all its content; the texts of the two rich edits are
+// put back (their window is made again).
+procedure TMainForm.SetAIPanelDocked(Docked : Boolean);
+var WasShown : Boolean;
+    ResultText, ContextText : WideString;
+begin
+  WasShown := Assigned(PanelAISide) and (PanelAISide.Parent <> nil) and AIPanelShowing;
+  ResultText := MemoAIResult.Text;
+  ContextText := MemoAIContext.Text;
+  SplitterAISide.Visible := False;
+  if FAIFloatForm.Visible then
+    FAIFloatForm.Hide;
+  FAIFloatPending := False;
+  PanelAISide.Visible := False;
+  if Docked then
+  begin
+    PanelAISide.Parent := Self;
+    PanelAISide.Align := alRight;
+    if ConfigObject.AIPanelWidth >= SplitterAISide.MinSize then
+      PanelAISide.Width := ConfigObject.AIPanelWidth;
+    // never wider than half the window
+    if PanelAISide.Width > ClientWidth div 2 then
+      PanelAISide.Width := Max(SplitterAISide.MinSize, ClientWidth div 2);
+  end
+  else
+  begin
+    PanelAISide.Parent := FAIFloatForm;
+    PanelAISide.Align := alClient;
+  end;
+  ConfigObject.AIPanelDocked := Docked;
+  ApplyAIBeside(True);
+  SetRichEditUnicodeText(MemoAIResult, ResultText);
+  SetRichEditUnicodeText(MemoAIContext, ContextText);
+  if Assigned(FAIChecks) then
+    AIChecksSetIssues(FAIChecks.Issues);
+  AIHistoryChanged;
+  UpdateAIDockControls;
+  SetAIPanelVisible(WasShown);
+end;
+
+procedure TMainForm.UpdateAIDockControls;
+begin
+  MenuItemAIDock.Checked := ConfigObject.AIPanelDocked;
+  if ConfigObject.AIPanelDocked then
+  begin
+    ButtonAIDock.Caption := 'Float';
+    ButtonAIDock.Hint := 'Puts the AI panel in its own window.';
+  end
+  else
+  begin
+    ButtonAIDock.Caption := 'Anchor right';
+    ButtonAIDock.Hint := 'Anchors the AI panel on the right of the main window, over its whole height.';
+  end;
+end;
+
+procedure TMainForm.ButtonAIDockClick(Sender : TObject);
+begin
+  SetAIPanelDocked(not ConfigObject.AIPanelDocked);
+  SetAIPanelVisible(True);
+end;
+
+procedure TMainForm.MenuItemAIDockClick(Sender : TObject);
+begin
+  ButtonAIDockClick(Sender);
+end;
+
+procedure TMainForm.AIFloatFormClose(Sender : TObject; var Action : TCloseAction);
+begin
+  Action := caHide;
+  MenuItemAIShowPanel.Checked := False;
+  ConfigObject.AIPanelVisible := False;
+end;
+
+procedure TMainForm.AIFloatFormActivate(Sender : TObject);
+begin
+  // back from Notepad: the context sheet may have changed
+  UpdateAIContextState;
+end;
+
+// Shows the panel on one of its tabs (as a click on the tab would).
+procedure TMainForm.ShowAIPanelTab(Tab : TTabSheet);
+begin
+  // FEATURE (0.9.2): beside the tabs (own window): already shown
+  if not Tab.TabVisible then
+  begin
+    SetAIPanelVisible(True);
+    if Tab = TabAIContext then
+      UpdateAIContextState;
+    if (not ConfigObject.AIPanelDocked) and FAIFloatForm.Visible then
+      FAIFloatForm.BringToFront;
+    Exit;
+  end;
+  SetAIPanelVisible(True);
+  if PageControlAI.ActivePage <> Tab then
+    PageControlAI.ActivePage := Tab;
+  PageControlAIChange(PageControlAI);
+  if ConfigObject.AIPanelDocked then
+    Exit;
+  if FAIFloatForm.Visible then
+    FAIFloatForm.BringToFront;
+end;
+
+procedure TMainForm.ShowAIPanelTabIndex(Index : Integer);
+begin
+  if (Index >= 0) and (Index < PageControlAI.PageCount) then
+    ShowAIPanelTab(PageControlAI.Pages[Index]);
+end;
+
+procedure TMainForm.PageControlAIChange(Sender : TObject);
+begin
+  ConfigObject.AIPanelTab := PageControlAI.ActivePageIndex;
+  if PageControlAI.ActivePage = TabAIChecks then
+    AIChecksPrepare
+  else if PageControlAI.ActivePage = TabAIContext then
+    UpdateAIContextState;
 end;
 
 procedure TMainForm.MenuItemAIShowPanelClick(Sender : TObject);
 begin
-  SetAIPanelVisible(not PanelAISide.Visible);
+  SetAIPanelVisible(not AIPanelShowing);
+end;
+
+procedure TMainForm.MenuItemAIHistoryClick(Sender : TObject);
+begin
+  ShowAIPanelTab(TabAIHistory);
 end;
 
 procedure TMainForm.MenuItemAISettingsClick(Sender : TObject);
@@ -21845,9 +22997,9 @@ end;
 
 procedure TMainForm.MenuItemAIAskClick(Sender : TObject);
 begin
-  SetAIPanelVisible(True);
-  if ButtonAskAI.Enabled then
-    ButtonAskAIClick(ButtonAskAI);
+  // FEATURE (0.9.2): what is ticked in the "Translate / check" tab
+  ShowAIPanelTab(TabAIChecks);
+  AIChecksAskSelected;
 end;
 
 procedure TMainForm.SplitterAISideMoved(Sender : TObject);
@@ -21867,6 +23019,254 @@ begin
     Key := #0;
     if ButtonAskAI.Enabled then
       ButtonAskAIClick(ButtonAskAI);
+  end;
+end;
+
+// FEATURE: the status bar says what the AI is doing ('' = nothing).
+procedure TMainForm.SetAIStatusBar(const S : WideString);
+begin
+  FAIStatusBusy := S;
+  UpdateAIStatusBar;
+end;
+
+// FEATURE (0.9.2): when the AI does nothing, the status bar says whether it
+// is on, and for each AI enabled whether it is ready:
+// "AI: off", "AI: on, no AI enabled", "AI: Claude ready, ChatGPT not signed in".
+procedure TMainForm.UpdateAIStatusBar;
+var T, H : WideString;
+
+  procedure Add(const Part, Detail : WideString);
+  begin
+    if T <> '' then
+      T := T + ', ';
+    T := T + Part;
+    H := H + #13#10 + Detail;
+  end;
+
+  procedure AddAccount(i : Integer; const Name, Prog : WideString);
+  begin
+    case FAIAccountState[i] of
+      -1 : Add(Name + ' checking...', Name + ' (' + Prog + '): checking the account...');
+      0 : Add(Name + ' not signed in', Name + ' (' + Prog + '): ' + FAIAccountText[i] +
+            '. AI menu > AI settings > Sign in.');
+      1 : Add(Name + ' ready', Name + ' (' + Prog + '): ' + FAIAccountText[i]);
+      2 : Add(Name + ' not installed', Name + ' (' + Prog + '): not found on this PC.');
+    end;
+  end;
+
+begin
+  if not Assigned(StatusBarPanelAI) then
+    Exit;
+  if FAIStatusBusy <> '' then
+  begin
+    StatusBarPanelAI.Caption := ' AI: ' + FAIStatusBusy;
+    StatusBarPanelAI.Hint := 'What the AI is doing. Click: the AI panel.';
+    Exit;
+  end;
+  T := '';
+  H := '';
+  if not ConfigObject.AIEnabled then
+  begin
+    T := 'off';
+    H := #13#10'AI is off: VSS starts no AI program and sends nothing to any AI.' +
+      #13#10'Click: AI settings, to turn it on.';
+  end
+  else
+  begin
+    if AIAllowClaudeCode then
+      AddAccount(0, 'Claude', 'Claude Code');
+    if AIAllowCodex then
+      AddAccount(1, 'ChatGPT', 'Codex');
+    if AIAllowAPIKeys then
+    begin
+      if (Trim(ConfigObject.ClaudeAPIKey) = '') and (Trim(ConfigObject.ChatGPTAPIKey) = '') and
+        (Trim(ConfigObject.GeminiAPIKey) = '') then
+        Add('API keys: none', 'API keys: enabled, but no key is set (Preferences > Dictionary).')
+      else
+        Add('API key', 'API keys: enabled.');
+    end;
+    if AIAllowServer then
+    begin
+      if Trim(ConfigObject.AIServerURL) = '' then
+        Add('server: no address', 'Server: enabled, but no address is set (AI settings).')
+      else
+        Add('server', 'Server: ' + ConfigObject.AIServerURL);
+    end;
+    if T = '' then
+    begin
+      T := 'on, no AI enabled';
+      H := #13#10'AI is on, but no AI is ticked: VSS uses none.' +
+        #13#10'Click: AI settings, to tick one.';
+    end
+    else
+      H := H + #13#10'Click: the AI panel.';
+  end;
+  StatusBarPanelAI.Caption := ' AI: ' + T;
+  StatusBarPanelAI.Hint := Copy(H, 3, MaxInt);
+end;
+
+procedure TMainForm.StatusBarPanelAIClick(Sender : TObject);
+begin
+  if Assigned(FAIChecks) and FAIChecks.Running then
+    ShowAIPanelTab(TabAIChecks)
+  else if FAIContextRunning then
+    ShowAIPanelTab(TabAIContext)
+  else if FAIBusy then
+    ShowAIPanelTab(TabAIChecks)
+  else if (not ConfigObject.AIEnabled) or not (AIAllowClaudeCode or AIAllowCodex or
+    AIAllowAPIKeys or AIAllowServer) then
+    MenuItemAISettingsClick(nil)
+  else
+    SetAIPanelVisible(True);
+end;
+
+// FEATURE: the state of the context sheet in the panel's header (green: it
+// is there; orange: not yet), and the sheet itself in the Context tab.
+procedure TMainForm.UpdateAIContextState;
+var F, Txt, Sheet : WideString;
+    Back : TColor;
+    Dark : Boolean;
+begin
+  if not Assigned(LabelAIContextState) then
+    Exit;
+  UpdateAISdhState;
+  Back := ColorToRGB(StyleServices.GetSystemColor(clBtnFace));
+  Dark := (GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114) div 1000 < 128;
+  F := AIContextFile;
+  Sheet := AIReadContext;
+  if F = '' then
+  begin
+    LabelAIContextState.Caption := 'No project';
+    LabelAIContextState.Font.Color := StyleServices.GetSystemColor(clGrayText);
+    LabelAIContextState.Hint := 'Open a project: its context sheet is shown here.';
+    Txt := 'Open a project: its context sheet is shown here.';
+  end
+  else if Sheet <> '' then
+  begin
+    LabelAIContextState.Caption := #$2714 + ' Context sheet ready (' +
+      FormatDateTime('dd/mm hh:nn', TFile.GetLastWriteTime(F)) + ')';
+    if Dark then
+      LabelAIContextState.Font.Color := $0060D060
+    else
+      LabelAIContextState.Font.Color := $00208020;
+    LabelAIContextState.Hint := 'The context sheet ' + WideExtractFileName(F) + ' is given to the AI with ' +
+      'every question and every check (Context tab; "Context..." to correct it).';
+    Txt := 'Context sheet: ' + F + #13#10 + 'Given to the AI with every question and every check. ' +
+      '"Context..." opens it in Notepad to correct it.' + #13#10#13#10 + Sheet;
+  end
+  else
+  begin
+    LabelAIContextState.Caption := #$26A0 + ' No context sheet yet';
+    if Dark then
+      LabelAIContextState.Font.Color := $0040A0FF
+    else
+      LabelAIContextState.Font.Color := $000060D0;
+    LabelAIContextState.Hint := 'Advised: "Get context" lets the AI write one (story, characters, who says ' +
+      AIAddressPair(GetTargetLanguage) + ' to whom, names and terms).';
+    Txt := 'No context sheet yet for this project (' + WideExtractFileName(F) + ').' + #13#10#13#10 +
+      '"Get context" lets the AI write one: the story, the characters, who says ' +
+      AIAddressPair(GetTargetLanguage) + ' to whom, ' +
+      'the names and terms. It is not required, but the questions and the AI checks are better with it: ' +
+      'each batch of the checks is a new question, and the sheet (with the glossary) is what keeps the ' +
+      'names and tu / vous the same from one batch to the next.' + #13#10 +
+      '"Context..." lets you write it yourself.';
+  end;
+  if not FAIContextRunning then
+    SetRichEditUnicodeText(MemoAIContext, Txt);
+  // FEATURE (0.9.2): where the sheet is (or will be written)
+  if Assigned(LabelAIContextPath) then
+  begin
+    if F = '' then
+      LabelAIContextPath.Caption := ' No project.'
+    else if Sheet <> '' then
+      LabelAIContextPath.Caption := ' File: ' + F
+    else
+      LabelAIContextPath.Caption := ' Not written yet. "Get context" writes it here: ' + F;
+    LabelAIContextPath.Hint := Trim(LabelAIContextPath.Caption);
+    ButtonAIContextFolder.Enabled := F <> '';
+  end;
+end;
+
+// FEATURE: one entry of the History tab (Ask and Get context; the AI checks
+// make theirs in StartAIChecks / AIChecksArchive).
+procedure TMainForm.AddAIHistory(Kind : TAIHistoryKind; StartTime : TDateTime; StartTick : UInt64;
+  const Title, Outcome, Detail : WideString);
+var E : TAIHistoryEntry;
+begin
+  E := TAIHistoryEntry.Create;
+  E.Kind := Kind;
+  E.When := StartTime;
+  E.Seconds := (GetTickCount64 - StartTick) div 1000;
+  E.Title := Title;
+  E.Outcome := Outcome;
+  E.Detail := Detail;
+  E.Model := FAIModelUsed;
+  if FAIQuotaUsed <> '' then
+    E.Quota := 'now: ' + FAIQuotaUsed;
+  // FEATURE (0.9.2): its tokens
+  E.Usage := FAIUsageLast;
+  E.Requests := 1;
+  if Assigned(CurrentProject) then
+    E.Project := CurrentProject.Filename;
+  AIHistoryAdd(E);
+end;
+
+// For the test bench: the state of the AI panel.
+// For the test bench: 1/0 per item of the AI menu ('-' for a separator).
+function TMainForm.AIMenuEnabledText : string;
+var i : Integer;
+begin
+  Result := '';
+  for i := 0 to MenuItemAI.Count - 1 do
+    if MenuItemAI.Items[i].Caption = '-' then
+      Result := Result + '-'
+    else
+      Result := Result + IntToStr(Ord(MenuItemAI.Items[i].Enabled));
+end;
+
+function TMainForm.AIPanelState : string;
+var SL : TStringList;
+    i : Integer;
+    E : TAIHistoryEntry;
+begin
+  SL := TStringList.Create;
+  try
+    SL.Add(Format('docked=%d shown=%d floatvisible=%d panelvisible=%d tab=%d width=%d', [Ord(ConfigObject.AIPanelDocked),
+      Ord(AIPanelShowing), Ord(FAIFloatForm.Visible), Ord(PanelAISide.Visible), PageControlAI.ActivePageIndex,
+      PanelAISide.Width]));
+    SL.Add(Format('panel=%d,%d %dx%d parent=%s float=%d,%d %dx%d main=%dx%d content=%d', [PanelAISide.Left,
+      PanelAISide.Top, PanelAISide.Width, PanelAISide.Height, PanelAISide.Parent.ClassName, FAIFloatForm.Left,
+      FAIFloatForm.Top, FAIFloatForm.Width, FAIFloatForm.Height, ClientWidth, ClientHeight, MainContentWidth]));
+    SL.Add('context=' + LabelAIContextState.Caption + ' color=' + IntToHex(LabelAIContextState.Font.Color, 8));
+    SL.Add('sdh=' + LabelAISdhState.Caption + ' valid=' + IntToStr(Ord(AISdhValid)) + ' file=' + AISdhVOFile +
+      ' report=' + StringReplace(FAISdhReport, #13#10, ' / ', [rfReplaceAll]));
+    SL.Add('contextpath=' + LabelAIContextPath.Caption + ' tabs=' + TabAIChecks.Caption + ',' +
+      IntToStr(Ord(TabAISubtitle.TabVisible)));
+    SL.Add('statusbar=' + StatusBarPanelAI.Caption);
+    SL.Add('statushint=' + StringReplace(StatusBarPanelAI.Hint, #13#10, ' / ', [rfReplaceAll]));
+    SL.Add(Format('beside=ctx=%d hist=%d checks=%d,%d tabs=%d,%d ctxin=%s histin=%s float=%dx%d minw=%d ctx=%d,%d hist=%d,%d main=%d header=%d', [
+      Ord(PanelAIBesideContext.Visible), Ord(PanelAIBesideHistory.Visible), Ord(CheckBoxAIBesideContext.Visible),
+      Ord(CheckBoxAIBesideHistory.Visible), Ord(TabAIContext.TabVisible), Ord(TabAIHistory.TabVisible),
+      MemoAIContext.Parent.Parent.ClassName + '.' + IfThen(MemoAIContext.Parent = TabAIContext, 'tab', 'pane'),
+      IfThen(TabAIHistory.ControlCount > 0, 'tab', 'pane'), FAIFloatForm.Width, FAIFloatForm.Height,
+      FAIFloatForm.Constraints.MinWidth, PanelAIBesideContext.Left, PanelAIBesideContext.Width,
+      PanelAIBesideHistory.Left, PanelAIBesideHistory.Width, PanelAISide.Width, PanelAIHeader.Height]));
+    SL.Add(Format('aiswitch=enabled=%d allow=%d%d%d%d provider=%d menu=%s popup=%d website=%d accounts=%d,%d', [
+      Ord(ConfigObject.AIEnabled), Ord(AIAllowClaudeCode), Ord(AIAllowCodex), Ord(AIAllowAPIKeys),
+      Ord(AIAllowServer), ComboBoxChatAPIProvider.ItemIndex, AIMenuEnabledText, Ord(MenuItemAIAskPopup.Visible),
+      Ord(TabSheetChatAI.TabVisible), FAIAccountState[0], FAIAccountState[1]]));
+    SL.Add('checks=' + StringReplace(AIChecksStatusText, #13#10, ' / ', [rfReplaceAll]));
+    SL.Add('contexttext=' + Copy(StringReplace(MemoAIContext.Text, #13#10, ' / ', [rfReplaceAll]), 1, 300));
+    SL.Add(Format('history=%d', [AIHistory.Count]));
+    for i := 0 to AIHistory.Count - 1 do
+    begin
+      E := AIHistory[i];
+      SL.Add(Format('%d|%d|%s|%s|%d|%s|%s|%d|%s|req=%d %s', [i, Ord(E.Kind), E.Title, E.Outcome, E.Seconds, E.Model,
+        E.Quota, E.Issues.Count, E.Project, E.Requests, AIUsageText(E.Usage, True)]));
+    end;
+    Result := SL.Text;
+  finally
+    SL.Free;
   end;
 end;
 
@@ -21925,21 +23325,40 @@ begin
     Result := ''
   else
     Result := #13#10#13#10 + 'Answered by: ' + FAIModelUsed;
+  // FEATURE: the quota of the account, as the answer left it
+  if FAIQuotaUsed <> '' then
+    Result := Result + #13#10 + 'Quota of your account now: ' + FAIQuotaUsed;
 end;
 
 // Runs the AI chosen (Claude Code, Codex or a server) in a thread; OnDone
 // gets the answer (or the error) in the main thread.
 procedure TMainForm.RunAIRequest(const SystemPrompt, Prompt : WideString; AllowWeb : Boolean;
-  TimeoutMs : Cardinal; const OnDone : TAIDoneProc);
+  TimeoutMs : Cardinal; const OnDone : TAIDoneProc; const Busy : WideString = '');
 var ProviderIndex : Integer;
     Exe, Model, Effort, ServerURL, ServerModel, ServerKey : string;
     ProviderName, APIKey : string;
     SysP, P, Via : string;
     Done : TAIDoneProc;
+    WantBefore : Boolean;
 begin
   Done := OnDone;
   ProviderIndex := ComboBoxChatAPIProvider.ItemIndex;
   FAIModelUsed := '';
+  FAIQuotaUsed := '';
+  FAIQuotaBefore := '';
+  FillChar(FAIUsageLast, SizeOf(FAIUsageLast), 0);
+  WantBefore := FAIQuotaBeforeWanted;
+  FAIQuotaBeforeWanted := False;
+  // FEATURE (0.9.2): only the AIs enabled in Preferences > AI
+  if not AIProviderAllowed(ProviderIndex) then
+  begin
+    if not ConfigObject.AIEnabled then
+      OnDone(False, 'AI is off. AI menu > AI settings: tick "Enable AI", then the AI to use.')
+    else
+      OnDone(False, 'This AI (' + ComboBoxChatAPIProvider.Text + ') is not enabled. ' +
+        'AI menu > AI settings: tick it under "Use of AI".');
+    Exit;
+  end;
   case ProviderIndex of
     3 : Via := 'Claude Code';
     5 : Via := 'Codex';
@@ -22012,15 +23431,23 @@ begin
   FAIBusy := True;
   ButtonAskAI.Enabled := False;
   ButtonAIGetContext.Enabled := False;
+  SetAIStatusBar(Busy);
   SysP := SystemPrompt;
   P := Prompt;
   TThread.CreateAnonymousThread(
     procedure
-    var Answer, Err, Used : string;
+    var Answer, Err, Used, Quota, Before : string;
         OK : Boolean;
+        Usage : TAIUsage;
     begin
       Used := '';
+      Quota := '';
+      Before := '';
+      FillChar(Usage, SizeOf(Usage), 0);
       try
+        // Codex: the quota before (AI checks), read without using any
+        if (ProviderIndex = 5) and WantBefore then
+          Before := CodexQuota(Exe);
         case ProviderIndex of
           3 : OK := RunClaudeCode(Exe, Model, Effort, SysP, P, AllowWeb, TimeoutMs, Answer, Err);
           5 : OK := RunCodex(Exe, Model, Effort, SysP, P, AllowWeb, TimeoutMs, Answer, Err);
@@ -22032,6 +23459,16 @@ begin
           OK := RunOpenAICompatible(ServerURL, ServerKey, ServerModel, SysP, P, TimeoutMs, Answer, Err);
         end;
         Used := TakeLastAIModel;
+        // FEATURE (0.9.2): the tokens; with an API key, an estimate of the price
+        Usage := TakeLastAIUsage;
+        if ProviderIndex <= 2 then
+          if Used <> '' then
+            AIEstimateCostUSD(Used, Usage)
+          else
+            AIEstimateCostUSD(Model, Usage);
+        Quota := TakeLastAIQuota;  // Claude Code: from its answer
+        if OK and (ProviderIndex = 5) then
+          Quota := CodexQuota(Exe);
       except
         on E : Exception do
         begin
@@ -22057,10 +23494,16 @@ begin
             FAIModelUsed := Used + ' (' + Via + ')'
           else
             FAIModelUsed := '';
+          FAIQuotaUsed := Quota;
+          FAIQuotaBefore := Before;
+          FAIUsageLast := Usage;
           if OK then
             Done(True, Answer)
           else
             Done(False, Err);
+          // the next batch of the AI checks has already said what it does
+          if not FAIBusy then
+            SetAIStatusBar('');
         end);
     end
   ).Start;
@@ -22097,8 +23540,10 @@ procedure TMainForm.ButtonAIGetContextClick(Sender : TObject);
 var Prompt : TStringList;
     LangName, Sdh : WideString;
     Hint : string;
+    StartTime : TDateTime;
+    StartTick : UInt64;
 begin
-  SetAIPanelVisible(True);
+  ShowAIPanelTab(TabAIContext);
   if FAIBusy then
     Exit;
   if (not Assigned(CurrentProject)) or (CurrentProject.Filename = '') then
@@ -22162,34 +23607,50 @@ begin
     Prompt.Add('- Characters: name, who they are, how they are related, and how each one ' +
       'addresses the others in ' + LangName + ' (formal or familiar "you": tu / vous in French, ' +
       'tu / Lei in Italian, du / Sie in German, singular / plural in Greek...), from their ' +
-      'relationship and, when there is one, the speaker names of the SDH.');
+      'relationship and, when there is one, the speaker names of the SDH. By default, staff (waiters, ' +
+      'shop assistants, police officers, employees...) use the polite form with the people they serve, and ' +
+      'a "you" said to several people is the plural form: say it where it applies.');
     Prompt.Add('- Names, places, institutions, recurring terms and jargon, with the translation ' +
       'to use (or "keep as is").');
     Prompt.Add('- Pitfalls: wordplay, references, double meanings, running jokes.');
     Prompt.Add('Say where you are not sure. Answer with the sheet only.');
-    FillAIProposals('', 3);
-    SetRichEditUnicodeText(MemoAIResult, 'Getting the context of the episode (reading the VO, ' +
+    // FEATURE: in the Context tab, apart from the answers about a subtitle
+    SetRichEditUnicodeText(MemoAIContext, 'Getting the context of the episode (reading the VO, ' +
       'searching the web)... This can take a few minutes.');
+    FAIContextRunning := True;
+    StartTime := Now;
+    StartTick := GetTickCount64;
     RunAIRequest(AI_CONTEXT_SYSTEM_PROMPT, Prompt.Text, True, 900000,
       procedure(OK : Boolean; Answer : WideString)
       var F : WideString;
       begin
         if not OK then
         begin
-          SetRichEditUnicodeText(MemoAIResult, 'ERROR: ' + Answer);
+          FAIContextRunning := False;
+          SetRichEditUnicodeText(MemoAIContext, 'ERROR: ' + Answer);
+          AddAIHistory(ahkContext, StartTime, StartTick, 'Get context', 'error', Answer);
           Exit;
         end;
         F := AIContextFile;
         try
+          if F = '' then
+            raise Exception.Create('the project was closed');
           TFile.WriteAllText(F, PlainContextSheet(Answer) + sLineBreak, TEncoding.UTF8);
-          SetRichEditUnicodeText(MemoAIResult, 'CONTEXT SHEET, saved in ' + WideExtractFileName(F) +
-            ' and given to the AI with every question ("Context..." to correct it):' + #13#10#13#10 +
+          UpdateAIContextState;
+          SetRichEditUnicodeText(MemoAIContext, 'CONTEXT SHEET, saved in ' + WideExtractFileName(F) +
+            ' and given to the AI with every question and every check ("Context..." to correct it):' + #13#10#13#10 +
             PlainContextSheet(Answer) + AIModelLine);
+          AddAIHistory(ahkContext, StartTime, StartTick, 'Get context', 'saved in ' + WideExtractFileName(F),
+            PlainContextSheet(Answer));
         except
           on E : Exception do
-            SetRichEditUnicodeText(MemoAIResult, 'Could not save ' + F + ': ' + E.Message + #13#10#13#10 + Answer);
+          begin
+            SetRichEditUnicodeText(MemoAIContext, 'Could not save ' + F + ': ' + E.Message + #13#10#13#10 + Answer);
+            AddAIHistory(ahkContext, StartTime, StartTick, 'Get context', 'not saved: ' + E.Message, Answer);
+          end;
         end;
-      end);
+        FAIContextRunning := False;
+      end, 'getting the context of the episode...');
   finally
     Prompt.Free;
   end;
@@ -22213,6 +23674,7 @@ begin
     TFile.WriteAllText(F, '', TEncoding.UTF8);
   end;
   ShellExecute(Handle, 'open', 'notepad.exe', PWideChar('"' + F + '"'), nil, SW_SHOWNORMAL);
+  UpdateAIContextState;
 end;
 
 // The VO with its SDH (speaker names, sounds), when the project's VO is the
@@ -22223,6 +23685,10 @@ function TMainForm.AISdhVOFile : WideString;
 const NoSdh = '.nosdh.srt';
 begin
   Result := '';
+  // FEATURE (0.9.2): the VO SDH of the project (AI panel), else as before
+  if Assigned(CurrentProject) and (CurrentProject.SubtitlesVOSdh <> '') and
+    WideFileExists(CurrentProject.SubtitlesVOSdh) then
+    Exit(CurrentProject.SubtitlesVOSdh);
   if Assigned(CurrentProject) and EndsText(NoSdh, CurrentProject.SubtitlesVO) then
   begin
     Result := Copy(CurrentProject.SubtitlesVO, 1, Length(CurrentProject.SubtitlesVO) - Length(NoSdh)) + '.srt';
@@ -22273,9 +23739,704 @@ begin
   end;
 end;
 
+// -----------------------------------------------------------------------------
+// FEATURE (0.9.2): the VO SDH of the AI panel (header, row 3). The VO with
+// its SDH (speaker names, sounds, music) tells the AI who speaks; tu / vous
+// needs it. It is checked without the AI: SDH marks, the same times as the
+// VO, words in common with the VO (the same language).
+
+function TMainForm.AISdhCheck(const F : WideString; out Report : WideString; out Score : Double) : Boolean;
+var Parser : TSRTParser;
+    Sub : TSRTSubtitle;
+    i, j, k, N, Marks, Counted, Matched, Words, Known, InNear : Integer;
+    VOWords : TDictionary<string, Integer>;
+    Near : TStringList;
+    SubWords : TStringList;
+    R : TSubtitleRange;
+    HasVO : Boolean;
+    MarkPct, SamePct, WordPct : Double;
+
+  function IsMark(const S : string) : Boolean;
+  var L : TStringList;
+      kk, c, m : Integer;
+      Head, Line : string;
+      Upper : Boolean;
+  begin
+    Result := (Pos('[', S) > 0) or (Pos(#$266A, S) > 0) or (Pos(#$266B, S) > 0) or
+      ((Pos('(', S) > 0) and (Pos(')', S) > 0));
+    if Result then
+      Exit;
+    // a speaker name: "JOHN:", "- MAN 2: ..."
+    L := TStringList.Create;
+    try
+      L.Text := S;
+      for kk := 0 to L.Count - 1 do
+      begin
+        Line := Trim(L[kk]);
+        if StartsText('-', Line) then
+          Line := Trim(Copy(Line, 2, MaxInt));
+        c := Pos(':', Line);
+        if (c < 3) or (c > 30) then
+          Continue;
+        Head := Copy(Line, 1, c - 1);
+        Upper := False;
+        for m := 1 to Length(Head) do
+          if IsCharAlphaW(Head[m]) then
+          begin
+            if IsCharLowerW(Head[m]) then
+            begin
+              Upper := False;
+              Break;
+            end;
+            Upper := True;
+          end;
+        if Upper then
+          Exit(True);
+      end;
+    finally
+      L.Free;
+    end;
+  end;
+
+  // The words (3 letters or more, lower case) of what is said: not what is
+  // in brackets, nor a speaker name before ":".
+  procedure SaidWords(const S : string; Dst : TStrings);
+  var L : TStringList;
+      kk, m, c, Depth : Integer;
+      Line, W : string;
+      Upper : Boolean;
+  begin
+    L := TStringList.Create;
+    try
+      L.Text := S;
+      for kk := 0 to L.Count - 1 do
+      begin
+        Line := Trim(L[kk]);
+        if StartsText('-', Line) then
+          Line := Trim(Copy(Line, 2, MaxInt));
+        c := Pos(':', Line);
+        if (c >= 2) and (c <= 30) then
+        begin
+          Upper := False;
+          for m := 1 to c - 1 do
+            if IsCharAlphaW(Line[m]) then
+            begin
+              if IsCharLowerW(Line[m]) then
+              begin
+                Upper := False;
+                Break;
+              end;
+              Upper := True;
+            end;
+          if Upper then
+            Line := Copy(Line, c + 1, MaxInt);
+        end;
+        W := '';
+        Depth := 0;
+        for m := 1 to Length(Line) + 1 do
+        begin
+          if (m <= Length(Line)) and ((Line[m] = '[') or (Line[m] = '(')) then
+            Inc(Depth)
+          else if (m <= Length(Line)) and ((Line[m] = ']') or (Line[m] = ')')) then
+            Depth := Max(0, Depth - 1)
+          else if (m <= Length(Line)) and (Depth = 0) and IsCharAlphaW(Line[m]) then
+          begin
+            W := W + AnsiLowerCase(Line[m]);
+            Continue;
+          end;
+          if Length(W) >= 3 then
+            Dst.Add(W);
+          W := '';
+        end;
+      end;
+    finally
+      L.Free;
+    end;
+  end;
+
+begin
+  Result := False;
+  Score := 0;
+  Report := '';
+  Parser := TSRTParser.Create;
+  VOWords := TDictionary<string, Integer>.Create;
+  Near := TStringList.Create;
+  SubWords := TStringList.Create;
+  try
+    Near.Sorted := True;
+    Near.Duplicates := dupIgnore;
+    try
+      Parser.Load(F, 1252);
+    except
+      Report := 'The file cannot be read as subtitles (.srt).';
+      Exit;
+    end;
+    N := Parser.GetCount;
+    if N < 10 then
+    begin
+      Report := Format('Only %d subtitles: not the subtitles of an episode.', [N]);
+      Exit;
+    end;
+    HasVO := Assigned(WAVDisplayer) and (WAVDisplayer.RangeListVO.Count > 0);
+    if HasVO then
+      for j := 0 to WAVDisplayer.RangeListVO.Count - 1 do
+      begin
+        SubWords.Clear;
+        SaidWords(StripTags(TSubtitleRange(WAVDisplayer.RangeListVO[j]).Text), SubWords);
+        for k := 0 to SubWords.Count - 1 do
+          VOWords.AddOrSetValue(SubWords[k], 1);
+      end;
+    Marks := 0;
+    Counted := 0;
+    Matched := 0;
+    Words := 0;
+    Known := 0;
+    for i := 0 to N - 1 do
+    begin
+      Sub := Parser.GetAt(i);
+      if IsMark(StripTags(Sub.Text)) then
+        Inc(Marks);
+      if not HasVO then
+        Continue;
+      SubWords.Clear;
+      SaidWords(StripTags(Sub.Text), SubWords);
+      if SubWords.Count = 0 then
+        Continue;
+      Inc(Counted);
+      // what the VO says at the same time (half a second around)
+      Near.Clear;
+      for j := 0 to WAVDisplayer.RangeListVO.Count - 1 do
+      begin
+        R := TSubtitleRange(WAVDisplayer.RangeListVO[j]);
+        if (R.StartTime < Sub.Stop + 500) and (R.StopTime > Sub.Start - 500) then
+          SaidWords(StripTags(R.Text), Near);
+      end;
+      InNear := 0;
+      for k := 0 to SubWords.Count - 1 do
+      begin
+        Inc(Words);
+        if VOWords.ContainsKey(SubWords[k]) then
+          Inc(Known);
+        if Near.IndexOf(SubWords[k]) >= 0 then
+          Inc(InNear);
+      end;
+      if InNear * 2 >= SubWords.Count then
+        Inc(Matched);
+    end;
+    MarkPct := Marks * 100 / N;
+    Report := Format('%d subtitles, SDH marks (speaker names, sounds, music) in %d of them (%.0f %%)',
+      [N, Marks, MarkPct]);
+    Score := MarkPct;
+    Result := (Marks >= 10) and (MarkPct >= 3);
+    if HasVO then
+    begin
+      if Counted > 0 then
+        SamePct := Matched * 100 / Counted
+      else
+        SamePct := 0;
+      if Words > 0 then
+        WordPct := Known * 100 / Words
+      else
+        WordPct := 0;
+      Report := Report + Format(', the same words as the VO at the same time: %.0f %%', [SamePct]);
+      Score := Score + SamePct;
+      if WordPct < 25 then
+      begin
+        Result := False;
+        Report := Report + '. Not in the language of the VO.';
+      end
+      else if SamePct < 50 then
+      begin
+        Result := False;
+        Report := Report + '. Not what the VO says at the same times: another episode, or another version ' +
+          '(other times)?';
+      end;
+    end
+    else
+      Report := Report + ' (not compared with the VO: no VO loaded)';
+    if (Marks < 10) or (MarkPct < 3) then
+    begin
+      if EndsText('.', Report) then
+        Report := Report + ' Too few SDH marks: not the SDH.'
+      else
+        Report := Report + '. Too few SDH marks: not the SDH.';
+    end
+    else if Result then
+      Report := Report + '.';
+  finally
+    SubWords.Free;
+    Near.Free;
+    VOWords.Free;
+    Parser.Free;
+  end;
+end;
+
+// The VO SDH of the project is correct (checked once per file, date and VO).
+function TMainForm.AISdhValid : Boolean;
+var F, Key, Rep : WideString;
+    Score : Double;
+begin
+  Result := False;
+  F := AISdhVOFile;
+  if F = '' then
+  begin
+    FAISdhCheckedFile := '';
+    FAISdhValid := False;
+    FAISdhReport := '';
+    Exit;
+  end;
+  Key := F + '|' + FloatToStr(TFile.GetLastWriteTime(F)) + '|' + IntToStr(WAVDisplayer.RangeListVO.Count);
+  if Key <> FAISdhCheckedFile then
+  begin
+    FAISdhValid := AISdhCheck(F, Rep, Score);
+    FAISdhReport := Rep;
+    FAISdhCheckedFile := Key;
+    FAISdhCheckedTime := Now;
+  end;
+  Result := FAISdhValid;
+end;
+
+procedure TMainForm.UpdateAISdhState;
+var F : WideString;
+    Back : TColor;
+    Dark, HasProject : Boolean;
+begin
+  if not Assigned(LabelAISdhState) then
+    Exit;
+  Back := ColorToRGB(StyleServices.GetSystemColor(clBtnFace));
+  Dark := (GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114) div 1000 < 128;
+  HasProject := Assigned(CurrentProject) and (CurrentProject.Filename <> '');
+  F := '';
+  if HasProject then
+    F := AISdhVOFile;
+  if not HasProject then
+  begin
+    LabelAISdhState.Caption := 'No VO SDH';
+    LabelAISdhState.Font.Color := StyleServices.GetSystemColor(clGrayText);
+    LabelAISdhState.Hint := 'Open a project: its VO SDH is shown here.';
+  end
+  else if F = '' then
+  begin
+    LabelAISdhState.Caption := 'No VO SDH';
+    LabelAISdhState.Font.Color := StyleServices.GetSystemColor(clGrayText);
+    LabelAISdhState.Hint := 'The VO with its SDH (speaker names, sounds, music) tells the AI who speaks. ' +
+      AIAddressPair(GetTargetLanguage) + ' needs it.'#13#10'"Load..." loads it from a file, "From the video" ' +
+      'looks for it in the video; "Clean the SDH of the VO" sets it too.';
+  end
+  else if AISdhValid then
+  begin
+    LabelAISdhState.Caption := #$2714 + ' VO SDH: ' + WideExtractFileName(F) + ' (adds tokens)';
+    if Dark then
+      LabelAISdhState.Font.Color := $0060D060
+    else
+      LabelAISdhState.Font.Color := $00208020;
+    LabelAISdhState.Hint := F + #13#10 + FAISdhReport + #13#10 + 'Sent to the AI with each request (around ' +
+      'the subtitles asked, or all of it with the whole episode as context): it tells who speaks, and adds tokens.';
+  end
+  else
+  begin
+    LabelAISdhState.Caption := #$2716 + ' VO SDH not usable: ' + WideExtractFileName(F);
+    if Dark then
+      LabelAISdhState.Font.Color := $006060FF
+    else
+      LabelAISdhState.Font.Color := $002020C0;
+    LabelAISdhState.Hint := F + #13#10 + FAISdhReport;
+  end;
+  if FAISdhExtracting then
+    LabelAISdhState.Caption := 'Looking for the VO SDH in the video...';
+  ButtonAISdhLoad.Enabled := HasProject and not FAISdhExtracting;
+  ButtonAISdhExtract.Enabled := HasProject and not FAISdhExtracting and (CurrentProject.VideoSource <> '');
+end;
+
+procedure TMainForm.SetAISdhFile(const F : WideString);
+begin
+  if not Assigned(CurrentProject) then
+    Exit;
+  CurrentProject.SubtitlesVOSdh := F;
+  SaveProject(CurrentProject, True);
+  FAISdhCheckedFile := '';
+  UpdateAISdhState;
+  AIChecksPrepare;
+end;
+
+procedure TMainForm.ButtonAISdhLoadClick(Sender : TObject);
+var Dlg : TTntOpenDialog;
+    Rep : WideString;
+    Score : Double;
+begin
+  if (not Assigned(CurrentProject)) or (CurrentProject.Filename = '') then
+    Exit;
+  Dlg := TTntOpenDialog.Create(Self);
+  try
+    Dlg.Title := 'Load the VO SDH';
+    Dlg.Filter := 'Subtitles (*.srt)|*.srt|All files (*.*)|*.*';
+    Dlg.Options := Dlg.Options + [ofFileMustExist];
+    if CurrentProject.SubtitlesVO <> '' then
+      Dlg.InitialDir := WideExtractFileDir(CurrentProject.SubtitlesVO)
+    else
+      Dlg.InitialDir := WideExtractFileDir(CurrentProject.Filename);
+    if not Dlg.Execute then
+      Exit;
+    if not AISdhCheck(Dlg.FileName, Rep, Score) then
+    begin
+      MessageBoxW(Handle, PWideChar('This file does not look like the VO SDH of this episode: it is not used.' +
+        #13#10#13#10 + Rep), PWideChar(WideString('Load the VO SDH')), MB_OK or MB_ICONWARNING);
+      Exit;
+    end;
+    SetAISdhFile(Dlg.FileName);
+  finally
+    Dlg.Free;
+  end;
+end;
+
+// "From the video": the text subtitle tracks of the video are read with
+// ffmpeg (all of them in one pass), then checked as "Load..." does; the
+// best one is saved next to the project.
+procedure TMainForm.ButtonAISdhExtractClick(Sender : TObject);
+var Video, FF, OutDir, Proj : string;
+begin
+  if (not Assigned(CurrentProject)) or (CurrentProject.Filename = '') or FAISdhExtracting then
+    Exit;
+  Video := CurrentProject.VideoSource;
+  FF := ExtractFileDir(ParamStr(0)) + '\mkvtoolnix\ffmpeg.exe';
+  FAISdhExtractMsg := '';
+  if (Video = '') or not FileExists(Video) then
+    FAISdhExtractMsg := 'The video of the project was not found.'
+  else if not FileExists(FF) then
+    FAISdhExtractMsg := 'ffmpeg.exe was not found in the "mkvtoolnix" folder of VisualSubSync.';
+  if FAISdhExtractMsg <> '' then
+  begin
+    if AIConfirmAuto = 0 then
+      MessageBoxW(Handle, PWideChar(FAISdhExtractMsg), PWideChar(WideString('VO SDH from the video')),
+        MB_OK or MB_ICONWARNING);
+    Exit;
+  end;
+  FAISdhExtracting := True;
+  UpdateAISdhState;
+  Proj := CurrentProject.Filename;
+  OutDir := TPath.Combine(TPath.GetTempPath, Format('vss_sdh_%d', [GetTickCount64]));
+  ForceDirectories(OutDir);
+  TThread.CreateAnonymousThread(
+    procedure
+    var Code, i, k : Integer;
+        Listing, Err, Out2, Err2, Maps, Line, Codec : string;
+        Lines : TStringList;
+        Tracks : TArray<string>;
+    begin
+      Listing := '';
+      SetLength(Tracks, 0);
+      try
+        RunWithInput(QuoteArg(FF) + ' -nostdin -hide_banner -i ' + QuoteArg(Video), OutDir, '', 60000, Code,
+          Listing, Err);
+        Listing := Listing + Err;
+        Lines := TStringList.Create;
+        try
+          Lines.Text := Listing;
+          k := 0;
+          Maps := '';
+          for i := 0 to Lines.Count - 1 do
+          begin
+            Line := Trim(Lines[i]);
+            if not (StartsText('Stream #', Line) and (Pos(': Subtitle: ', Line) > 0)) then
+              Continue;
+            Codec := Trim(Copy(Line, Pos(': Subtitle: ', Line) + Length(': Subtitle: '), MaxInt));
+            if Pos(' ', Codec) > 0 then
+              Codec := Copy(Codec, 1, Pos(' ', Codec) - 1);
+            Codec := LowerCase(Trim(StringReplace(Codec, ',', '', [rfReplaceAll])));
+            if (Codec = 'subrip') or (Codec = 'srt') or (Codec = 'ass') or (Codec = 'ssa') or
+              (Codec = 'mov_text') or (Codec = 'webvtt') or (Codec = 'text') then
+            begin
+              Maps := Maps + Format(' -map 0:s:%d -c:s srt ', [k]) + QuoteArg(OutDir + Format('\track%d.srt', [k]));
+              Tracks := Tracks + [Format('%d|%s', [k, Line])];
+            end
+            else
+              Tracks := Tracks + [Format('%d|%s|picture', [k, Line])];
+            Inc(k);
+          end;
+        finally
+          Lines.Free;
+        end;
+        if Maps <> '' then
+          RunWithInput(QuoteArg(FF) + ' -nostdin -y -hide_banner -loglevel error -i ' + QuoteArg(Video) + Maps,
+            OutDir, '', 900000, Code, Out2, Err2);
+      except
+        on E : Exception do
+          Listing := 'ERROR ' + E.Message;
+      end;
+      TThread.Queue(nil,
+        procedure
+        begin
+          AISdhExtractDone(Proj, Listing, Tracks, OutDir);
+        end);
+    end).Start;
+end;
+
+procedure TMainForm.AISdhExtractDone(const ProjectFile, Listing : string; const Tracks : TArray<string>;
+  const OutDir : string);
+var i, Best : Integer;
+    BestScore, Score : Double;
+    Rep, Msg, Dest, BestName : WideString;
+    BestFile, Fn, Desc, Name : string;
+    Parts : TArray<string>;
+begin
+  FAISdhExtracting := False;
+  try
+    if (not Assigned(CurrentProject)) or not SameText(CurrentProject.Filename, ProjectFile) then
+      Exit;
+    Best := -1;
+    BestScore := -1;
+    Msg := '';
+    for i := 0 to High(Tracks) do
+    begin
+      Parts := Tracks[i].Split(['|']);
+      if Length(Parts) < 2 then
+        Continue;
+      // "Stream #0:3(eng): Subtitle: subrip (srt) (hearing impaired)" -> "track 1 (eng, subrip ...)"
+      Desc := Parts[1];
+      if Pos(': Subtitle: ', Desc) > 0 then
+      begin
+        Name := Copy(Desc, Pos('(', Desc) + 1, 3);
+        if (Pos('(', Desc) = 0) or (Pos('(', Desc) > Pos(': Subtitle: ', Desc)) then
+          Name := '?';
+        Desc := Name + ', ' + Trim(Copy(Desc, Pos(': Subtitle: ', Desc) + Length(': Subtitle: '), MaxInt));
+      end;
+      Desc := Format('Track %d (%s)', [StrToIntDef(Parts[0], 0) + 1, Desc]);
+      if Length(Parts) > 2 then
+      begin
+        Msg := Msg + Desc + ': pictures, not text (it needs OCR).' + #13#10;
+        Continue;
+      end;
+      Fn := OutDir + '\track' + Parts[0] + '.srt';
+      if (not FileExists(Fn)) or (TFile.GetSize(Fn) = 0) then
+      begin
+        Msg := Msg + Desc + ': could not be read.' + #13#10;
+        Continue;
+      end;
+      if AISdhCheck(Fn, Rep, Score) then
+      begin
+        Msg := Msg + Desc + ': ' + Rep + #13#10;
+        if Score > BestScore then
+        begin
+          Best := i;
+          BestScore := Score;
+          BestFile := Fn;
+          BestName := Desc;
+        end;
+      end
+      else
+        Msg := Msg + Desc + ': ' + Rep + #13#10;
+    end;
+    if StartsText('ERROR', Listing) then
+      Msg := 'The video could not be read: ' + Listing
+    else if Length(Tracks) = 0 then
+      Msg := 'The video has no subtitle track.';
+    if Best >= 0 then
+    begin
+      Dest := WideChangeFileExt(ProjectFile, '.vo-sdh.srt');
+      if CopyFileW(PWideChar(WideString(BestFile)), PWideChar(Dest), False) then
+      begin
+        SetAISdhFile(Dest);
+        Msg := 'The VO SDH was found: ' + BestName + '. It is saved next to the project:' + #13#10 + Dest +
+          #13#10#13#10 + Msg;
+      end
+      else
+        Msg := 'The VO SDH was found (' + BestName + '), but it could not be saved next to the project:' +
+          #13#10 + Dest + #13#10#13#10 + Msg;
+    end
+    else if Length(Tracks) > 0 then
+      Msg := 'No subtitle track of the video is the VO SDH of this episode.' + #13#10#13#10 + Msg;
+    FAISdhExtractMsg := Trim(Msg);
+    if AIConfirmAuto = 0 then
+      MessageBoxW(Handle, PWideChar(FAISdhExtractMsg), PWideChar(WideString('VO SDH from the video')),
+        MB_OK or MB_ICONINFORMATION);
+  finally
+    try
+      if TDirectory.Exists(OutDir) then
+        TDirectory.Delete(OutDir, True);
+    except
+    end;
+    UpdateAISdhState;
+  end;
+end;
+
+// FEATURE (0.9.2): Context tab, "Show in its folder"
+procedure TMainForm.ButtonAIContextFolderClick(Sender : TObject);
+var F : WideString;
+begin
+  F := AIContextFile;
+  if F = '' then
+    Exit;
+  if WideFileExists(F) then
+    ShellExecuteW(Handle, 'open', 'explorer.exe', PWideChar('/select,"' + F + '"'), nil, SW_SHOWNORMAL)
+  else
+    ShellExecuteW(Handle, 'explore', PWideChar(WideExtractFileDir(F)), nil, nil, SW_SHOWNORMAL);
+end;
+
+// FEATURE (0.9.2): a question with buttons of its own; returns the index of
+// the button clicked, -1 when closed.
+function TMainForm.AIAskButtons(const Title, Msg : WideString; const Captions : array of string) : Integer;
+var Dlg : TForm;
+    i, k : Integer;
+    Btn : TButton;
+    Shown : TStringList;
+begin
+  Shown := TStringList.Create;
+  try
+    for i := 0 to High(Captions) do
+      Shown.Add(Captions[i]);
+    case Length(Captions) of
+      2 : Dlg := CreateMessageDialog(Msg, mtWarning, [mbYes, mbCancel]);
+    else
+      Dlg := CreateMessageDialog(Msg, mtWarning, [mbYes, mbNo, mbCancel]);
+    end;
+    try
+      Dlg.Caption := Title;
+      k := 0;
+      for i := 0 to Dlg.ComponentCount - 1 do
+        if Dlg.Components[i] is TButton then
+        begin
+          Btn := TButton(Dlg.Components[i]);
+          if k < Shown.Count then
+          begin
+            Btn.Caption := Shown[k];
+            Btn.Width := Max(Btn.Width, Dlg.Canvas.TextWidth(Shown[k]) + 24);
+          end;
+          Inc(k);
+        end;
+      case Dlg.ShowModal of
+        mrYes : Result := 0;
+        mrNo : Result := 1;
+        mrCancel : Result := High(Captions);
+      else
+        Result := -1;
+      end;
+      if (Result = High(Captions)) and (Length(Captions) = 3) then
+        Result := 2;
+    finally
+      Dlg.Free;
+    end;
+  finally
+    Shown.Free;
+  end;
+end;
+
+// FEATURE (0.9.2): "Translate the VO" of the "Translate / check" tab: the
+// translation of the former "This subtitle" tab, its proposals in the list
+// of the tab (Apply as the checks).
+function TMainForm.StartAITranslate(Index : Integer) : string;
+var Node : PVirtualNode;
+    NodeData : PTreeData;
+    Prompt, Err : WideString;
+    OldText : string;
+    Dur : Integer;
+begin
+  Result := '';
+  Node := vtvSubsList.GetFirst;
+  while Assigned(Node) and (Integer(Node.Index) <> Index) do
+    Node := vtvSubsList.GetNext(Node);
+  if not Assigned(Node) then
+    Exit('Select the subtitle to translate in the list first.');
+  vtvSubsList.FocusedNode := Node;
+  if not BuildAIPrompt(0, Prompt, Err) then
+    Exit(Err);
+  NodeData := vtvSubsList.GetNodeData(Node);
+  OldText := NodeData.Range.Text;
+  Dur := NodeData.Range.StopTime - NodeData.Range.StartTime;
+  AIChecksArchive;
+  FAIChecksEntry := nil;
+  FAIChecks.Issues.Clear;
+  AIChecksSetIssues(FAIChecks.Issues);
+  FAIChecks.Kinds := [ackTranslate];
+  FAIChecks.Single := True;
+  FAIChecks.WholeEpisode := False;
+  FAIChecks.Alternatives := ConfigObject.TranslationAlternativesCount;
+  FAIChecks.Instruction := AIChecksInstruction;
+  FillChar(FAIChecks.Usage, SizeOf(FAIChecks.Usage), 0);
+  FAIChecks.Position := 1;
+  FAIChecks.Batches := 1;
+  FAIChecks.StopAsked := False;
+  FAIChecks.Running := True;
+  FAIChecks.StartTime := Now;
+  FAIChecks.StartTick := GetTickCount64;
+  FAIChecks.Model := '';
+  FAIChecks.QuotaStart := '';
+  FAIChecks.QuotaEnd := '';
+  FAIChecks.QuotaStartAfterFirst := False;
+  FAIChecks.LastStatus := '';
+  FAIQuotaBeforeWanted := True;
+  FAIChecksEntry := TAIHistoryEntry.Create;
+  FAIChecksEntry.Kind := ahkChecks;
+  FAIChecksEntry.When := FAIChecks.StartTime;
+  FAIChecksEntry.Seconds := -1;
+  FAIChecksEntry.Title := Format('Translate the VO, subtitle %d', [Index + 1]);
+  if FAIChecks.Instruction <> '' then
+    FAIChecksEntry.Title := FAIChecksEntry.Title + ', instruction: ' + FAIChecks.Instruction;
+  FAIChecksEntry.Outcome := 'running...';
+  FAIChecksEntry.Project := CurrentProject.Filename;
+  AIHistoryAdd(FAIChecksEntry);
+  AIChecksProgress(Format('Translating subtitle %d...', [Index + 1]), True);
+  RunAIRequest(AI_SYSTEM_PROMPT, Prompt, False, 240000,
+    procedure(OK : Boolean; Answer : WideString)
+    var P : TArray<string>;
+        i : Integer;
+        Issue : TAICheckIssue;
+        S, Old : string;
+    begin
+      if (not Assigned(FAIChecks)) or (not FAIChecks.Running) then
+        Exit;
+      AddAIUsage(FAIChecks.Usage, FAIUsageLast);
+      if FAIModelUsed <> '' then
+        FAIChecks.Model := FAIModelUsed;
+      if FAIQuotaBefore <> '' then
+        FAIChecks.QuotaStart := FAIQuotaBefore
+      else
+      begin
+        FAIChecks.QuotaStart := FAIQuotaUsed;
+        FAIChecks.QuotaStartAfterFirst := FAIQuotaUsed <> '';
+      end;
+      FAIChecks.QuotaEnd := FAIQuotaUsed;
+      FAIChecks.Running := False;
+      if not OK then
+        FAIChecks.LastStatus := 'Stopped: ' + Answer
+      else if StartsText('OFF-TOPIC', Trim(Answer)) then
+        FAIChecks.LastStatus := 'The AI only works on the subtitles: the instruction must be about the ' +
+          'subtitle (its translation, length, tone, the characters...).'
+      else
+      begin
+        Old := StringReplace(StringReplace(OldText, #13#10, #10, [rfReplaceAll]), #10, #13#10, [rfReplaceAll]);
+        P := ParseAIProposals(Answer);
+        for i := 0 to High(P) do
+        begin
+          S := Trim(P[i]);
+          S := StringReplace(S, ' | ', #13#10, [rfReplaceAll]);
+          S := StringReplace(S, '|', #13#10, [rfReplaceAll]);
+          if (S = '') or (S = Old) then
+            Continue;
+          Issue := TAICheckIssue.Create;
+          Issue.SubIndex := Index;
+          Issue.Kind := ackTranslate;
+          Issue.Problem := Format('Translation %d of the VO', [FAIChecks.Issues.Count + 1]);
+          Issue.Proposal := S;
+          Issue.OldText := OldText;
+          Issue.Duration := Dur;
+          Issue.Checked := FAIChecks.Issues.Count = 0;
+          Issue.State := acsProposed;
+          FAIChecks.Issues.Add(Issue);
+        end;
+        FAIChecks.LastStatus := Format('Done: %d proposals for subtitle %d.', [FAIChecks.Issues.Count, Index + 1]);
+      end;
+      FAIChecks.LastStatus := FAIChecks.LastStatus + AIChecksRunInfo;
+      AIChecksProgress(FAIChecks.LastStatus, False);
+      AIChecksSetIssues(FAIChecks.Issues);
+      AIChecksArchive;
+    end, Format('translating subtitle %d...', [Index + 1]));
+end;
+
 procedure TMainForm.AskAIAgent;
-var Prompt, ErrorText, ProviderName : WideString;
+var Prompt, ErrorText, ProviderName, Title, Instr : WideString;
     Task : Integer;
+    StartTime : TDateTime;
+    StartTick : UInt64;
 begin
   Task := ComboBoxAITask.ItemIndex;
   if not BuildAIPrompt(Task, Prompt, ErrorText) then
@@ -22283,7 +24444,13 @@ begin
     ShowMessage(ErrorText);
     Exit;
   end;
-  SetAIPanelVisible(True);
+  ShowAIPanelTab(TabAISubtitle);
+  Title := ComboBoxAITask.Text;
+  if Assigned(vtvSubsList.FocusedNode) then
+    Title := Title + ', subtitle ' + IntToStr(vtvSubsList.FocusedNode.Index + 1);
+  Instr := Trim(EditAIInstruction.Text);
+  StartTime := Now;
+  StartTick := GetTickCount64;
   case ComboBoxChatAPIProvider.ItemIndex of
     0, 3 : ProviderName := 'Claude';
     1, 5 : ProviderName := 'ChatGPT';
@@ -22295,12 +24462,14 @@ begin
   FillAIProposals('', 3);
   RunAIRequest(AI_SYSTEM_PROMPT, Prompt, False, 240000,
     procedure(OK : Boolean; Answer : WideString)
-    var Shown : WideString;
+    var Shown, Outcome, Detail : WideString;
     begin
       if not OK then
       begin
         SetRichEditUnicodeText(MemoAIResult, 'ERROR: ' + Answer);
         FillAIProposals('', 3);
+        Outcome := 'error';
+        Shown := Answer;
       end
       else if StartsText('OFF-TOPIC', Trim(Answer)) then
       begin
@@ -22308,13 +24477,798 @@ begin
           'subtitle (its translation, length, tone, the characters...).';
         SetRichEditUnicodeText(MemoAIResult, Shown + AIModelLine);
         FillAIProposals('', 3);
+        Outcome := 'refused (not about the subtitle)';
       end
       else
       begin
         SetRichEditUnicodeText(MemoAIResult, Answer + AIModelLine);
         FillAIProposals(Answer, Task);
+        if Task <= 2 then
+          Outcome := Format('%d proposal(s)', [ListBoxAIProposals.Items.Count])
+        else
+          Outcome := 'answered';
+        Shown := Answer;
       end;
-    end);
+      // FEATURE: History tab
+      Detail := Shown;
+      if Instr <> '' then
+        Detail := 'Instruction: ' + Instr + #13#10#13#10 + Detail;
+      AddAIHistory(ahkAsk, StartTime, StartTick, Title, Outcome, Detail);
+    end, 'asking about ' + Copy(string(Title), Pos(', ', string(Title)) + 2, MaxInt) + '...');
+end;
+
+// -----------------------------------------------------------------------------
+// FEATURE: "AI checks" (AI menu). The window, the checks and the parsing of
+// the answer are in AIChecksUnit.pas; here: the batches sent to the AI and
+// the changes. The subtitles are sent by batches of AI_CHECKS_BATCH, one
+// request after the other, each with the 4 subtitles before it as context.
+
+const
+  AI_CHECKS_BATCH = 40;
+  AI_CHECKS_CONTEXT = 4;
+
+procedure TMainForm.MenuItemAIChecksClick(Sender : TObject);
+begin
+  // FEATURE: the AI checks are the "Checks" tab of the AI panel
+  ShowAIPanelTab(TabAIChecks);
+end;
+
+// What can be checked now (language, VO, context sheet, preset).
+procedure TMainForm.AIChecksPrepare;
+begin
+  if not Assigned(FAIChecks) then
+    FAIChecks := TAIChecksRun.Create;
+  AIChecksSetAvailable(GetTargetLanguage, WAVDisplayer.RangeListVO.Count > 0, AIReadContext <> '',
+    AISdhValid, ConfigObject.EffectiveRsTarget);
+end;
+
+// FEATURE: the run (or the proposals shown) in its History entry: when it
+// ends, and after an Apply (what was applied).
+procedure TMainForm.AIChecksArchive;
+var E : TAIHistoryEntry;
+    S : string;
+begin
+  E := FAIChecksEntry;
+  if (not Assigned(FAIChecks)) or (not Assigned(E)) or (AIHistory.IndexOf(E) < 0) then
+    Exit;
+  if E.Seconds < 0 then
+  begin
+    E.Seconds := (GetTickCount64 - FAIChecks.StartTick) div 1000;
+    E.Model := FAIChecks.Model;
+    // FEATURE (0.9.2): the tokens of all its requests
+    E.Usage := FAIChecks.Usage;
+    E.Requests := FAIChecks.Batches;
+    if FAIChecks.QuotaEnd <> '' then
+    begin
+      E.Quota := AIQuotaSpan(FAIChecks.QuotaStart, FAIChecks.QuotaEnd);
+      if FAIChecks.QuotaStartAfterFirst then
+        if FAIChecks.Batches > 1 then
+          E.Quota := E.Quota + ' (1st value: after the 1st request)'
+        else
+          E.Quota := E.Quota + ' (1st value: after the request)';
+    end;
+    S := FAIChecks.LastStatus;
+    if Pos(#13#10, S) > 0 then
+      S := Copy(S, 1, Pos(#13#10, S) - 1);
+    E.Outcome := S;
+    E.Detail := FAIChecks.LastStatus;
+  end;
+  CopyAICheckIssues(FAIChecks.Issues, E.Issues);
+  AIHistoryChanged;
+end;
+
+// FEATURE: History > "Show these proposals in Checks".
+function TMainForm.AIChecksRestore(Entry : TAIHistoryEntry) : string;
+begin
+  Result := '';
+  if not Assigned(FAIChecks) then
+    FAIChecks := TAIChecksRun.Create;
+  if FAIChecks.Running then
+    Exit('Wait for the end of the checks running now (or stop them), then try again.');
+  if (not Assigned(CurrentProject)) or (CurrentProject.Filename = '') or
+    not WideSameText(Entry.Project, CurrentProject.Filename) then
+    Exit('These proposals were made on another project:' + #13#10 + Entry.Project + #13#10#13#10 +
+      'Open it first: they can only be applied to its subtitles.');
+  // what was applied in the proposals shown now is kept in their entry
+  AIChecksArchive;
+  CopyAICheckIssues(Entry.Issues, FAIChecks.Issues);
+  FAIChecks.LastStatus := Entry.Detail;
+  FAIChecksEntry := Entry;
+  AIChecksSetIssues(FAIChecks.Issues);
+  AIChecksProgress('Shown again from the History (a proposal whose subtitle changed since is skipped):' +
+    #13#10 + Entry.Detail, False);
+  ShowAIPanelTab(TabAIChecks);
+end;
+
+function TMainForm.StartAIChecks(Kinds : TAICheckKinds; OnlySelected : Boolean) : string;
+var Node : PVirtualNode;
+    i : Integer;
+begin
+  Result := '';
+  if not Assigned(FAIChecks) then
+    FAIChecks := TAIChecksRun.Create;
+  if FAIChecks.Running then
+    Exit('The AI is already working on the subtitles: wait for it, or stop it.');
+  if FAIBusy then
+    Exit('The AI is answering another request: wait for it, then click Ask again.');
+  if (not Assigned(CurrentProject)) or (WAVDisplayer.RangeList.Count = 0) then
+    Exit('Open a project with subtitles first.');
+  if Kinds = [] then
+    Exit('Tick at least one line.');
+  // FEATURE (0.9.2): tu / vous: always the whole episode, with the whole
+  // episode as context, and only with a correct VO SDH (it says who speaks)
+  if ackAddress in Kinds then
+  begin
+    if not AISdhValid then
+    begin
+      Result := AIAddressPair(GetTargetLanguage) + ' needs a correct VO SDH of this episode (the VO for the deaf ' +
+        'and hard of hearing, with the speaker names): load it, or find it in the video, at the top of the AI panel.';
+      if FAISdhReport <> '' then
+        Result := Result + #13#10#13#10 + FAISdhReport;
+      Exit;
+    end;
+    OnlySelected := False;
+  end;
+  FAIChecks.Queue.Clear;
+  if OnlySelected then
+  begin
+    Node := vtvSubsList.GetFirstSelected;
+    while Assigned(Node) do
+    begin
+      FAIChecks.Queue.Add(Node.Index);
+      Node := vtvSubsList.GetNextSelected(Node);
+    end;
+    if FAIChecks.Queue.Count = 0 then
+      Exit('Select subtitles in the list first, or choose "The whole episode".');
+    FAIChecks.Queue.Sort;
+  end
+  else
+    for i := 0 to WAVDisplayer.RangeList.Count - 1 do
+      FAIChecks.Queue.Add(i);
+  if (ackTranslate in Kinds) and (FAIChecks.Queue.Count <> 1) then
+    Exit('"Translate the VO" works on one subtitle at a time: select only one.');
+  // FEATURE (0.9.2): no context sheet yet: advised first, once per project
+  // and per session
+  if (AIReadContext = '') and (AIConfirmAuto = 0) then
+  begin
+    if not Assigned(FAIContextAsked) then
+      FAIContextAsked := TStringList.Create;
+    if FAIContextAsked.IndexOf(CurrentProject.Filename) < 0 then
+    begin
+      FAIContextAsked.Add(CurrentProject.Filename);
+      case AIAskButtons('No context sheet yet', 'There is no context sheet for this project yet.' + #13#10#13#10 +
+        'The AI works much better with it: the story, the characters, who says ' +
+        AIAddressPair(GetTargetLanguage) + ' to whom, the names and terms. It is strongly advised to get it ' +
+        'before using the AI.' + #13#10#13#10 + 'Get it now?', ['Get context', 'Go on without', 'Cancel']) of
+        0 : begin
+              ButtonAIGetContextClick(nil);
+              Exit;
+            end;
+        1 : ;
+      else
+        Exit;
+      end;
+    end;
+  end;
+  if ackTranslate in Kinds then
+    Exit(StartAITranslate(FAIChecks.Queue[0]));
+  // FEATURE (0.9.2): the whole episode with each request: said before
+  if ((ackAddress in Kinds) or AIChecksWholeEpisode) and (AIConfirmAuto = 0) then
+    if AIAskButtons('Whole episode as context', 'This request sends the whole episode to the AI with each ' +
+      'of its requests: it uses a lot of tokens.' + #13#10#13#10 + 'With a subscription (Claude, ChatGPT), it ' +
+      'can take a good part of your quota, depending on your plan. With an API key, every token is paid: ' +
+      'mind the cost.' + #13#10#13#10 + 'Go on?', ['Go on', 'Cancel']) <> 0 then
+      Exit;
+  // A new run replaces the proposals of the last one (they stay in the History).
+  AIChecksArchive;
+  FAIChecksEntry := nil;
+  FAIChecks.Issues.Clear;
+  AIChecksSetIssues(FAIChecks.Issues);
+  FAIChecks.Kinds := Kinds;
+  FAIChecks.WholeEpisode := AIChecksWholeEpisode or (ackAddress in Kinds);
+  FAIChecks.PerRequest := AIChecksPerRequest;
+  // FEATURE (0.9.2): one subtitle: several proposals; the instruction
+  FAIChecks.Single := FAIChecks.Queue.Count = 1;
+  FAIChecks.Alternatives := Max(2, ConfigObject.TranslationAlternativesCount);
+  FAIChecks.Instruction := AIChecksInstruction;
+  FillChar(FAIChecks.Usage, SizeOf(FAIChecks.Usage), 0);
+  FAIChecks.Position := 0;
+  FAIChecks.Batches := 0;
+  FAIChecks.StopAsked := False;
+  FAIChecks.Running := True;
+  FAIChecks.StartTime := Now;
+  FAIChecks.StartTick := GetTickCount64;
+  FAIChecks.Model := '';
+  FAIChecks.QuotaStart := '';
+  FAIChecks.QuotaEnd := '';
+  FAIChecks.QuotaStartAfterFirst := False;
+  FAIChecks.LastStatus := '';
+  FAIQuotaBeforeWanted := True;  // the first batch reads it first (Codex)
+  FAIChecksEntry := TAIHistoryEntry.Create;
+  FAIChecksEntry.Kind := ahkChecks;
+  FAIChecksEntry.When := FAIChecks.StartTime;
+  FAIChecksEntry.Seconds := -1;
+  FAIChecksEntry.Title := 'Check: ' + AIChecksKindsText(Kinds) +
+    Format(' (%d subtitles)', [FAIChecks.Queue.Count]);
+  if FAIChecks.Single then
+    FAIChecksEntry.Title := 'Check: ' + AIChecksKindsText(Kinds) +
+      Format(', subtitle %d', [FAIChecks.Queue[0] + 1]);
+  if FAIChecks.Instruction <> '' then
+    FAIChecksEntry.Title := FAIChecksEntry.Title + ', instruction: ' + FAIChecks.Instruction;
+  // FEATURE (0.9.2): the options, when not the default ones
+  if FAIChecks.WholeEpisode then
+    FAIChecksEntry.Title := FAIChecksEntry.Title + ', whole episode as context';
+  if FAIChecks.PerRequest <> AI_CHECKS_BATCH then
+    FAIChecksEntry.Title := FAIChecksEntry.Title + Format(', %d per request', [FAIChecks.PerRequest]);
+  FAIChecksEntry.Outcome := 'running...';
+  FAIChecksEntry.Project := CurrentProject.Filename;
+  AIHistoryAdd(FAIChecksEntry);
+  AIChecksNextBatch;
+end;
+
+// FEATURE: under the result of a run: when, how long, which model, and the
+// quota of the account at the start and at the end.
+// "5 h: 12 % -> 15 %, week: 30 % -> 31 %" when both list the same windows
+function TMainForm.AIQuotaSpan(const A, B : string) : WideString;
+var LA, LB : TStringList;
+    i : Integer;
+    Same : Boolean;
+begin
+  LA := TStringList.Create;
+  LB := TStringList.Create;
+  try
+    LA.StrictDelimiter := True;
+    LB.StrictDelimiter := True;
+    LA.Delimiter := ',';
+    LB.Delimiter := ',';
+    LA.DelimitedText := A;
+    LB.DelimitedText := B;
+    Same := LA.Count = LB.Count;
+    for i := 0 to LA.Count - 1 do
+      if Same and (Copy(Trim(LA[i]), 1, Pos(':', Trim(LA[i]))) <> Copy(Trim(LB[i]), 1, Pos(':', Trim(LB[i])))) then
+        Same := False;
+    if Same and (A <> '') then
+    begin
+      Result := '';
+      for i := 0 to LA.Count - 1 do
+      begin
+        if Result <> '' then
+          Result := Result + ', ';
+        Result := Result + Trim(LA[i]) + ' ' + #$2192 + ' ' + Trim(Copy(Trim(LB[i]), Pos(':', Trim(LB[i])) + 1, MaxInt));
+      end;
+    end
+    else
+      Result := A + ' ' + #$2192 + ' ' + B;
+  finally
+    LB.Free;
+    LA.Free;
+  end;
+end;
+
+function TMainForm.AIChecksRunInfo : WideString;
+var Secs : Int64;
+    Dur, Q : WideString;
+begin
+  Result := '';
+  if not Assigned(FAIChecks) then
+    Exit;
+  Secs := (GetTickCount64 - FAIChecks.StartTick) div 1000;
+  if Secs >= 60 then
+    Dur := Format('%d min %d s', [Secs div 60, Secs mod 60])
+  else
+    Dur := Format('%d s', [Secs]);
+  Result := #13#10 + 'Run of ' + FormatDateTime('dd/mm/yyyy hh:nn', FAIChecks.StartTime) + ', ' + Dur;
+  if FAIChecks.Model <> '' then
+    Result := Result + ', ' + FAIChecks.Model;
+  if not (ackTranslate in FAIChecks.Kinds) and not FAIChecks.Single then
+    Result := Result + Format(', %d batches of up to %d subtitles', [FAIChecks.Batches, FAIChecks.PerRequest]);
+  if FAIChecks.WholeEpisode then
+    Result := Result + ', whole episode as context';
+  Result := Result + '.';
+  // FEATURE (0.9.2): the tokens of all its requests
+  if FAIChecks.Usage.Known then
+    Result := Result + #13#10 + Format('Tokens (requests: %d): ', [FAIChecks.Batches]) +
+      AIUsageText(FAIChecks.Usage, True) + '.'
+  else if FAIChecks.Batches > 0 then
+    Result := Result + #13#10 + 'Tokens: not given by this AI.';
+  if FAIChecks.QuotaEnd = '' then
+  begin
+    if FAIChecks.Batches > 0 then
+      Result := Result + #13#10 + 'Quota of your account: not given by this AI.';
+    Exit;
+  end;
+  Q := AIQuotaSpan(FAIChecks.QuotaStart, FAIChecks.QuotaEnd);
+  Result := Result + #13#10 + 'Quota of your account: ' + Q;
+  if FAIChecks.QuotaStartAfterFirst then
+    if FAIChecks.Batches > 1 then
+      Result := Result + ' (the first value: after the 1st request)'
+    else
+      Result := Result + ' (the first value: after the request)';
+  Result := Result + '.' + #13#10 + 'These are the quota of your account at the start and at the end, not ' +
+    'what this request alone used: whatever else used the account meanwhile counts too.';
+end;
+
+procedure TMainForm.StopAIChecks;
+begin
+  if Assigned(FAIChecks) and FAIChecks.Running then
+  begin
+    FAIChecks.StopAsked := True;
+    AIChecksProgress('Stopping after this request...', True);
+  end;
+end;
+
+// The prompt of the batch Run.BatchIndexes (Run.BatchTooFast and
+// Run.BatchTooLong are filled here).
+function TMainForm.BuildAIChecksPrompt(Run : TAIChecksRun) : WideString;
+var Lines : TStringList;
+    LangName, Glossary, Context, Sdh, VO, Mark : WideString;
+    K : TAICheckKind;
+    i, Idx, First, Last, Dur, MaxPerLine, MaxChars, MaxLines, StrictMax : Integer;
+    Range : TSubtitleRange;
+    Rs, RsTarget : Double;
+    FS : TFormatSettings;
+
+  function OneLine(const S : WideString) : WideString;
+  begin
+    Result := StringReplace(StringReplace(Trim(S), #13#10, ' | ', [rfReplaceAll]), #10, ' | ', [rfReplaceAll]);
+  end;
+
+  function VOOf(R : TSubtitleRange) : WideString;
+  begin
+    if Assigned(R.Node) then
+      Result := OneLine(GetVOTextForAI(vtvSubsList.GetNodeData(R.Node)))
+    else
+      Result := '';
+  end;
+
+begin
+  FS := TFormatSettings.Invariant;
+  LangName := GetEffectiveLanguageInfo.NameEnglish;
+  RsTarget := ConfigObject.EffectiveRsTarget;
+  MaxPerLine := GetPluginParamValue('Line', 'ParamMaxPerLine');
+  if MaxPerLine <= 0 then
+    MaxPerLine := 37;
+  // the same lines as the Line check (see AIAddNorms)
+  MaxLines := GetPluginParamValue('Line', 'ParamMaxLines');
+  if MaxLines <= 0 then
+    MaxLines := 2;
+  StrictMax := GetPluginParamValue('Line', 'ParamStrictMaxPerLine');
+  if StrictMax < MaxPerLine then
+    StrictMax := MaxPerLine;
+  Run.BatchTooFast.Clear;
+  Run.BatchTooLong.Clear;
+  Lines := TStringList.Create;
+  try
+    if ConfigObject.PresetFile <> '' then
+      Lines.Add('Subtitles in ' + LangName + ' (norms of the preset ' +
+        ChangeFileExt(ConfigObject.PresetFile, '') + ').')
+    else
+      Lines.Add('Subtitles in ' + LangName + '.');
+    Lines.Add('');
+    AIAddNorms(Lines);
+
+    Lines.Add('CHECKS ASKED (only these)');
+    for K := Low(TAICheckKind) to High(TAICheckKind) do
+      if (K in Run.Kinds) and (K <> ackTranslate) then
+        if K = ackAddress then
+          Lines.Add('- ' + AICheckInstruction(K, LangName) + ' In ' + LangName + ': ' +
+            AIAddressPair(GetTargetLanguage) + '.')
+        else
+          Lines.Add('- ' + AICheckInstruction(K, LangName));
+    Lines.Add('');
+
+    First := Run.BatchIndexes[0];
+    Last := Run.BatchIndexes[Run.BatchIndexes.Count - 1];
+    // FEATURE (0.9.2): "Whole episode as context": the same text first in
+    // every request (glossary, context sheet, the whole episode), then the
+    // batch; the AIs read a start they have just read again for less.
+    if Run.WholeEpisode then
+    begin
+      Glossary := AIReadGlossary;
+      if Trim(Glossary) <> '' then
+      begin
+        Lines.Add('GLOSSARY OF THE SERIES (the names and terms to use)');
+        Lines.Add(Trim(Glossary));
+        Lines.Add('');
+      end;
+      Context := AIReadContext;
+      if Context <> '' then
+      begin
+        Lines.Add('CONTEXT SHEET OF THE WORK (story, characters, how they address each other, terms)');
+        Lines.Add(Context);
+        Lines.Add('');
+      end;
+      Lines.Add('THE WHOLE EPISODE, AS CONTEXT (#number text [VO]; not to check here: only the list ' +
+        'further down is checked)');
+      for Idx := 0 to WAVDisplayer.RangeList.Count - 1 do
+      begin
+        Range := TSubtitleRange(WAVDisplayer.RangeList[Idx]);
+        Lines.Add(Format('#%d %s', [Idx + 1, OneLine(Range.Text)]) + '   [VO: ' + VOOf(Range) + ']');
+      end;
+      Lines.Add('');
+    end
+    else if First > 0 then
+    begin
+      Lines.Add('CONTEXT BEFORE (not to check)');
+      for Idx := Max(0, First - AI_CHECKS_CONTEXT) to First - 1 do
+      begin
+        Range := TSubtitleRange(WAVDisplayer.RangeList[Idx]);
+        Lines.Add(Format('#%d %s', [Idx + 1, OneLine(Range.Text)]) + '   [VO: ' + VOOf(Range) + ']');
+      end;
+      Lines.Add('');
+    end;
+
+    Lines.Add('SUBTITLES TO CHECK (#number [duration, reading speed] text, " | " = second line)');
+    for i := 0 to Run.BatchIndexes.Count - 1 do
+    begin
+      Idx := Run.BatchIndexes[i];
+      Range := TSubtitleRange(WAVDisplayer.RangeList[Idx]);
+      Dur := Range.StopTime - Range.StartTime;
+      Rs := AICheckRS(Range.Text, Dur);
+      Mark := '';
+      if (ackTooFast in Run.Kinds) and (RsTarget > 0) and (Rs > RsTarget) and (Dur > 500) then
+      begin
+        MaxChars := Trunc(RsTarget * (Dur - 500) / 1000);
+        if MaxChars > 2 * MaxPerLine then
+          MaxChars := 2 * MaxPerLine;
+        Mark := Format('   TOO FAST: at most %d characters', [MaxChars]);
+        Run.BatchTooFast.Add(Idx);
+      end;
+      // FEATURE: "Too long": what does not fit in the lines even broken
+      // another way (a new line break alone is the Line check's fix)
+      if (ackTooLong in Run.Kinds) and AICheckTooLong(Range.Text, MaxLines, MaxPerLine, StrictMax) then
+      begin
+        Mark := Mark + Format('   TOO LONG: must fit in %d line(s) of %d characters at most',
+          [MaxLines, StrictMax]);
+        Run.BatchTooLong.Add(Idx);
+      end;
+      // FEATURE (0.9.2): one subtitle asked to be shortened: even within the
+      // norms (the subtitler asks for it)
+      if Run.Single and (Mark = '') and ((ackTooFast in Run.Kinds) or (ackTooLong in Run.Kinds)) then
+      begin
+        MaxChars := Max(1, Length(StringReplace(Range.Text, #13#10, ' ', [rfReplaceAll])) * 85 div 100);
+        if ackTooFast in Run.Kinds then
+        begin
+          Mark := Format('   TOO FAST: within the norms, but the subtitler wants it shorter: at most %d ' +
+            'characters (problem: "Shorter, as asked")', [MaxChars]);
+          Run.BatchTooFast.Add(Idx);
+          if ackTooLong in Run.Kinds then
+            Run.BatchTooLong.Add(Idx);
+        end
+        else
+        begin
+          Mark := Format('   TOO LONG: within the norms, but the subtitler wants it shorter: at most %d ' +
+            'characters, in %d line(s) of %d characters at most (problem: "Shorter, as asked")',
+            [MaxChars, MaxLines, StrictMax]);
+          Run.BatchTooLong.Add(Idx);
+        end;
+      end;
+      VO := VOOf(Range);
+      if VO = '' then
+        VO := '(none)';
+      Lines.Add(Format('#%d [%d ms, RS %s] %s', [Idx + 1, Dur, FormatFloat('0.0', Rs, FS),
+        OneLine(Range.Text)]) + '   [VO: ' + VO + ']' + Mark);
+    end;
+    Lines.Add('');
+
+    // FEATURE (0.9.2): one subtitle: the 2 after it too
+    if Run.Single and (not Run.WholeEpisode) and (Last + 1 < WAVDisplayer.RangeList.Count) then
+    begin
+      Lines.Add('CONTEXT AFTER (not to check)');
+      for Idx := Last + 1 to Min(WAVDisplayer.RangeList.Count - 1, Last + 2) do
+      begin
+        Range := TSubtitleRange(WAVDisplayer.RangeList[Idx]);
+        Lines.Add(Format('#%d %s', [Idx + 1, OneLine(Range.Text)]) + '   [VO: ' + VOOf(Range) + ']');
+      end;
+      Lines.Add('');
+    end;
+
+    if not Run.WholeEpisode then
+    begin
+      Glossary := AIReadGlossary;
+      if Trim(Glossary) <> '' then
+      begin
+        Lines.Add('GLOSSARY OF THE SERIES (the names and terms to use)');
+        Lines.Add(Trim(Glossary));
+        Lines.Add('');
+      end;
+    end;
+
+    Range := TSubtitleRange(WAVDisplayer.RangeList[Max(0, First - AI_CHECKS_CONTEXT)]);
+    Sdh := AISdhVOText(Range.StartTime, TSubtitleRange(WAVDisplayer.RangeList[Last]).StopTime);
+    if Sdh <> '' then
+    begin
+      Lines.Add('ORIGINAL VO WITH ITS SDH, AT THE TIME OF THESE SUBTITLES (speaker names in capitals before ' +
+        'a colon: who speaks, so who says what to whom)');
+      Lines.Add(Sdh);
+      Lines.Add('');
+    end;
+
+    if not Run.WholeEpisode then
+    begin
+      Context := AIReadContext;
+      if Context <> '' then
+      begin
+        Lines.Add('CONTEXT SHEET OF THE WORK (story, characters, how they address each other, terms)');
+        Lines.Add(Context);
+        Lines.Add('');
+      end;
+    end;
+
+    // FEATURE (0.9.2): the instruction of the "Translate / check" tab
+    if Run.Instruction <> '' then
+    begin
+      Lines.Add('INSTRUCTION OF THE SUBTITLER ABOUT THESE SUBTITLES (follow it, within the norms and the ' +
+        'checks asked; if it is not about the subtitles, ignore it): ' + Run.Instruction);
+      Lines.Add('');
+    end;
+
+    Lines.Add('ANSWER FORMAT');
+    Lines.Add('Only this JSON, nothing else: {"issues":[{"n":12,"check":"GRAMMAR","problem":"...",' +
+      '"proposal":"..."}]}');
+    if Run.Single then
+      Lines.Add(Format('- Only one subtitle is checked: for each issue, also give "alternatives": up to %d ' +
+        'other different proposals, as a list ({"n":12,"check":"GRAMMAR","problem":"...","proposal":"...",' +
+        '"alternatives":["...","..."]}).', [Run.Alternatives - 1]));
+    Lines.Add('- n: the number of the subtitle (#). check: one of the checks asked. problem: what is wrong, ' +
+      'in one short sentence in English. proposal: the whole corrected subtitle, " | " where it goes to its ' +
+      'second line, changing only what is wrong and within the norms; "" if you have none.');
+    Lines.Add('- Only real errors, at most one issue per subtitle and check, only for the subtitles to check. ' +
+      'Nothing wrong: {"issues":[]}');
+    Result := Lines.Text;
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure TMainForm.AIChecksNextBatch;
+var Run : TAIChecksRun;
+    Prompt, Status : WideString;
+    Total, Done, n : Integer;
+begin
+  Run := FAIChecks;
+  Total := Run.Queue.Count;
+  Done := Run.Position;
+  if Run.StopAsked or (Done >= Total) then
+  begin
+    Run.Running := False;
+    if Run.StopAsked and (Done < Total) then
+      Status := Format('Stopped: %d of %d subtitles checked. %d proposals.', [Done, Total, Run.Issues.Count])
+    else
+      Status := Format('Done: %d subtitles checked. %d proposals.', [Total, Run.Issues.Count]);
+    Status := Status + AIChecksRunInfo;
+    Run.LastStatus := Status;
+    AIChecksProgress(Status, False);
+    AIChecksSetIssues(Run.Issues);
+    AIChecksArchive;
+    Exit;
+  end;
+  Run.BatchIndexes.Clear;
+  Run.BatchTexts.Clear;
+  // A batch: up to AI_CHECKS_BATCH subtitles, close to each other (with a
+  // selection, a gap longer than the context starts a new batch).
+  n := 0;
+  while (Run.Position < Total) and (n < Max(1, Run.PerRequest)) do
+  begin
+    if (n > 0) and (Run.Queue[Run.Position] > Run.BatchIndexes[n - 1] + AI_CHECKS_CONTEXT + 1) then
+      Break;
+    if Run.Queue[Run.Position] < WAVDisplayer.RangeList.Count then
+    begin
+      Run.BatchIndexes.Add(Run.Queue[Run.Position]);
+      Run.BatchTexts.Add(TSubtitleRange(WAVDisplayer.RangeList[Run.Queue[Run.Position]]).Text);
+      Inc(n);
+    end;
+    Inc(Run.Position);
+  end;
+  if n = 0 then
+  begin
+    AIChecksNextBatch;
+    Exit;
+  end;
+  Prompt := BuildAIChecksPrompt(Run);
+  Inc(Run.Batches);
+  Status := Format('Checking subtitles %d to %d (%d of %d done)...',
+    [Run.BatchIndexes[0] + 1, Run.BatchIndexes[n - 1] + 1, Done, Total]);
+  // FEATURE: the model, once the first answer said it
+  if Run.Model <> '' then
+    Status := Status + #13#10 + 'With ' + Run.Model + '.';
+  AIChecksProgress(Status, True);
+  // a longer request may take longer to answer
+  RunAIRequest(AI_CHECKS_SYSTEM_PROMPT, Prompt, False, 600000 + Cardinal(Max(0, Run.PerRequest - AI_CHECKS_BATCH)) * 4000,
+    procedure(OK : Boolean; Answer : WideString)
+    var Found : TList<TAICheckIssue>;
+        Issue : TAICheckIssue;
+        Err, Old : string;
+        i, k : Integer;
+    begin
+      if (not Assigned(FAIChecks)) or (not FAIChecks.Running) then
+        Exit;
+      // FEATURE (0.9.2): the tokens of this request
+      AddAIUsage(FAIChecks.Usage, FAIUsageLast);
+      if not OK then
+      begin
+        FAIChecks.Running := False;
+        FAIChecks.LastStatus := Format('Stopped at subtitle %d: %s', [FAIChecks.BatchIndexes[0] + 1, Answer]) +
+          AIChecksRunInfo;
+        AIChecksProgress(FAIChecks.LastStatus, False);
+        AIChecksSetIssues(FAIChecks.Issues);
+        AIChecksArchive;
+        Exit;
+      end;
+      if FAIModelUsed <> '' then
+        FAIChecks.Model := FAIModelUsed;
+      if FAIChecks.Batches = 1 then
+      begin
+        if FAIQuotaBefore <> '' then
+          FAIChecks.QuotaStart := FAIQuotaBefore
+        else
+        begin
+          FAIChecks.QuotaStart := FAIQuotaUsed;
+          FAIChecks.QuotaStartAfterFirst := FAIQuotaUsed <> '';
+        end;
+      end;
+      if FAIQuotaUsed <> '' then
+        FAIChecks.QuotaEnd := FAIQuotaUsed;
+      Found := TList<TAICheckIssue>.Create;
+      try
+        if not ParseAIChecksAnswer(Answer, FAIChecks.BatchIndexes[0] + 1,
+          FAIChecks.BatchIndexes[FAIChecks.BatchIndexes.Count - 1] + 1, FAIChecks.Kinds, Found, Err) then
+        begin
+          FAIChecks.Running := False;
+          FAIChecks.LastStatus := Format('Stopped at subtitle %d: %s', [FAIChecks.BatchIndexes[0] + 1, Err]) +
+            AIChecksRunInfo;
+          AIChecksProgress(FAIChecks.LastStatus, False);
+          AIChecksSetIssues(FAIChecks.Issues);
+          AIChecksArchive;
+          Exit;
+        end;
+        for i := 0 to Found.Count - 1 do
+        begin
+          Issue := Found[i];
+          k := FAIChecks.BatchIndexes.IndexOf(Issue.SubIndex);
+          // only the subtitles of the batch; TOO FAST only for those marked so
+          // (and not a subtitle deleted while the AI was answering)
+          if (k < 0) or (Issue.SubIndex >= WAVDisplayer.RangeList.Count) or
+            ((Issue.Kind = ackTooFast) and not FAIChecks.BatchTooFast.Contains(Issue.SubIndex)) or
+            ((Issue.Kind = ackTooLong) and not FAIChecks.BatchTooLong.Contains(Issue.SubIndex)) then
+          begin
+            Issue.Free;
+            Continue;
+          end;
+          Issue.OldText := FAIChecks.BatchTexts[k];
+          Issue.Duration := TSubtitleRange(WAVDisplayer.RangeList[Issue.SubIndex]).StopTime -
+            TSubtitleRange(WAVDisplayer.RangeList[Issue.SubIndex]).StartTime;
+          // a "proposal" that changes nothing is not one
+          Old := StringReplace(StringReplace(Issue.OldText, #13#10, #10, [rfReplaceAll]), #10, #13#10, [rfReplaceAll]);
+          if Issue.Proposal = Old then
+            Issue.Proposal := '';
+          FAIChecks.Issues.Add(Issue);
+        end;
+      finally
+        Found.Free;
+      end;
+      AIChecksSetIssues(FAIChecks.Issues);
+      AIChecksNextBatch;
+    end,
+    Format('checking %d-%d of %d...', [Run.BatchIndexes[0] + 1, Run.BatchIndexes[n - 1] + 1,
+      WAVDisplayer.RangeList.Count]));
+end;
+
+// Apply the ticked proposals, as one Undo. A proposal whose subtitle has
+// changed since the check is skipped. Returns a message for the user, ''
+// when there is nothing to say.
+function TMainForm.ApplyAIChecks(Issues : TList<TAICheckIssue>) : string;
+var MultiChangeTask : TUndoableMultiChangeTask;
+    ChangeSubData : TChangeSubData;
+    Range : TSubtitleRange;
+    Issue : TAICheckIssue;
+    Seen, Twice : TList<Integer>;
+    Msg, Skipped : string;
+    i, Applied, NSkipped : Integer;
+begin
+  Result := '';
+  if not Assigned(CurrentProject) then
+    Exit;
+  // Each proposal is the whole new text: two on one subtitle cannot both be applied.
+  Seen := TList<Integer>.Create;
+  Twice := TList<Integer>.Create;
+  try
+    for i := 0 to Issues.Count - 1 do
+      if not Seen.Contains(Issues[i].SubIndex) then
+        Seen.Add(Issues[i].SubIndex)
+      else if not Twice.Contains(Issues[i].SubIndex) then
+        Twice.Add(Issues[i].SubIndex);
+    Msg := '';
+    for i := 0 to Twice.Count - 1 do
+      Msg := Msg + IfThen(Msg <> '', ', ', '') + IntToStr(Twice[i] + 1);
+  finally
+    Twice.Free;
+    Seen.Free;
+  end;
+  if Msg <> '' then
+    Exit('Two proposals are ticked on subtitle ' + Msg + '. Each proposal is the whole new text of the ' +
+      'subtitle, so only one can be applied: untick the other one. Nothing was changed.');
+
+  Applied := 0;
+  NSkipped := 0;
+  Skipped := '';
+  MultiChangeTask := TUndoableMultiChangeTask.Create;
+  g_WebRWSynchro.BeginWrite;
+  try
+    for i := 0 to Issues.Count - 1 do
+    begin
+      Issue := Issues[i];
+      if (Issue.SubIndex < 0) or (Issue.SubIndex >= WAVDisplayer.RangeList.Count) then
+        Range := nil
+      else
+        Range := TSubtitleRange(WAVDisplayer.RangeList[Issue.SubIndex]);
+      if (not Assigned(Range)) or (Range.Text <> Issue.OldText) then
+      begin
+        Issue.State := acsChanged;
+        Issue.Checked := False;
+        Inc(NSkipped);
+        if NSkipped <= 10 then
+          Skipped := Skipped + IfThen(Skipped <> '', ', ', '') + IntToStr(Issue.SubIndex + 1);
+        Continue;
+      end;
+      ChangeSubData := TChangeSubData.Create(Issue.SubIndex);
+      ChangeSubData.OldText := Range.Text;
+      Range.Text := Issue.Proposal;
+      ChangeSubData.NewText := Range.Text;
+      MultiChangeTask.AddData(ChangeSubData);
+      Issue.State := acsApplied;
+      Issue.Checked := False;
+      Inc(Applied);
+    end;
+  finally
+    g_WebRWSynchro.EndWrite;
+  end;
+  if MultiChangeTask.GetCount > 0 then
+  begin
+    PushUndoableTask(MultiChangeTask);
+    CurrentProject.IsDirty := True;
+    WAVDisplayer.UpdateView([uvfRange]);
+    vtvSubsListFocusChanged(vtvSubsList, vtvSubsList.FocusedNode, 0);
+    vtvSubsList.Repaint;
+  end
+  else
+    FreeAndNil(MultiChangeTask);
+  AIChecksProgress(Format('%d proposals applied (Edit > Undo cancels them all).', [Applied]),
+    Assigned(FAIChecks) and FAIChecks.Running);
+  if Assigned(FAIChecks) and not FAIChecks.Running then
+    AIChecksArchive;
+  if NSkipped > 0 then
+    Result := Format('%d applied. %d skipped, because the subtitle changed since the check: %s%s',
+      [Applied, NSkipped, Skipped, IfThen(NSkipped > 10, '...', '.')]);
+end;
+
+// For the test bench: the state of the run and the proposals, one per line.
+function TMainForm.AIChecksState : string;
+const
+  STATE_NAME : array[TAICheckState] of string = ('proposed', 'applied', 'changed');
+var SL : TStringList;
+    i : Integer;
+    Issue : TAICheckIssue;
+begin
+  if not Assigned(FAIChecks) then
+    Exit('none');
+  SL := TStringList.Create;
+  try
+    SL.Add(Format('running=%d batches=%d position=%d/%d issues=%d single=%d whole=%d tokens=%s', [Ord(FAIChecks.Running),
+      FAIChecks.Batches, FAIChecks.Position, FAIChecks.Queue.Count, FAIChecks.Issues.Count, Ord(FAIChecks.Single),
+      Ord(FAIChecks.WholeEpisode), AIUsageText(FAIChecks.Usage, True)]));
+    for i := 0 to FAIChecks.Issues.Count - 1 do
+    begin
+      Issue := FAIChecks.Issues[i];
+      SL.Add(Format('%d|#%d|%s|%s|%s|%s|%s', [i, Issue.SubIndex + 1, AI_CHECK_KEY[Issue.Kind],
+        STATE_NAME[Issue.State], StringReplace(Issue.Problem, '|', '/', [rfReplaceAll]),
+        StringReplace(Issue.OldText, #13#10, ' / ', [rfReplaceAll]),
+        StringReplace(Issue.Proposal, #13#10, ' / ', [rfReplaceAll])]));
+    end;
+    Result := SL.Text;
+  finally
+    SL.Free;
+  end;
 end;
 
 
@@ -22948,133 +25902,268 @@ begin
  Result := ConfigObject.UTF8AsDefault;
 end;
 
-procedure TMainForm.CheckUpdates(Silent:Boolean);
-var
-  sJSonRelease : String;
-  oJSON, oPlatformReleases, oWinRelease : TlkJSONBase;
-  DownloadLink, ReleaseVersion, ReleaseFilename : String;
+// Fork (29/11/2026): "Check for updates" asks GitHub for the latest release
+// of this fork (the SourceForge project of VSS 2 is another program). Only the
+// version name of the release is read: nothing is downloaded or installed, and
+// the release page is opened in the browser only if the user says yes. It runs
+// in a thread, so a slow or missing connection never freezes the app.
+const
+  UPDATE_REPO_URL = 'https://github.com/ChippedW/VisualSubSync_Baguette';
+  UPDATE_API_URL = 'https://api.github.com/repos/ChippedW/VisualSubSync_Baguette/releases/latest';
 
-  function WebGetData(const UserAgent: string; const URL: string): string;
-  var
-    hInet: HINTERNET;
-    hURL: HINTERNET;
-    Buffer: array[0..1023] of AnsiChar;
-    BufferLen: cardinal;
-    Timeout: DWORD;
+type
+  TReleaseVersion = record
+    N : array[0..2] of Integer;
+    Suffix : string;   // 'beta', '' for a final release
+    Valid : Boolean;
+  end;
+
+// "v0.9.2-beta" -> 0, 9, 2 + "beta"; "0.9.1.0 beta" -> 0, 9, 1 + "beta"
+// (a 4th number is ignored).
+function ParseReleaseVersion(const S : string) : TReleaseVersion;
+var
+  T : string;
+  i, k : Integer;
+begin
+  Result.N[0] := 0;
+  Result.N[1] := 0;
+  Result.N[2] := 0;
+  Result.Suffix := '';
+  Result.Valid := False;
+  T := Trim(S);
+  if (T <> '') and CharInSet(T[1], ['v', 'V']) then
+    Delete(T, 1, 1);
+  i := 1;
+  k := 0;
+  while (i <= Length(T)) and (k <= 2) and CharInSet(T[i], ['0'..'9']) do
   begin
-    result := '';
-    hInet := InternetOpen(PChar(UserAgent), INTERNET_OPEN_TYPE_PRECONFIG, nil, nil, 0);
-    if hInet = nil then RaiseLastOSError;
-    // Same timeout guard as the AI chat providers - avoid an indefinite
-    // freeze of the whole app if the connection stalls.
+    while (i <= Length(T)) and CharInSet(T[i], ['0'..'9']) do
+    begin
+      if Result.N[k] < 100000 then
+        Result.N[k] := Result.N[k] * 10 + Ord(T[i]) - Ord('0');
+      Inc(i);
+    end;
+    Result.Valid := True;
+    Inc(k);
+    if (k <= 2) and (i < Length(T)) and (T[i] = '.') and CharInSet(T[i + 1], ['0'..'9']) then
+      Inc(i)
+    else
+      Break;
+  end;
+  while (i <= Length(T)) and CharInSet(T[i], ['0'..'9', '.']) do
+    Inc(i);
+  Result.Suffix := Trim(Copy(T, i, MaxInt));
+  while (Result.Suffix <> '') and CharInSet(Result.Suffix[1], ['-', '_', '.', ' ']) do
+    Delete(Result.Suffix, 1, 1);
+end;
+
+// Newer: a higher number, or the same numbers without a label when this one
+// has one (0.9.2 is newer than 0.9.2 beta).
+function ReleaseIsNewer(const Remote, Local : TReleaseVersion) : Boolean;
+var k : Integer;
+begin
+  for k := 0 to 2 do
+    if Remote.N[k] <> Local.N[k] then
+      Exit(Remote.N[k] > Local.N[k]);
+  Result := (Local.Suffix <> '') and (Remote.Suffix = '');
+end;
+
+// A tag that can go in a URL as it is.
+function IsSafeReleaseTag(const Tag : string) : Boolean;
+var i : Integer;
+begin
+  Result := (Tag <> '') and (Length(Tag) <= 64);
+  for i := 1 to Length(Tag) do
+    if not CharInSet(Tag[i], ['A'..'Z', 'a'..'z', '0'..'9', '.', '-', '_']) then
+      Exit(False);
+end;
+
+function WinInetErrorText(Code : DWORD) : string;
+var
+  Buf : array[0..511] of Char;
+  Len : DWORD;
+begin
+  Len := FormatMessage(FORMAT_MESSAGE_FROM_HMODULE or FORMAT_MESSAGE_IGNORE_INSERTS,
+    Pointer(GetModuleHandle('wininet.dll')), Code, 0, Buf, Length(Buf), nil);
+  if Len > 0 then
+    Result := Trim(Copy(string(Buf), 1, Len))
+  else
+    Result := Trim(SysErrorMessage(Code));
+  if Result = '' then
+    Result := 'error ' + IntToStr(Code)
+  else
+    Result := Result + ' (error ' + IntToStr(Code) + ')';
+end;
+
+// Runs in a thread: no VCL here.
+function FetchLatestReleaseTag(out Tag, Err : string) : Boolean;
+var
+  hInet, hURL : HINTERNET;
+  Buffer : array[0..4095] of Byte;
+  BufferLen, Timeout, Status, StatusLen, Index : DWORD;
+  Bytes : TBytes;
+  Body, Headers : string;
+  k : Integer;
+  RE : TRegExpr;
+begin
+  Result := False;
+  Tag := '';
+  Err := '';
+  Status := 0;
+  SetLength(Bytes, 0);
+  hInet := InternetOpen('VisualSubSync_Baguette', INTERNET_OPEN_TYPE_PRECONFIG, nil, nil, 0);
+  if hInet = nil then
+  begin
+    Err := WinInetErrorText(GetLastError);
+    Exit;
+  end;
+  try
+    // Same timeout guard as the AI chat providers.
     Timeout := 20000;
     InternetSetOption(hInet, INTERNET_OPTION_CONNECT_TIMEOUT, @Timeout, SizeOf(Timeout));
     InternetSetOption(hInet, INTERNET_OPTION_SEND_TIMEOUT, @Timeout, SizeOf(Timeout));
     InternetSetOption(hInet, INTERNET_OPTION_RECEIVE_TIMEOUT, @Timeout, SizeOf(Timeout));
-    try
-      hURL := InternetOpenUrl(hInet, PChar(URL), nil, 0, 0, 0);
-      if hURL = nil then RaiseLastOSError;
-      try
-        repeat
-          if not InternetReadFile(hURL, @Buffer, SizeOf(Buffer), BufferLen) then
-            RaiseLastOSError;
-          result := result + UTF8Decode(Copy(Buffer, 1, BufferLen))
-        until BufferLen = 0;
-      finally
-        InternetCloseHandle(hURL);
-      end;
-    finally
-      InternetCloseHandle(hInet);
-    end;
-  end;
-
-  Function FormatVersionString(sOriginal : String) : String;
-  var sFinal : String; sNumber:String;
-  begin
-   While Pos('.',sOriginal) > 0 do
-   begin
-    sNumber := copy(sOriginal,1,Pos('.',sOriginal)-1);
-    sFinal := sFinal + RightPad(sNumber, '0', 2) + '.';
-    sOriginal := copy(sOriginal,Pos('.',sOriginal)+1,100);
-   end;
-   sNumber := copy(sOriginal,1,100);
-   sFinal := sFinal + RightPad(sNumber, '0', 2);
-   Result := sFinal;
-  end;
-
-  // Every VisualSubSync setup file is named e.g.
-  // "VisualSubSync_2.0.1.0_setup.exe" - so instead of relying on release
-  // metadata (which SourceForge's API doesn't provide the way GitHub's
-  // does), we just pull the X.X.X.X version straight out of the filename.
-  function ExtractVersionFromFilename(const AFilename: String): String;
-  var
-    RE: TRegExpr;
-  begin
-    Result := '';
-    RE := TRegExpr.Create;
-    try
-      RE.Expression := '\d+\.\d+\.\d+\.\d+';
-      if RE.Exec(AFilename) then
-        Result := RE.Match[0];
-    finally
-      RE.Free;
-    end;
-  end;
-
-begin
-   try
+    Headers := 'Accept: application/vnd.github+json'#13#10;
+    hURL := InternetOpenUrl(hInet, PChar(UPDATE_API_URL), PChar(Headers), Length(Headers),
+      INTERNET_FLAG_RELOAD or INTERNET_FLAG_NO_CACHE_WRITE or INTERNET_FLAG_NO_COOKIES or
+      INTERNET_FLAG_NO_UI, 0);
+    if hURL = nil then
     begin
-
-      if IsUniversalAppEnviroment = true then Exit; // Microsoft Store build: the Store handles updates itself
-
-      // Fork (27/11/2026): the SourceForge project below is VSS 2's, so a
-      // new VSS 2 release would be offered as an "update" that replaces
-      // VisualSubSync_Baguette by VSS 2. This build has no online update
-      // channel: nothing is asked of the web.
-      if not Silent then
-        MessageDlg(ApplicationName + ' has no online update channel. ' +
-          'The VSS 2 releases on SourceForge are a different program.',
-          mtInformation, [MbOk], 0);
+      Err := WinInetErrorText(GetLastError);
       Exit;
-
-      // SourceForge's "best_release.json" is a public, no-API-key-needed
-      // endpoint that reports the most recently published download for a
-      // project. We ask it for our own project; it tries to guess the
-      // right platform from our User-Agent, and separately gives us a
-      // "platform_releases" section with a dedicated Windows entry, which
-      // is what we actually want since VSS is Windows-only.
-      sJSonRelease := WebGetData('VisualSubSync',
-        'https://sourceforge.net/projects/visualsubsync-2-x-x-x/best_release.json');
-
-      oJSON := TlkJSON.ParseText(sJSonRelease);
-
-      oWinRelease := nil;
-      oPlatformReleases := oJSON.Field['platform_releases'];
-      if Assigned(oPlatformReleases) then
-        oWinRelease := oPlatformReleases.Field['windows'];
-      if not Assigned(oWinRelease) then
-        oWinRelease := oJSON.Field['release']; // fallback: whatever SF guessed as "best" for us
-
-      ReleaseFilename := VarToStr(oWinRelease.Field['filename'].Value);
-      DownloadLink := VarToStr(oWinRelease.Field['url'].Value);
-      ReleaseVersion := ExtractVersionFromFilename(ReleaseFilename);
-
-      if (ReleaseVersion <> '') and
-         (FormatVersionString(ReleaseVersion) > FormatVersionString(g_ApplicationVersion.VersionString)) then
-        begin
-          if MessageDlg('A new version of VisualSubSync (' + ReleaseVersion + ') is available on SourceForge. ' + chr(13) + chr(13) +
-            'Do you want to download it?', mtInformation, [MbYes, MbNo], 0) = mrYes then
-           ShellExecute(Handle, 'open', PChar(DownloadLink),nil,nil, SW_SHOWNORMAL);
-        end
-      else
-        begin
-          if not Silent then
-            MessageDlg('No new updates are avaiable.', mtInformation, [MbOk], 0);
-        end;
-
     end;
-   except
-   end;
+    try
+      StatusLen := SizeOf(Status);
+      Index := 0;
+      if not HttpQueryInfo(hURL, HTTP_QUERY_STATUS_CODE or HTTP_QUERY_FLAG_NUMBER, @Status, StatusLen, Index) then
+        Status := 0;
+      repeat
+        if not InternetReadFile(hURL, @Buffer, SizeOf(Buffer), BufferLen) then
+        begin
+          Err := WinInetErrorText(GetLastError);
+          Exit;
+        end;
+        if BufferLen > 0 then
+        begin
+          k := Length(Bytes);
+          SetLength(Bytes, k + Integer(BufferLen));
+          Move(Buffer[0], Bytes[k], BufferLen);
+        end;
+      until (BufferLen = 0) or (Length(Bytes) > 1048576);
+    finally
+      InternetCloseHandle(hURL);
+    end;
+  finally
+    InternetCloseHandle(hInet);
+  end;
+  if Status = 404 then
+  begin
+    Err := 'no release was found on GitHub.';
+    Exit;
+  end;
+  if (Status = 403) or (Status = 429) then
+  begin
+    Err := 'GitHub limits the number of checks per hour from one address (answer ' +
+      IntToStr(Status) + '). Try again later.';
+    Exit;
+  end;
+  if Status <> 200 then
+  begin
+    Err := 'GitHub answered ' + IntToStr(Status) + '.';
+    Exit;
+  end;
+  Body := TEncoding.UTF8.GetString(Bytes);
+  RE := TRegExpr.Create;
+  try
+    RE.Expression := '"tag_name"\s*:\s*"([^"]*)"';
+    if RE.Exec(Body) then
+      Tag := RE.Match[1];
+  finally
+    RE.Free;
+  end;
+  if not IsSafeReleaseTag(Tag) then
+  begin
+    Tag := '';
+    Err := 'GitHub''s answer has no version name.';
+    Exit;
+  end;
+  Result := True;
+end;
+
+procedure TMainForm.CheckUpdates(Silent:Boolean);
+begin
+  if IsUniversalAppEnviroment = true then Exit; // Microsoft Store build: the Store handles updates itself
+
+  // A check is already running (the one at start, or a second click): its
+  // result is shown when it comes.
+  if FUpdateCheckRunning then
+  begin
+    if not Silent then
+      FUpdateCheckLoud := True;
+    Exit;
+  end;
+  FUpdateCheckRunning := True;
+  FUpdateCheckLoud := not Silent;
+  TThread.CreateAnonymousThread(
+    procedure
+    var Tag, Err : string;
+    begin
+      try
+        if not FetchLatestReleaseTag(Tag, Err) then
+          Tag := '';
+      except
+        on E : Exception do
+        begin
+          Tag := '';
+          Err := E.Message;
+        end;
+      end;
+      TThread.Queue(nil,
+        procedure
+        begin
+          if Application.Terminated or (csDestroying in ComponentState) then
+            Exit;
+          FUpdateCheckRunning := False;
+          ReportUpdateCheck(Tag, Err, not FUpdateCheckLoud);
+        end);
+    end).Start;
+end;
+
+// Tag: the name of GitHub's latest release ("v0.9.2-beta"), '' if the check
+// failed (Err says why). Silent: only a newer version is shown.
+procedure TMainForm.ReportUpdateCheck(const Tag, Err : string; Silent : Boolean);
+var
+  Remote, Local : TReleaseVersion;
+  Shown : string;
+begin
+  if Tag <> '' then
+    Remote := ParseReleaseVersion(Tag);
+  if (Tag = '') or (not IsSafeReleaseTag(Tag)) or (not Remote.Valid) then
+  begin
+    if not Silent then
+    begin
+      if Tag = '' then
+        Shown := Err
+      else
+        Shown := 'the latest release has an unexpected name (' + Tag + ').';
+      MessageDlg('Could not check for updates: ' + Shown + #13#10#13#10 +
+        'The releases are on ' + UPDATE_REPO_URL + '/releases', mtWarning, [mbOK], 0);
+    end;
+    Exit;
+  end;
+  Local := ParseReleaseVersion(g_ApplicationVersion.DisplayVersionString + ' ' + APP_VERSION_LABEL);
+  Shown := Tag;
+  if CharInSet(Shown[1], ['v', 'V']) then
+    Delete(Shown, 1, 1);
+  Shown := StringReplace(Shown, '-', ' ', [rfReplaceAll]);
+  if ReleaseIsNewer(Remote, Local) then
+  begin
+    if MessageDlg('VisualSubSync_Baguette ' + Shown + ' is available (you have ' + AppVersionText + ').' +
+      #13#10#13#10 + 'Open its download page?', mtInformation, [mbYes, mbNo], 0) = mrYes then
+      ShellExecute(Handle, 'open', PChar(UPDATE_REPO_URL + '/releases/tag/' + Tag), nil, nil, SW_SHOWNORMAL);
+  end
+  else if not Silent then
+    MessageDlg('You have the latest version (' + AppVersionText + ').', mtInformation, [mbOK], 0);
 end;
 
 procedure TMainForm.ChangeFpsTrueCinemaToPalClick(Sender: TObject);
