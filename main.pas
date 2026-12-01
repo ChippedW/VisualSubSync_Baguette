@@ -18604,9 +18604,10 @@ begin
   NewMenuItem.OnClick := OnManagePresetsMenuItemClick;
   MenuItemLoadPresets.Add(NewMenuItem);
 
-  // Fork: back to the project's / the app's language and target
+  // Fork: no active preset, back to the project's / the app's language and
+  // target (FIX 0.9.3: named so that it says it disables the preset)
   NewMenuItem := TTntMenuItem.Create(MenuItemLoadPresets);
-  NewMenuItem.Caption := 'No active preset';
+  NewMenuItem.Caption := 'Disable the preset (use the Preferences settings)';
   NewMenuItem.OnClick := OnClearPresetMenuItemClick;
   MenuItemLoadPresets.Add(NewMenuItem);
 
@@ -22367,12 +22368,12 @@ begin
   FAIFloatForm.OnActivate := AIFloatFormActivate;
 
   // FEATURE (0.9.2): in its own window, Context and History can be beside
-  // the tabs, ticked in the header (row 3, only there); anchored on the
-  // right, they are tabs.
+  // the tabs, ticked in the header (row 4, only there: row 3 is the VO SDH);
+  // anchored on the right, they are tabs.
   CheckBoxAIBesideContext := TCheckBox.Create(Self);
   CheckBoxAIBesideContext.Parent := PanelAIHeader;
   CheckBoxAIBesideContext.Caption := 'Context beside';
-  CheckBoxAIBesideContext.SetBounds(6, RowH * 2 + 12, RowH * 6, RowH);
+  CheckBoxAIBesideContext.SetBounds(6, RowH * 3 + 16, RowH * 6, RowH);
   CheckBoxAIBesideContext.Hint := 'Shows the context sheet in a column on the right of this window, ' +
     'instead of its tab'#13#10'(the window gets wider). Only in the AI panel''s own window: anchored ' +
     'on the right, it is a tab.';
@@ -22383,7 +22384,7 @@ begin
   CheckBoxAIBesideHistory.Parent := PanelAIHeader;
   CheckBoxAIBesideHistory.Caption := 'History beside';
   CheckBoxAIBesideHistory.SetBounds(CheckBoxAIBesideContext.Left + CheckBoxAIBesideContext.Width + 8,
-    RowH * 2 + 12, RowH * 6, RowH);
+    RowH * 3 + 16, RowH * 6, RowH);
   CheckBoxAIBesideHistory.Hint := 'Shows the History in a column on the right of this window, ' +
     'instead of its tab'#13#10'(the window gets wider). Only in the AI panel''s own window: anchored ' +
     'on the right, it is a tab.';
@@ -22535,10 +22536,13 @@ begin
     CheckBoxAIBesideHistory.Checked := ConfigObject.AIBesideHistory;
     CheckBoxAIBesideContext.Visible := Floating;
     CheckBoxAIBesideHistory.Visible := Floating;
+    // FIX (0.9.3): row 3 is the VO SDH line; the boxes are on row 4. Before,
+    // the boxes were drawn over the VO SDH line in the window, and anchored
+    // the header was 2 rows high: the VO SDH line was cut off.
     if Floating then
-      PanelAIHeader.Height := ButtonAskAI.Height * 3 + 14
+      PanelAIHeader.Height := ButtonAskAI.Height * 4 + 20
     else
-      PanelAIHeader.Height := ButtonAskAI.Height * 2 + 12;
+      PanelAIHeader.Height := ButtonAskAI.Height * 3 + 16;
     CtxW := ConfigObject.AIBesideContextWidth;
     if CtxW < SplitterAIBesideContext.MinSize then
       CtxW := ButtonAskAI.Height * 15;

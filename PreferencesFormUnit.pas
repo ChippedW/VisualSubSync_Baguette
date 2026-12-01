@@ -1662,7 +1662,7 @@ end;
 
 // Fork: the app settings and the active preset are kept apart. A preset
 // takes priority for what it sets, only while it is active; with no preset
-// (none chosen, "No active preset", a project without one) the app settings
+// (none chosen, "Disable the preset", a project without one) the app settings
 // apply, never what a preset loaded before left behind. Before (as in VSS,
 // Enhanced and Spirit) a preset overwrote the app settings, and what it set
 // stayed after it, also in the saved app settings.
@@ -2514,7 +2514,7 @@ begin
   if Config.PresetHasRsTarget then
     lblRsPresetNote.Caption := 'The active preset (' + Config.PresetFile +
       ') sets RS ' + FormatFloat('0.##', Config.PresetRsTarget) +
-      '. It is used instead of this setting ("No active preset" in the Presets menu to go back to it).'
+      '. It is used instead of this setting ("Disable the preset" in the Presets menu to go back to it).'
   else if Config.PresetFile <> '' then
     lblRsPresetNote.Caption := 'The active preset (' + Config.PresetFile +
       ') does not set a target: this setting is used.'

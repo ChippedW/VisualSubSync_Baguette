@@ -108,7 +108,7 @@ Testé avant la publication :
 
 ### Améliorations
 
-- **Un preset ne change plus vos propres réglages.** Les réglages choisis dans les Préférences sont la base. Un preset ne change que ce qu'il fixe, et seulement tant qu'il est actif. Sans preset (« No active preset », ou un projet sans preset), ce sont de nouveau vos propres réglages, pas ceux du dernier preset chargé.
+- **Un preset ne change plus vos propres réglages.** Les réglages choisis dans les Préférences sont la base. Un preset ne change que ce qu'il fixe, et seulement tant qu'il est actif. Sans preset (« Disable the preset (use the Preferences settings) », ou un projet sans preset), ce sont de nouveau vos propres réglages, pas ceux du dernier preset chargé.
 - **La langue suit le preset.**
   - Elle vient du preset, sinon du projet, sinon des réglages du programme.
   - Les règles grecques, italiennes et françaises ne tournent que pour leur langue. Dans VSS 2, les italiennes le faisaient déjà, mais la grecque tournait sur toutes les langues.

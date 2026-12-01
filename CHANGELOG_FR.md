@@ -4,6 +4,20 @@ Chaque version de VisualSubSync_Baguette, de la plus récente à la plus ancienn
 
 English version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.9.3 bêta] - 2026-12-01
+
+Pour mettre à jour : lancez le nouvel installeur par-dessus la 0.9.2 (vos réglages sont gardés), ou copiez le contenu du nouveau zip portable par-dessus votre dossier. Dans la 0.9.2, ? → Check for updates propose cette version.
+
+### Améliorations
+
+- **Menu Presets : « No active preset » devient « Disable the preset (use the Preferences settings) »**, pour dire ce que ça fait : plus aucun preset n'est actif, et ce sont de nouveau les réglages des Préférences.
+
+### Corrections de bugs
+
+#### Dans la 0.9.2
+
+- **Panneau IA : la ligne VO SDH était cachée.** Dans sa fenêtre, *Context beside* et *History beside* s'affichaient dessus ; ancré à droite, elle était coupée. Les deux cases sont maintenant sur leur propre ligne, sous la ligne VO SDH.
+
 ## [0.9.2 bêta] - 2026-12-01
 
 Pour mettre à jour : lancez le nouvel installeur par-dessus la 0.9.1 (vos réglages sont gardés), ou copiez le contenu du nouveau zip portable par-dessus votre dossier.

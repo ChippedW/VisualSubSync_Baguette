@@ -105,7 +105,7 @@ Tested before the release:
 
 ### Improvements
 
-- **A preset no longer changes your own settings.** The settings you chose in Preferences are the base. A preset only changes what it sets, and only while it is active. With no preset ("No active preset", or a project without a preset), your own settings apply again, not those of the last preset loaded.
+- **A preset no longer changes your own settings.** The settings you chose in Preferences are the base. A preset only changes what it sets, and only while it is active. With no preset ("Disable the preset (use the Preferences settings)", or a project without a preset), your own settings apply again, not those of the last preset loaded.
 - **The language follows the preset.**
   - It comes from the preset, else from the project, else from the app.
   - The Greek, Italian and French rules only run for their own language. In VSS 2, the Italian ones already did, but the Greek one ran on every language.
