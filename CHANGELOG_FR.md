@@ -82,6 +82,13 @@ Pour mettre à jour : lancez le nouvel installeur par-dessus la 0.9.4 (vos régl
 
 - **Move forward / backward to closest silent zone ne faisaient rien** tant que les zones de silence n'avaient pas été cherchées. Elles sont cherchées d'abord maintenant.
 
+### Problèmes connus
+
+- **Typography sur les projets italiens et grecs** : quand la vérification de la langue est décochée, Typography applique quand même ses règles françaises.
+- **Longueurs de Line dans un preset** : si vous décochez la vérification italienne ou grecque, Line garde les longueurs qu'elle lui avait reprises. Changez-les à la main.
+- ***Translate the VO* travaille sur un sous-titre à la fois** (exprès : plusieurs propositions au choix). Les autres lignes de *Translate / check* travaillent sur la sélection ou tout l'épisode (dans la 0.9.0, l'IA travaillait sur un sous-titre à la fois).
+- **Antidote** : la vérification grammaticale avec Antidote de Spirit n'est pas encore portée.
+
 ## [0.9.4 bêta] - 2026-12-01
 
 Pour mettre à jour : lancez le nouvel installeur par-dessus la 0.9.3 (vos réglages sont gardés), ou copiez le contenu du nouveau zip portable par-dessus votre dossier. Dans la 0.9.3, ? → Check for updates propose cette version.

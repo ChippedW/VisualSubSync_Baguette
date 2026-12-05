@@ -82,6 +82,13 @@ To update: run the new installer over 0.9.4 (your settings are kept), or copy th
 
 - **Move forward / backward to closest silent zone did nothing** until the silent zones had been looked for. They are looked for first now.
 
+### Known issues
+
+- **Typography on Italian and Greek projects**: when the check of the language is unticked, Typography still applies its French rules.
+- **Line lengths in a preset**: unticking the Italian or Greek check leaves Line at the lengths it had taken from it. Change them by hand.
+- ***Translate the VO* works on one subtitle at a time** (on purpose: several proposals to choose from). The other lines of *Translate / check* work on the selection or the whole episode (in 0.9.0, the AI worked on one subtitle at a time).
+- **Antidote**: Spirit's grammar check with Antidote is not ported yet.
+
 ## [0.9.4 beta] - 2026-12-01
 
 To update: run the new installer over 0.9.3 (your settings are kept), or copy the content of the new portable zip over your folder. In 0.9.3, ? → Check for updates offers this version.
