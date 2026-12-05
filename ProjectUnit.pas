@@ -994,7 +994,7 @@ begin
 end;
 
 // FEATURE (0.9.5): the VO made from the VO SDH of the field (the same as
-// Checks > Clean the SDH of the VO); it goes in the VO field, OK uses it.
+// Edit > Clean the SDH of the VO); it goes in the VO field, OK uses it.
 procedure TProjectForm.bttMakeVOClick(Sender: TObject);
 var OutName, Msg : WideString;
 begin
@@ -2446,7 +2446,7 @@ begin
   bttMakeVO.Left := bttBrowseSubtitleVOSdh.Left - bttMakeVO.Width - 6;
   bttMakeVO.Hint := 'Makes the VO from this VO SDH, without its SDH (speaker names, sounds, songs): ' +
     '<VO SDH>.nosdh.srt,'#13#10'put in the VO field above. The VO SDH stays as it is, for the AI. ' +
-    'The same as Checks > Clean the SDH of the VO.';
+    'The same as Edit > Clean the SDH of the VO. Done by VSS, not by the AI.';
   bttMakeVO.ShowHint := True;
   bttMakeVO.OnClick := bttMakeVOClick;
   bttVOSdhFromVideo := TButton.Create(Self);

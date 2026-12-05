@@ -1495,6 +1495,8 @@ begin
     Result := SameText(Code, 'EL')
   else if IsFrenchOnlyPlugin(Filename) then
     Result := SameText(Code, 'FR')
+  else if IsFrEnOnlyPlugin(Filename) then
+    Result := FrEnLanguageOK(Code)
   else
     Result := True;
 end;
@@ -1813,6 +1815,8 @@ begin
       Lbl := 'Italian'
     else if IsGreekOnlyPlugin(PE.Info.Filename) then
       Lbl := 'Greek'
+    else if IsFrEnOnlyPlugin(PE.Info.Filename) then
+      Lbl := 'French and English'
     else
       Lbl := 'French';
     lblDesc.Caption := 'Runs only for ' + Lbl + ' projects and this preset is in ' +

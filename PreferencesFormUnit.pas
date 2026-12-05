@@ -3248,8 +3248,10 @@ begin
     Info := TJSPluginInfo(ListErrorChecking.Items.Objects[i]);
     if Assigned(Info) and SameText(Info.Name, 'Typography') then
       // (not IsPluginAllowedForProject: it reads the saved settings, not
-      // the ticks of this window)
-      ListErrorChecking.ItemEnabled[i] := not PrefsTypoBlocked;
+      // the ticks of this window). Fork (0.9.5): and greyed on a project
+      // that is neither French nor English.
+      ListErrorChecking.ItemEnabled[i] := (not PrefsTypoBlocked) and
+        FrEnLanguageOK(MainForm.TargetLanguageCode);
   end;
   if ListErrorChecking.ItemIndex >= 0 then
   begin

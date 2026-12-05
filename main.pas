@@ -1855,6 +1855,14 @@ function IsItalianOnlyPlugin(const PluginFilename : WideString) : Boolean;
 function IsGreekOnlyPlugin(const PluginFilename : WideString) : Boolean;
 // Fork: True for the French-only plugins (file name '*_french.js').
 function IsFrenchOnlyPlugin(const PluginFilename : WideString) : Boolean;
+// Fork (0.9.5): True for Typography ('typography.js'). Its rules are French
+// and English ones (in "auto" it took Italian for French), so it runs only
+// on French and English projects; ITASA and the Greek check do the
+// typography of Italian and Greek.
+function IsFrEnOnlyPlugin(const PluginFilename : WideString) : Boolean;
+// Fork (0.9.5): True when a French-and-English-only check runs for this
+// language code ('FR', 'EN', or no language).
+function FrEnLanguageOK(const Lang : WideString) : Boolean;
 // Fork: language code of a dictionary file name ('fr-moderne.dic' -> 'FR').
 function DictLanguageCode(const DictName : WideString) : String;
 // Fork: '(Italian projects only) ' / '(Greek projects only) ' / ''.
@@ -2621,6 +2629,16 @@ begin
   Result := EndsText('_french.js', WideExtractFileName(PluginFilename));
 end;
 
+function IsFrEnOnlyPlugin(const PluginFilename : WideString) : Boolean;
+begin
+  Result := SameText(WideExtractFileName(PluginFilename), 'typography.js');
+end;
+
+function FrEnLanguageOK(const Lang : WideString) : Boolean;
+begin
+  Result := (Trim(Lang) = '') or SameText(Lang, 'FR') or SameText(Lang, 'EN');
+end;
+
 function IsHiddenDuplicatePlugin(const PluginFilename : WideString) : Boolean;
 var F : WideString;
 begin
@@ -2656,6 +2674,8 @@ begin
     Result := '(Greek projects only) '
   else if IsFrenchOnlyPlugin(PluginFilename) then
     Result := '(French projects only) '
+  else if IsFrEnOnlyPlugin(PluginFilename) then
+    Result := '(French and English projects only) '
   else
     Result := '';
 end;
@@ -18658,7 +18678,7 @@ var IniFile : TIniFile;
 begin
   // Fork: what runs on an Italian or Greek project with its checks on.
   if SameText(JsSection, 'Typography') and SameText(JsParameter, 'Enabled') and
-    LangBlocksTypography then
+    (LangBlocksTypography or not FrEnLanguageOK(GetTargetLanguage)) then
     Exit(0);
   if SameText(JsSection, 'Line') then
   begin
@@ -20769,6 +20789,9 @@ begin
     // Fork: French checks ('*_french.js') only for French.
     ((not IsFrenchOnlyPlugin(PluginFilename)) or
     SameText(GetTargetLanguage, 'FR')) and
+    // Fork (0.9.5): Typography only for French and English.
+    ((not IsFrEnOnlyPlugin(PluginFilename)) or
+    FrEnLanguageOK(GetTargetLanguage)) and
     // Fork: Typography and the check of the language (ITASA - Common
     // errors, the Greek check) undo each other.
     not (SameText(WideExtractFileName(PluginFilename), 'typography.js') and
@@ -21015,6 +21038,8 @@ begin
           State := 'On, but runs only on Greek projects'
         else if IsFrenchOnlyPlugin(Info.Filename) then
           State := 'On, but runs only on French projects'
+        else if IsFrEnOnlyPlugin(Info.Filename) then
+          State := 'On, but runs only on French and English projects'
         else
           State := 'On, but does not run';
         Origin := Origin + ' / Program (built-in rule)';
@@ -22287,7 +22312,7 @@ begin
   ButtonAIMakeVO.SetBounds(W - RowH * 5 - 4, RowH * 2 + 12, RowH * 5, RowH);
   ButtonAIMakeVO.Anchors := [akTop, akRight];
   ButtonAIMakeVO.Hint := 'Makes the VO from the VO SDH (line below), without its SDH (speaker names, ' +
-    'sounds, songs),'#13#10'as Checks > Clean the SDH of the VO. The VO SDH stays as it is, for the AI.';
+    'sounds, songs),'#13#10'as Edit > Clean the SDH of the VO. Done by VSS, not by the AI. The VO SDH stays as it is, for the AI.';
   ButtonAIMakeVO.ShowHint := True;
   ButtonAIMakeVO.Visible := False;
   ButtonAIMakeVO.OnClick := ButtonAIMakeVOClick;

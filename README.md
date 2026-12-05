@@ -123,11 +123,11 @@ Tested before the release:
   - for French, **Grammalecte 7.7** (fr-classique) is the default. fr-moderne 5.6 (Spirit's) and fr_FR (VSS 2's) are still there;
   - VSS 2's dictionaries are installed with the program: Greek, Italian, French, German and English (UK, US, Australia, Canada).
 - **The Italian checks and Spirit's no longer contradict each other.** On an Italian project:
-  - Typography does not run while ITASA - Common errors is on;
+  - Typography does not run (it runs only on French and English projects): ITASA - Common errors does the typography;
   - Line takes the line length of ITASA - Row splitter while that check is on;
   - the preset editor and Preferences show them greyed, with the reason, under an Italian heading.
 - **Neither do the Greek check and Spirit's.** On a Greek project:
-  - Typography does not run while the Greek check is on;
+  - Typography does not run (it runs only on French and English projects): the Greek check does the typography;
   - Line follows the Greek line length (42 by default), and fixes what the Greek check only flags;
   - a Greek dialogue (`-Έλα.`, with no space after the dash) keeps one line per speaker, and Dialog adds the dash without a space.
 - **Your VSS 2 / Enhanced presets**: importing one converts VSS 2's 4 hidden checks to the Spirit checks that replace them, with the same limits:
@@ -209,9 +209,7 @@ Tested before the release:
 
 ### Known issues
 
-- **Typography on Italian and Greek projects**: when the language's own check is unticked, Typography still applies its French rules.
-- **Line lengths in a preset**: unticking the Italian or Greek check leaves Line at the lengths it had taken from it. Change them by hand.
-- **The AI works on one subtitle at a time**: with several subtitles selected, only the one with the focus (the last one clicked) is translated, shortened, proofread or explained, and the others are left as they are. VSS 2 did the same.
+- ***Translate the VO* works on one subtitle at a time** (on purpose: several proposals to choose from). The other lines of *Translate / check* work on the selection or the whole episode.
 - **Antidote**: Spirit's Antidote grammar check is not ported yet.
 
 ### Depending on where you come from

@@ -11,7 +11,7 @@ To update: run the new installer over 0.9.4 (your settings are kept), or copy th
 ### AI
 
 - **A VO line in the AI panel**, above the VO SDH line: "✔ VO: <file>" or "⚠ No VO".
-- **Make the VO from the VO SDH with a button.** In the AI panel, *Make the VO* on the VO line, shown while the project has no VO, and usable only when it can work (a VO SDH in SRT whose file is there, no AI request running; otherwise greyed, the tooltip says why). In File → Project Properties, the VO SDH box has *From the video* (finds the VO SDH in the video) and *Make the VO* (puts the VO made from it in the VO field; saved with OK). Before, VSS only offered it right after the VO SDH changed, so a project opened with its VO SDH offered nothing.
+- **Make the VO from the VO SDH with a button.** Done by VSS itself, as *Edit → Clean the SDH of the VO*: the AI does nothing. In the AI panel, *Make the VO* on the VO line, shown while the project has no VO, and usable only when it can work (a VO SDH in SRT whose file is there, no AI request running; otherwise greyed, the tooltip says why). In File → Project Properties, the VO SDH box has *From the video* (finds the VO SDH in the video) and *Make the VO* (puts the VO made from it in the VO field; saved with OK). Before, VSS only offered it right after the VO SDH changed, so a project opened with its VO SDH offered nothing.
 - With no VO, *Translate the VO* and *Wordplay* say where to make it.
 - **Shorten: the list is right under the *Shorten* line** (*Until:*, wider, its text no longer cut), and *Only the preset's Speed errors* is now *No more Speed errors*: it shortens until the Speed check of your preset reports nothing.
 - **The AI can get the Translation Memory of the series**: a new box, *AI gets the TM of:*, with the list of the series next to it. The names, terms and places of the TM for that series, only those in the episode, are sent with the glossary. The list is the same as the one at the top right (choosing in one chooses in the other), and the series is now kept with the project and chosen again when it is opened. They win over the context sheet; an entry that looks wrong is still followed, and the AI says why in the *Problem* column (*Translate the VO* too). A warning says so when the box is ticked. Unticked by default; kept when VSS closes.
@@ -29,8 +29,8 @@ To update: run the new installer over 0.9.4 (your settings are kept), or copy th
 ### Checks
 
 - **The Checks menu no longer uses Subtitle Edit.** It had three tools of Subtitle Edit (since Enhanced); each one is replaced by something of VSS that follows the language and the preset:
-  - *Fix common errors* is removed. Subtitle Edit had its own rules, not those of the language: in French it took away the space before ? ! :, `...et` became `Et`; it joined and broke lines and changed times whatever the preset. Everything it fixed is in the checks of Check errors, which show each error before Fix all: Common errors (new, below), Case, Typography, the Greek check, ITASA - Common errors, Tag. On 19 subtitle files (French, English, Italian, Greek) with 1 002 errors put in on purpose, these checks fix 997 (Subtitle Edit: 937), without changing a time (Subtitle Edit: 2 423).
-  - *Remove text for hearing impaired* and *All fix options above* are removed: *Clean the SDH of the VO* does it better. Both tried on 13 official SDH files (10 672 subtitles):
+  - *Fix common errors* is removed. Subtitle Edit had its own rules, not those of the language: in French it took away the space before ? ! :, `...et` became `Et`; it joined and broke lines and changed times whatever the preset. Everything it fixed is in the checks of Check errors, which show each error before Fix all: Common errors (new, written for this fork, below), Case, Typography and Tag (from Spirit), the Greek check and ITASA - Common errors (from VSS 2). On 19 subtitle files (French, English, Italian, Greek) with 1 002 errors put in on purpose, these checks fix 997 (Subtitle Edit: 937), without changing a time (Subtitle Edit: 2 423).
+  - *Remove text for hearing impaired* and *All fix options above* are removed: *Clean the SDH of the VO* (written for this fork) does it better. Both tried on 13 official SDH files (10 672 subtitles):
     - Subtitle Edit left 1 564 subtitles with no text at all (their times still there) and 71 music descriptions (`♪ tense music ♪`, `♪♪♪`), took away text that is said (`rule 27(3)` became `rule 27`), put a dash in the middle of a sentence cut over two lines, left `-  -` where a speaker name was taken away, and changed the dash style of the file (`-Yes.` became `- Yes.`).
     - *Clean the SDH of the VO*: none of that. The subtitles left with no text are removed, the dash style of the file is kept, the subtitles placed at the top of the screen stay there, the songs are kept or removed as you choose.
     - It works on the VO and makes a new VO file, the original kept (Subtitle Edit changed the subtitles of the list).
@@ -38,13 +38,14 @@ To update: run the new installer over 0.9.4 (your settings are kept), or copy th
 - **Dialog no longer guesses on a dash on one line of two** (`- Are you coming?` / `Yes.`: one speaker with a dash too many, or two speakers with a dash missing?). It is reported MANUAL and left as it is, also by Fix all. A dialogue on one line is still fixed.
 - **Case no longer puts a capital after an abbreviation** (`10 a.m. tomorrow`, `etc. and`, `p. ex. des`): a.m., p.m., e.g., i.e., etc., vs., cf., approx., ecc., env., p. ex. are known; before, only Mr, Mrs, Ms and Dr were.
 - **Typography: the extra line break error reads "Saut de ligne superflu"** (it read "Sauf").
+- **Typography runs only on French and English projects.** Its rules are French and English ones, and its "auto" took Italian for French: on an Italian or Greek project with the check of the language unticked, it applied its French rules. ITASA and the Greek check do the typography of Italian and Greek. Typography is greyed in Preferences and in the preset editor for another language, with the reason, and *File → Current settings* says it.
 
 ### Other
 
 - **Clean the SDH of the VO is in the Edit menu**, under *Spell check* (it was in Checks: it is not a check).
 - **Re-check after a fix is in the Checks menu** (under *Preferences...*, it was in File), and says its state: *Re-check after a fix: ON* / *OFF*.
-- **Alt + mouse wheel: the size of the texts**, over the list of the subtitles or over the text boxes under it (fewer, bigger lines), kept when VSS closes.
-- **Shift + mouse wheel over the band above the list** (buttons, times, delays): its size, 80 to 200 %. Shift + wheel elsewhere and Ctrl + wheel do what they did.
+- **Zoom of the texts: Alt + mouse wheel**, over the list of the subtitles or over the text boxes under it (fewer, bigger lines), kept when VSS closes.
+- **Zoom of the band under the waveform (buttons, times, delays): Shift + mouse wheel over it**: its size, 80 to 200 %. Shift + wheel elsewhere and Ctrl + wheel do what they did.
 - **Columns sized to their content**: double-click on the line at the right of a column title (or on the title), or right-click on the titles → *Size column to fit* / *Size all columns to fit*. Never a horizontal scroll bar: the short columns keep their content, the texts (Text, VO, Override) share the rest.
 - **The mouse wheel scrolls the pages with a scroll bar** (Preferences → AI, the AI panel in a short window), and never changes a setting under the mouse while scrolling.
 
@@ -84,8 +85,6 @@ To update: run the new installer over 0.9.4 (your settings are kept), or copy th
 
 ### Known issues
 
-- **Typography on Italian and Greek projects**: when the check of the language is unticked, Typography still applies its French rules.
-- **Line lengths in a preset**: unticking the Italian or Greek check leaves Line at the lengths it had taken from it. Change them by hand.
 - ***Translate the VO* works on one subtitle at a time** (on purpose: several proposals to choose from). The other lines of *Translate / check* work on the selection or the whole episode (in 0.9.0, the AI worked on one subtitle at a time).
 - **Antidote**: Spirit's grammar check with Antidote is not ported yet.
 
