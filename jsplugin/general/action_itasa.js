@@ -150,5 +150,5 @@ JSAction_addsharp =
 	}
 };
 
-VSSCore.RegisterJavascriptAction('JSAction_addsharp', 'Add sharp', 'Ctrl+ΰ');
+VSSCore.RegisterJavascriptAction('JSAction_addsharp', 'Add sharp', 'Ctrl+\u00E0');
 

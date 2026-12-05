@@ -4,6 +4,84 @@ Every version of VisualSubSync_Baguette, newest first. Each version lists its ch
 
 Version française : [CHANGELOG_FR.md](CHANGELOG_FR.md).
 
+## [0.9.5 beta]
+
+To update: run the new installer over 0.9.4 (your settings are kept), or copy the content of the new portable zip over your folder.
+
+### AI
+
+- **A VO line in the AI panel**, above the VO SDH line: "✔ VO: <file>" or "⚠ No VO".
+- **Make the VO from the VO SDH with a button.** In the AI panel, *Make the VO* on the VO line, shown while the project has no VO, and usable only when it can work (a VO SDH in SRT whose file is there, no AI request running; otherwise greyed, the tooltip says why). In File → Project Properties, the VO SDH box has *From the video* (finds the VO SDH in the video) and *Make the VO* (puts the VO made from it in the VO field; saved with OK). Before, VSS only offered it right after the VO SDH changed, so a project opened with its VO SDH offered nothing.
+- With no VO, *Translate the VO* and *Wordplay* say where to make it.
+- **Shorten: the list is right under the *Shorten* line** (*Until:*, wider, its text no longer cut), and *Only the preset's Speed errors* is now *No more Speed errors*: it shortens until the Speed check of your preset reports nothing.
+- **The AI can get the Translation Memory of the series**: a new box, *AI gets the TM of:*, with the list of the series next to it. The names, terms and places of the TM for that series, only those in the episode, are sent with the glossary. The list is the same as the one at the top right (choosing in one chooses in the other), and the series is now kept with the project and chosen again when it is opened. They win over the context sheet; an entry that looks wrong is still followed, and the AI says why in the *Problem* column (*Translate the VO* too). A warning says so when the box is ticked. Unticked by default; kept when VSS closes.
+- **Translate / check says how many proposals**: one subtitle selected, several to choose from (as many as Preferences → AI asks); several subtitles, one per problem. It is so for every line, not only *Translate the VO*.
+- **The VO SDH line shows the file name**, without "(adds tokens)" (said in its tooltip).
+- **The History is kept with the project** (a file next to it) and comes back when it is opened: the proposals of a check not yet applied can be shown again and applied after VSS was closed, without asking the AI again, so with no tokens. The last 20 requests of each project are kept, and a *Project* column says which project each one was made on (*Show these proposals again* is greyed for another project).
+- **The applied texts of the AI follow the typography of the preset**: a French preset gets its narrow no-break spaces (before ? ! ; », after «...) on each applied proposal, in the same Undo, when *Typography* is on. Before, the AI's plain spaces came with Typography errors.
+- **A proposal that fixes more than its check says it**, first in the *Problem* column ("Also fixes the meaning: ..."): a shorter wording that also gives back the meaning of the VO, for example.
+- **VSS breaks the lines of each proposal of the AI again** when it is applied, with the fix of the *Line* check of the preset (characters, and pixels with SW4: the AI cannot measure them), in the same Undo. A text too long even on two lines is said before, first in the *Problem* column ("Line: too long second line: 48 characters.").
+- **tu / vous checks the selection or the whole episode, as chosen.** It still makes the AI read the whole episode, but it no longer forces *Check the whole episode*, which sent every line ticked with it over the whole episode.
+- **Translate / check: clearer names.** *Check the selection* / *Check the whole episode* (what is checked), and *AI reads the whole episode each time (better, many tokens)* (what the AI reads with each request), formerly *Whole episode as context*.
+- **Claude's quota with one decimal** ("week: 4.5 %"), to compare with the Claude app (before: rounded, 4.5 showed 4).
+- **The API keys are in Preferences → AI**, each one with its model (they were in the Dictionary tab, as in VSS 2). *AI alternatives to suggest* too, as *Proposals for one subtitle*. The keys already typed stay.
+
+### Checks
+
+- **The Checks menu no longer uses Subtitle Edit.** It had three tools of Subtitle Edit (since Enhanced); each one is replaced by something of VSS that follows the language and the preset:
+  - *Fix common errors* is removed. Subtitle Edit had its own rules, not those of the language: in French it took away the space before ? ! :, `...et` became `Et`; it joined and broke lines and changed times whatever the preset. Everything it fixed is in the checks of Check errors, which show each error before Fix all: Common errors (new, below), Case, Typography, the Greek check, ITASA - Common errors, Tag. On 19 subtitle files (French, English, Italian, Greek) with 1 002 errors put in on purpose, these checks fix 997 (Subtitle Edit: 937), without changing a time (Subtitle Edit: 2 423).
+  - *Remove text for hearing impaired* and *All fix options above* are removed: *Clean the SDH of the VO* does it better. Both tried on 13 official SDH files (10 672 subtitles):
+    - Subtitle Edit left 1 564 subtitles with no text at all (their times still there) and 71 music descriptions (`♪ tense music ♪`, `♪♪♪`), took away text that is said (`rule 27(3)` became `rule 27`), put a dash in the middle of a sentence cut over two lines, left `-  -` where a speaker name was taken away, and changed the dash style of the file (`-Yes.` became `- Yes.`).
+    - *Clean the SDH of the VO*: none of that. The subtitles left with no text are removed, the dash style of the file is kept, the subtitles placed at the top of the screen stay there, the songs are kept or removed as you choose.
+    - It works on the VO and makes a new VO file, the original kept (Subtitle Edit changed the subtitles of the list).
+- **New check: Common errors**, written for this fork to do what Subtitle Edit fixed and no check of VSS did, every language, ticked in every built-in preset (a preset of your own leaves it as it is): subtitles with no text (deleted, VSS asks first), `>>` at the start of a line, music notes typed as `#` (not in Italian, where `#` marks a song), a closing bracket with no opening one, `?.` / `!.`, no space after ? or ! before an accented letter, accents typed as two characters (`e` + accent → `è`). The other spaces are for Typography, the Greek check and ITASA.
+- **Dialog no longer guesses on a dash on one line of two** (`- Are you coming?` / `Yes.`: one speaker with a dash too many, or two speakers with a dash missing?). It is reported MANUAL and left as it is, also by Fix all. A dialogue on one line is still fixed.
+- **Case no longer puts a capital after an abbreviation** (`10 a.m. tomorrow`, `etc. and`, `p. ex. des`): a.m., p.m., e.g., i.e., etc., vs., cf., approx., ecc., env., p. ex. are known; before, only Mr, Mrs, Ms and Dr were.
+- **Typography: the extra line break error reads "Saut de ligne superflu"** (it read "Sauf").
+
+### Other
+
+- **Clean the SDH of the VO is in the Edit menu**, under *Spell check* (it was in Checks: it is not a check).
+- **Re-check after a fix is in the Checks menu** (under *Preferences...*, it was in File), and says its state: *Re-check after a fix: ON* / *OFF*.
+- **Alt + mouse wheel: the size of the texts**, over the list of the subtitles or over the text boxes under it (fewer, bigger lines), kept when VSS closes.
+- **Shift + mouse wheel over the band above the list** (buttons, times, delays): its size, 80 to 200 %. Shift + wheel elsewhere and Ctrl + wheel do what they did.
+- **Columns sized to their content**: double-click on the line at the right of a column title (or on the title), or right-click on the titles → *Size column to fit* / *Size all columns to fit*. Never a horizontal scroll bar: the short columns keep their content, the texts (Text, VO, Override) share the rest.
+- **The mouse wheel scrolls the pages with a scroll bar** (Preferences → AI, the AI panel in a short window), and never changes a setting under the mouse while scrolling.
+
+### Bug fixes
+
+#### In 0.9.4
+
+- **After the VO was made or given, *Translate the VO* and *Wordplay* stayed greyed** ("needs the VO"). They are usable at once now.
+- **AI panel: a double-click on a proposal (or *Go to*) did not select its subtitle on the waveform**: Play started at the old place. It does now, as in the list of errors.
+- **AI panel: *Subtitles per request* went back to 40 at each start.** It is kept now.
+- **AI panel: a column of *History* or *Translate / check* dragged down to nothing disappeared** for good. It now stops at a small width.
+- **Preferences → Dictionary: "Link to additional dictionaries" did nothing** (the menu that could use it is greyed, and it opened a fixed address), and it was over "Include Merriam-Webster". It is hidden now.
+- **The AI norm "one line when it fits" lacked the exception of the *Line* check**: two lines are fine when the first one ends a sentence, or for a dialogue. The AI put "Non, John ? / Je dois y aller." on one line.
+- **A fix that deletes a subtitle seemed to freeze VSS**: its "delete?" question was hidden behind the error list. It now shows above it, the rest of VSS waits for the answer, and it says why: the text of each subtitle, or `(no text)`, and the check that asks.
+- **Clean the SDH of the VO / Make the VO, songs kept: the music descriptions stayed** (`♪ tense music ♪`, a song title in parentheses; `♪ (MUSIC PLAYING) ♪` became `♪ ♪`). They are removed now, the lyrics are kept. A subtitle at the top (`{\an8}`) no longer goes to the bottom when its tag was on a removed line, and `-text` dashes keep their style.
+
+#### From VSS 2
+
+- **View → Vertical scaling: the slider changed nothing on screen.** The waveform now changes at once.
+- **Shift + wheel over the waveform (vertical zoom) went down to 0 %** (a flat line) **and got stuck above 400 %.** Now 50 to 800 %, as the *Vertical scaling* window: 5 % a notch up to 200 %, then 25 %.
+- **The *Vertical scaling* window did not follow the wheel, and opening it marked the project as modified.** It now follows, without modifying anything; a zoom with the wheel is saved with the project.
+- **The timing keys (Set subtitle start / stop time) could not be undone**: Ctrl+Z undid the change made before instead. Each one is a step of Undo now.
+- **A subtitle made while playing (Start / Stop current subtitle, Stop and start) could not be undone.** One Undo removes it now.
+- **Shift wave form forward / backward (Wave form correction) changed nothing on screen.** The shifted waveform shows at once now.
+- **File → New project, then Cancel, closed the project that was open.** It stays open now.
+- **Next error did nothing right after *Check errors*** (no error chosen yet in the list). It goes to the first error now.
+- **Choosing a preset marked the subtitles as modified** (a \* in the title, "save changes?" at close) though they had not changed. The project file keeps the preset at once, without asking.
+- **Playback Rate: nothing said which rate was in use.** It is ticked in the menu now (it goes back to 100 % when a project is opened).
+- **The action of the desynch tool had no name** (an empty line in Preferences → Hotkeys).
+- **List of the subtitles, right-click → Other styles → Capitalize every word took two Undo**: the first one only took the capitals off and left the text in lower case. One Undo gives the text back now.
+- **After File → Reload, VSS could crash again and again** (access violation) as soon as the list of errors was drawn again, after a merge for example: the list was still on the old subtitles. It is emptied now when the subtitles are loaded again, also the points of the desynch tool.
+- **The ITASA action *Add sharp* had no shortcut**: VSS 2 turned Enhanced's `Ctrl+à` (Italian keyboard) into `Ctrl+ΰ` when it converted the file. `Ctrl+à` is back for a new install (a shortcut already saved is kept: Preferences → Hotkeys).
+
+#### From Enhanced
+
+- **Move forward / backward to closest silent zone did nothing** until the silent zones had been looked for. They are looked for first now.
+
 ## [0.9.4 beta] - 2026-12-01
 
 To update: run the new installer over 0.9.3 (your settings are kept), or copy the content of the new portable zip over your folder. In 0.9.3, ? → Check for updates offers this version.

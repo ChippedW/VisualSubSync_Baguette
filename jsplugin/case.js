@@ -45,6 +45,19 @@ VSSPlugin = {
 
 }
 
+// Fork: abbreviations that end with a full stop and are often followed by a
+// lowercase word in the middle of a sentence (English, French, Italian).
+// Before, only Mr, Mrs, Ms and Dr were known (and only before And / Or).
+var ABBREV_END = /(^|[^A-Za-zÀ-ɏ])(a\.m|p\.m|e\.g|i\.e|etc|vs|cf|approx|ecc|env|p\.\s*ex)\."?\s+"?$/i;
+
+function isAbbrevBefore(firstPart, rest) {
+  if (ABBREV_END.test(firstPart)) {
+    return true;
+  }
+  // "p." of "p. ex."
+  return /(^|[^A-Za-zÀ-ɏ])p\.\s+$/i.test(firstPart) && /^ex\./.test(rest);
+}
+
 function checkSub(CurrentSub, PreviousSub, errorOnAcronymPlural, maxDistToPrev) {
 
   var tagText = CurrentSub.Text;
@@ -133,6 +146,9 @@ function checkSub(CurrentSub, PreviousSub, errorOnAcronymPlural, maxDistToPrev) 
         /^(And|Or)\b/.test(middlePart + lastPart)
     ) {
         text = firstPart + match[2].toLowerCase() + lastPart;
+    } else if (isAbbrevBefore(firstPart, match[2] + lastPart)) {
+        // Fork: no capital after an abbreviation (10 a.m. we left, etc. and)
+        text = firstPart + match[2] + lastPart;
     } else {
         text = firstPart + middlePart + lastPart;
     }

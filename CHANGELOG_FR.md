@@ -4,6 +4,84 @@ Chaque version de VisualSubSync_Baguette, de la plus récente à la plus ancienn
 
 English version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.9.5 bêta]
+
+Pour mettre à jour : lancez le nouvel installeur par-dessus la 0.9.4 (vos réglages sont gardés), ou copiez le contenu du nouveau zip portable par-dessus votre dossier.
+
+### IA
+
+- **Une ligne VO dans le panneau IA**, au-dessus de la ligne VO SDH : « ✔ VO: <fichier> » ou « ⚠ No VO ».
+- **Faire la VO depuis la VO SDH avec un bouton.** Dans le panneau IA, *Make the VO* sur la ligne VO, affiché tant que le projet n'a pas de VO, et utilisable seulement quand ça peut marcher (une VO SDH en SRT dont le fichier est là, aucune demande IA en cours ; sinon grisé, la bulle dit pourquoi). Dans File → Project Properties, la case VO SDH a *From the video* (trouve la VO SDH dans la vidéo) et *Make the VO* (met la VO faite à partir d'elle dans le champ de la VO ; enregistrée avec OK). Avant, VSS ne le proposait que juste après un changement de VO SDH : un projet ouvert avec sa VO SDH ne proposait rien.
+- Sans VO, *Translate the VO* et *Wordplay* disent où la faire.
+- **Shorten : la liste est juste sous la ligne *Shorten*** (*Until:*, plus large, son texte n'est plus coupé), et *Only the preset's Speed errors* devient *No more Speed errors* : il raccourcit jusqu'à ce que le check Speed de votre preset ne signale plus rien.
+- **L'IA peut recevoir la mémoire de traduction de la série** : une nouvelle case, *AI gets the TM of:*, avec la liste des séries à côté. Les noms, termes et lieux de la TM pour cette série, seulement ceux de l'épisode, partent avec le glossaire. La liste est la même que celle en haut à droite (choisir dans l'une choisit dans l'autre), et la série est maintenant gardée avec le projet et choisie à nouveau à son ouverture. Ils l'emportent sur la fiche de contexte ; une entrée qui semble fausse est quand même suivie, et l'IA dit pourquoi dans la colonne *Problem* (*Translate the VO* aussi). Une alerte le dit quand on coche la case. Décochée par défaut ; gardée à la fermeture de VSS.
+- **Translate / check dit combien de propositions** : un sous-titre sélectionné, plusieurs au choix (autant que Préférences → AI le demande) ; plusieurs sous-titres, une par problème. C'est vrai pour toutes les lignes, pas seulement *Translate the VO*.
+- **La ligne VO SDH montre le nom du fichier**, sans « (adds tokens) » (dit dans son infobulle).
+- **L'History est gardée avec le projet** (un fichier à côté de lui) et revient à son ouverture : les propositions d'une vérification pas encore appliquées peuvent être réaffichées et appliquées après la fermeture de VSS, sans redemander à l'IA, donc sans tokens. Les 20 dernières demandes de chaque projet sont gardées, et une colonne *Project* dit sur quel projet chacune a été faite (*Show these proposals again* est grisé pour un autre projet).
+- **Les textes appliqués de l'IA suivent la typographie du preset** : un preset français met ses espaces fines insécables (avant ? ! ; », après «...) sur chaque proposition appliquée, dans la même annulation, quand *Typography* est active. Avant, les espaces simples de l'IA arrivaient avec des erreurs Typography.
+- **Une proposition qui corrige plus que son check le dit**, en premier dans la colonne *Problem* (« Also fixes the meaning: ... ») : une formulation plus courte qui rend aussi le sens de la VO, par exemple.
+- **VSS recoupe les lignes de chaque proposition de l'IA** quand on l'applique, avec le fix de la vérif *Line* du preset (caractères, et pixels avec SW4 : l'IA ne peut pas les mesurer), dans la même annulation. Un texte trop long même sur deux lignes est signalé avant, en premier dans la colonne *Problem* (« Line: too long second line: 48 characters. »).
+- **tu / vous vérifie la sélection ou tout l'épisode, au choix.** Elle fait toujours lire tout l'épisode à l'IA, mais ne force plus *Check the whole episode*, qui faisait passer toutes les lignes cochées avec elle sur tout l'épisode.
+- **Translate / check : des noms plus clairs.** *Check the selection* / *Check the whole episode* (ce qui est vérifié), et *AI reads the whole episode each time (better, many tokens)* (ce que l'IA lit à chaque requête), avant *Whole episode as context*.
+- **Le quota de Claude avec une décimale** (« week: 4.5 % »), pour comparer avec l'appli Claude (avant : arrondi, 4,5 affichait 4).
+- **Les clés API sont dans Préférences → AI**, chacune avec son modèle (elles étaient dans l'onglet Dictionary, comme dans VSS 2). *AI alternatives to suggest* aussi, en *Proposals for one subtitle*. Les clés déjà tapées restent.
+
+### Vérifications
+
+- **Le menu Checks n'utilise plus Subtitle Edit.** Il avait trois outils de Subtitle Edit (depuis Enhanced) ; chacun est remplacé par quelque chose de VSS qui suit la langue et le preset :
+  - *Fix common errors* est retiré. Subtitle Edit avait ses propres règles, pas celles de la langue : en français il enlevait l'espace avant ? ! :, `...et` devenait `Et` ; il joignait et coupait les lignes et changeait les temps quel que soit le preset. Tout ce qu'il corrigeait est dans les vérifs de Check errors, qui montrent chaque erreur avant Fix all : Common errors (nouvelle, ci-dessous), Case, Typography, la vérif grecque, ITASA - Common errors, Tag. Sur 19 fichiers de sous-titres (français, anglais, italien, grec) avec 1 002 erreurs ajoutées exprès, ces vérifs en corrigent 997 (Subtitle Edit : 937), sans changer un temps (Subtitle Edit : 2 423).
+  - *Remove text for hearing impaired* et *All fix options above* sont retirés : *Clean the SDH of the VO* le fait mieux. Les deux essayés sur 13 fichiers SDH officiels (10 672 sous-titres) :
+    - Subtitle Edit laissait 1 564 sous-titres sans aucun texte (leurs temps toujours là) et 71 descriptions de musique (`♪ tense music ♪`, `♪♪♪`), enlevait du texte dit (`rule 27(3)` devenait `rule 27`), mettait un tiret au milieu d'une phrase coupée sur deux lignes, laissait `-  -` là où un nom de personnage était enlevé, et changeait le style des tirets du fichier (`-Yes.` devenait `- Yes.`).
+    - *Clean the SDH of the VO* : rien de tout ça. Les sous-titres restés sans texte sont supprimés, le style des tirets du fichier est gardé, les sous-titres placés en haut de l'écran y restent, les chansons gardées ou enlevées, au choix.
+    - Il travaille sur la VO et fait un nouveau fichier VO, l'original gardé (Subtitle Edit changeait les sous-titres de la liste).
+- **Nouvelle vérif : Common errors**, écrite pour ce fork pour faire ce que Subtitle Edit corrigeait et qu'aucune vérif de VSS ne faisait, toutes les langues, cochée dans tous les presets livrés (un preset à vous la laisse comme elle est) : sous-titres sans texte (supprimés, VSS demande d'abord), `>>` en début de ligne, notes de musique tapées `#` (pas en italien, où `#` marque une chanson), un crochet fermant sans crochet ouvrant, `?.` / `!.`, pas d'espace après ? ou ! devant une lettre accentuée, accents tapés en deux caractères (`e` + accent → `è`). Les autres espaces sont pour Typography, la vérif grecque et ITASA.
+- **Dialog ne devine plus sur un tiret présent sur une seule des deux lignes** (`- Tu viens ?` / `Oui.` : une personne avec un tiret de trop, ou deux personnes avec un tiret manquant ?). C'est signalé MANUAL et laissé tel quel, aussi par Fix all. Un dialogue sur une ligne est toujours corrigé.
+- **Case ne met plus de majuscule après une abréviation** (`10 a.m. tomorrow`, `etc. et`, `p. ex. des`) : a.m., p.m., e.g., i.e., etc., vs., cf., approx., ecc., env., p. ex. sont connus ; avant, seuls Mr, Mrs, Ms et Dr l'étaient.
+- **Typography : l'erreur de saut de ligne en trop dit « Saut de ligne superflu »** (elle disait « Sauf »).
+
+### Divers
+
+- **Clean the SDH of the VO est dans le menu Edit**, sous *Spell check* (il était dans Checks : ce n'est pas une vérification).
+- **Re-check after a fix est dans le menu Checks** (sous *Preferences...*, elle était dans File), et dit son état : *Re-check after a fix: ON* / *OFF*.
+- **Alt + molette : la taille des textes**, sur la liste des sous-titres ou sur les zones de texte du bas (moins de lignes, plus grosses), gardée à la fermeture de VSS.
+- **Maj + molette sur la bande au-dessus de la liste** (boutons, temps, décalages) : sa taille, de 80 à 200 %. Maj + molette ailleurs et Ctrl + molette font ce qu'ils faisaient.
+- **Les colonnes à la taille de leur contenu** : double-clic sur le trait à droite du titre d'une colonne (ou sur le titre), ou clic droit sur les titres → *Size column to fit* / *Size all columns to fit*. Jamais d'ascenseur horizontal : les colonnes courtes gardent leur contenu, les textes (Text, VO, Override) se partagent le reste.
+- **La molette fait défiler les pages qui ont un ascenseur** (Préférences → AI, le panneau IA dans une fenêtre courte), et ne change jamais un réglage sous la souris pendant qu'on descend.
+
+### Corrections de bugs
+
+#### Dans la 0.9.4
+
+- **Après avoir fait ou donné la VO, *Translate the VO* et *Wordplay* restaient grisées** (« needs the VO »). Elles marchent tout de suite maintenant.
+- **Panneau IA : un double-clic sur une proposition (ou *Go to*) ne sélectionnait pas son sous-titre sur la forme d'onde** : Play partait de l'ancien endroit. C'est fait maintenant, comme dans la liste des erreurs.
+- **Panneau IA : *Subtitles per request* revenait à 40 à chaque démarrage.** Il est gardé maintenant.
+- **Panneau IA : une colonne de *History* ou de *Translate / check* réduite à rien disparaissait** pour de bon. Elle s'arrête maintenant à une petite largeur.
+- **Préférences → Dictionary : « Link to additional dictionaries » ne servait à rien** (le menu qui pouvait s'en servir est grisé, et il ouvrait une adresse fixe), et il était sur « Include Merriam-Webster ». Il est caché maintenant.
+- **La consigne IA « une seule ligne quand ça tient » n'avait pas l'exception de la vérif *Line*** : deux lignes sont bonnes quand la 1re finit une phrase, ou pour un dialogue. L'IA mettait « Non, John ? / Je dois y aller. » sur une ligne.
+- **Une correction qui supprime un sous-titre semblait bloquer VSS** : sa question « supprimer ? » était cachée derrière la liste d'erreurs. Elle passe maintenant au-dessus, le reste de VSS attend la réponse, et elle dit pourquoi : le texte de chaque sous-titre, ou `(no text)`, et la vérif qui le demande.
+- **Clean the SDH of the VO / Make the VO, chansons gardées : les descriptions de musique restaient** (`♪ tense music ♪`, un titre de chanson entre parenthèses ; `♪ (MUSIC PLAYING) ♪` devenait `♪ ♪`). Elles sont enlevées maintenant, les paroles sont gardées. Un sous-titre en haut (`{\an8}`) ne passe plus en bas quand sa balise était sur une ligne enlevée, et les tirets `-texte` gardent leur style.
+
+#### Venus de VSS 2
+
+- **View → Vertical scaling : le curseur ne changeait rien à l'écran.** La forme d'onde change maintenant tout de suite.
+- **Maj + molette sur la forme d'onde (zoom vertical) descendait à 0 %** (une ligne plate) **et restait bloqué au-dessus de 400 %.** Maintenant de 50 à 800 %, comme la fenêtre *Vertical scaling* : 5 % par cran jusqu'à 200 %, puis 25 %.
+- **La fenêtre *Vertical scaling* ne suivait pas la molette, et l'ouvrir marquait le projet comme modifié.** Elle suit maintenant, sans rien modifier ; un zoom à la molette est enregistré avec le projet.
+- **Les touches de calage (Set subtitle start / stop time) ne s'annulaient pas** : Ctrl+Z annulait le changement d'avant à la place. Chacune est une étape d'Annuler maintenant.
+- **Un sous-titre créé pendant la lecture (Start / Stop current subtitle, Stop and start) ne s'annulait pas.** Un Annuler l'enlève maintenant.
+- **Shift wave form forward / backward (Wave form correction) ne changeait rien à l'écran.** La forme d'onde décalée se voit tout de suite maintenant.
+- **File → New project, puis Annuler, fermait le projet ouvert.** Il reste ouvert maintenant.
+- **Next error ne faisait rien juste après *Check errors*** (pas encore d'erreur choisie dans la liste). Il va à la première erreur maintenant.
+- **Choisir un preset marquait les sous-titres modifiés** (une \* dans le titre, « enregistrer ? » à la fermeture) alors qu'ils n'avaient pas changé. Le fichier du projet garde le preset tout de suite, sans rien demander.
+- **Playback Rate : rien ne disait quelle vitesse était en cours.** Elle est cochée dans le menu maintenant (elle revient à 100 % à l'ouverture d'un projet).
+- **L'action de l'outil de désynchro n'avait pas de nom** (une ligne vide dans Préférences → Hotkeys).
+- **Liste des sous-titres, clic droit → Other styles → Capitalize every word demandait deux Annuler** : le premier n'enlevait que les majuscules et laissait le texte en minuscules. Un Annuler rend le texte maintenant.
+- **Après File → Reload, VSS pouvait planter encore et encore** (violation d'accès) dès que la liste des erreurs se redessinait, après une fusion par exemple : la liste était encore sur les anciens sous-titres. Elle est vidée maintenant quand les sous-titres sont rechargés, les repères de l'outil de désynchro aussi.
+- **L'action ITASA *Add sharp* n'avait pas de raccourci** : VSS 2 avait changé le `Ctrl+à` d'Enhanced (clavier italien) en `Ctrl+ΰ` en convertissant le fichier. `Ctrl+à` revient pour une nouvelle installation (un raccourci déjà enregistré est gardé : Préférences → Hotkeys).
+
+#### Venus d'Enhanced
+
+- **Move forward / backward to closest silent zone ne faisaient rien** tant que les zones de silence n'avaient pas été cherchées. Elles sont cherchées d'abord maintenant.
+
 ## [0.9.4 bêta] - 2026-12-01
 
 Pour mettre à jour : lancez le nouvel installeur par-dessus la 0.9.3 (vos réglages sont gardés), ou copiez le contenu du nouveau zip portable par-dessus votre dossier. Dans la 0.9.3, ? → Check for updates propose cette version.

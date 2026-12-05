@@ -50,6 +50,10 @@ type
     // "FAST, ACCEPTABLE"..., "SHORTER" for a shorter wording); '' = the
     // kind's name
     CheckLabel : string;
+    // FEATURE (0.9.5): what the proposal fixes too, besides its check (the
+    // meaning, a name...), as the AI says it; '' = nothing. Put first in
+    // Problem by VSS.
+    Also : string;
   end;
 
   // The state of one run (owned by TMainForm).
@@ -168,8 +172,9 @@ const
      'A name of a character, place or thing, or a term of the work, written differently from the context ' +
        'sheet, the glossary or the VO, or differently from one subtitle to another.',
      'Two characters switch between the familiar and the polite form of address with no reason in the story, ' +
-       'or the form does not fit who they are.'#13#10'Always on the whole episode, with the whole episode as ' +
-       'context, and only with the VO SDH (it says who speaks): it uses a lot of tokens. Not for English.',
+       'or the form does not fit who they are.'#13#10'On the selection or the whole episode (as chosen below), ' +
+       'but the AI always reads the whole episode, and only with the VO SDH (it says who speaks): it uses a ' +
+       'lot of tokens. Not for English.',
      'The VO has a pun, a play on words or a joke that rests on the words, and the subtitle loses it: a ' +
        'version that keeps an effect of the same kind is proposed. Needs the VO.');
 
@@ -227,8 +232,25 @@ function AIChecksStatusText : string;
 // context", off at each start of VSS; subtitles per request, 40 by default).
 function AIChecksWholeEpisode : Boolean;
 function AIChecksPerRequest : Integer;
+// FEATURE (0.9.5): "AI gets the TM of the series", and set as it was left
+function AIChecksUseTM : Boolean;
+procedure AIChecksSetUseTM(Value : Boolean);
+// For the test bench: as a click on the box (its warning shown)
+procedure AIChecksClickTM;
+// FEATURE (0.9.5): the series of the TM in the AI panel, the same as the
+// list at the top right: VSS fills it (Index: in Items, -1 = none); a series
+// chosen in it goes to AIChecksOnTMSeries ('' = none)
+procedure AIChecksSetTMSeriesList(Items : TStrings; Index : Integer);
+function AIChecksTMSeriesText : string;
+// For the test bench: as a series chosen in that list
+procedure AIChecksPickTMSeries(const Name : string);
+var
+  AIChecksOnTMSeries : TProc<string> = nil;
 // For the test bench: sets them as ticked.
 procedure AIChecksSetOptions(Whole : Boolean; PerRequest : Integer);
+// FIX (0.9.5): "Subtitles per request" as it was left (a number not in the
+// list: 40)
+procedure AIChecksSetPerRequest(PerRequest : Integer);
 // FEATURE (0.9.4): which subtitles "Shorten" shortens because they are read
 // too fast, with the names VSS gives the reading speed (common.js,
 // READING_SPEED_DEF; the Rating column): 0 = only the Speed errors of the
@@ -261,10 +283,21 @@ procedure AIHistoryAdd(Entry : TAIHistoryEntry);
 procedure AIHistoryChanged;   // the entries changed: the view is made again
 procedure AIHistoryCreateView(Parent : TWinControl; const OnRestore : TAIHistoryRestoreProc);
 procedure CopyAICheckIssues(Src, Dst : TObjectList<TAICheckIssue>);
+// FEATURE (0.9.5): the History of a project, kept in a file next to it: the
+// requests made on it (not those still going on), and back when it is opened
+// (without the ones already in the list)
+procedure AIHistorySaveFile(const FileName, Project : string);
+procedure AIHistoryLoadFile(const FileName, Project : string);
+
+var
+  // called when the History changed (TMainForm saves the project's History)
+  AIHistoryOnChange : TProc = nil;
+  // the project open now (set by TMainForm): its requests can be shown again
+  AIHistoryOpenProject : string = '';
 
 implementation
 
-uses System.Math, Winapi.Messages;
+uses System.Math, System.IOUtils, Winapi.Messages;
 
 constructor TAIChecksRun.Create;
 begin
@@ -617,6 +650,7 @@ begin
       Issue.SubIndex := N - 1;
       Issue.Kind := Kind;
       Issue.Problem := Trim(JsonStr(Obj, 'problem'));
+      Issue.Also := Trim(JsonStr(Obj, 'also'));
       Issue.Proposal := Trim(JsonStr(Obj, 'proposal'));
       Issue.Proposal := StringReplace(Issue.Proposal, ' | ', #13#10, [rfReplaceAll]);
       Issue.Proposal := StringReplace(Issue.Proposal, '|', #13#10, [rfReplaceAll]);
@@ -656,6 +690,9 @@ type
     FInLineClick : Boolean;
     FScopeAll, FScopeSel : TRadioButton;
     FWhole : TCheckBox;
+    FTM : TCheckBox;            // FEATURE (0.9.5): the TM of the series to the AI
+    FSettingTM : Boolean;       // set by VSS (start, bench): no warning
+    FTMSeries : TComboBox;      // FEATURE (0.9.5): the series, as at the top right
     FPerReq : TComboBox;
     FPerReqLabel : TLabel;
     FShorten : TComboBox;       // FEATURE (0.9.4): see AIChecksShortenMode
@@ -684,6 +721,8 @@ type
     procedure InstrKeyPress(Sender : TObject; var Key : Char);
     procedure UpdateForced;
     procedure ShortenChange(Sender : TObject);
+    procedure TMClick(Sender : TObject);
+    procedure TMSeriesChange(Sender : TObject);
     procedure StopClick(Sender : TObject);
     procedure StopNowClick(Sender : TObject);
     procedure ApplyClick(Sender : TObject);
@@ -741,7 +780,8 @@ var
   GHistory : TObjectList<TAIHistoryEntry> = nil;
 
 const
-  AI_HISTORY_MAX = 500;
+  // FIX (0.9.5): the last 20 requests of each project (before: 500 in all)
+  AI_HISTORY_MAX = 20;
 
 function OneLine(const S : string) : string;
 begin
@@ -779,7 +819,7 @@ end;
 constructor TAIChecksView.CreateIn(AParent : TWinControl);
 var PTop, PBottom, Opt : TPanel;
     K : TAICheckKind;
-    Y, i, W : Integer;
+    Y, i, W, SY : Integer;
     Col : TListColumn;
     Split : TSplitter;
 begin
@@ -815,6 +855,13 @@ begin
     FLines[i].OnClick := LineClick;
     FLineOK[i] := True;
     Inc(Y, 22);
+    // FEATURE (0.9.5): the Shorten choice right under its line (it was under
+    // "Subtitles per request")
+    if i = 1 then
+    begin
+      SY := Y;
+      Inc(Y, 26);
+    end;
   end;
 
   // FEATURE (0.9.2): each request sends the fixed part again
@@ -828,7 +875,10 @@ begin
   // FEATURE (0.9.4): said where it is seen: the AI only changes the text
   FTip.Caption := 'The AI only proposes text: it never changes the timing (start, end) or the number of ' +
     'subtitles. Each request sends the norms, the context sheet and the glossary again: select several ' +
-    'subtitles at once rather than one request per subtitle.';
+    'subtitles at once rather than one request per subtitle. ' +
+    // FEATURE (0.9.5): said for every line, not only for Translate the VO
+    'One subtitle selected: several proposals to choose from (Preferences > AI > Proposals for one ' +
+    'subtitle). Several subtitles: one proposal per problem.';
   Inc(Y, 32);
 
   Opt := TPanel.Create(Self);
@@ -840,12 +890,14 @@ begin
   FScopeSel := TRadioButton.Create(Self);
   FScopeSel.Parent := Opt;
   FScopeSel.SetBounds(0, 0, 160, 20);
-  FScopeSel.Caption := 'The selected subtitles';
+  // FIX (0.9.5): says what is checked; next to "AI reads the whole episode
+  // each time" (what the AI reads), the names were too alike
+  FScopeSel.Caption := 'Check the selection';
   FScopeSel.Checked := True;
   FScopeAll := TRadioButton.Create(Self);
   FScopeAll.Parent := Opt;
-  FScopeAll.SetBounds(166, 0, 140, 20);
-  FScopeAll.Caption := 'The whole episode';
+  FScopeAll.SetBounds(166, 0, 170, 20);
+  FScopeAll.Caption := 'Check the whole episode';
   Inc(Y, 28);
 
   // FEATURE (0.9.2): the whole episode as context, and the size of a request
@@ -858,21 +910,47 @@ begin
   FWhole.Parent := FOpt2;
   FWhole.SetBounds(0, 0, W - 16, 20);
   FWhole.Anchors := [akLeft, akTop, akRight];
-  FWhole.Caption := 'Whole episode as context (uses a lot of tokens)';
-  FWhole.Hint := 'Each request also sends the whole episode (every subtitle with its VO), so the AI ' +
-    'sees all of it'#13#10'while it checks the subtitles asked: better for names, tu / vous, what ' +
-    'comes later in the story.'#13#10'It uses a lot of tokens: with a subscription, a good part of your ' +
+  // FIX (0.9.5): "Whole episode as context" was read as "check the whole
+  // episode"; it says now what it does
+  FWhole.Caption := 'AI reads the whole episode each time (better, many tokens)';
+  FWhole.Hint := 'Better: each request also sends the whole episode (every subtitle with its VO), ' +
+    'so the AI sees the whole story'#13#10'while it checks: names, tu / vous, what comes later ' +
+    'in the episode.'#13#10'What is checked does not change (the selection or the whole episode, ' +
+    'above).'#13#10'It uses a lot of tokens: with a subscription, a good part of your ' +
     'quota, depending on your plan; with an API key, every token is paid.'#13#10'Off by default, and off ' +
     'again each time VSS starts.';
   FWhole.ShowHint := True;
+  // FEATURE (0.9.5): the names, terms and places of the Translation Memory
+  // (TM, top right) for the series chosen there, with the glossary
+  FTM := TCheckBox.Create(Self);
+  FTM.Parent := FOpt2;
+  FTM.SetBounds(0, 22, 124, 20);
+  FTM.Caption := 'AI gets the TM of:';
+  FTM.Hint := 'Sends to the AI, with the glossary, what the Translation Memory (TM) has for the series ' +
+    'chosen in the list next to it:'#13#10'its Nomenclature (names), its Terminology (terms) and the ' +
+    'Toponyms (places), only those found in the VO of this episode.'#13#10'The AI follows them, even ' +
+    'when one looks wrong to it (it says why in the Problem column). Few tokens.';
+  FTM.ShowHint := True;
+  FTM.OnClick := TMClick;
+  FTMSeries := TComboBox.Create(Self);
+  FTMSeries.Parent := FOpt2;
+  FTMSeries.Style := csDropDownList;
+  FTMSeries.SetBounds(126, 21, 200, 22);
+  FTMSeries.Items.Add('(no series)');
+  FTMSeries.ItemIndex := 0;
+  FTMSeries.Hint := 'The series of the Translation Memory: the same as the list at the top right, next to TM ' +
+    '(choosing it here or there changes both).'#13#10'Kept with the project: chosen again when the project ' +
+    'is opened. To make a series: the "..." button at the top right.';
+  FTMSeries.ShowHint := True;
+  FTMSeries.OnChange := TMSeriesChange;
   FPerReqLabel := TLabel.Create(Self);
   FPerReqLabel.Parent := FOpt2;
-  FPerReqLabel.SetBounds(0, 25, 140, 20);
+  FPerReqLabel.SetBounds(0, 47, 140, 20);
   FPerReqLabel.Caption := 'Subtitles per request:';
   FPerReq := TComboBox.Create(Self);
   FPerReq.Parent := FOpt2;
   FPerReq.Style := csDropDownList;
-  FPerReq.SetBounds(144, 22, 70, 22);
+  FPerReq.SetBounds(144, 44, 70, 22);
   FPerReq.Items.CommaText := '40,80,150,300';
   FPerReq.ItemIndex := 0;
   FPerReq.Hint := 'How many subtitles the AI checks in one request (40 by default).'#13#10 +
@@ -883,22 +961,22 @@ begin
   FPerReqLabel.ShowHint := True;
   // FEATURE (0.9.4): Shorten: which subtitles read too fast
   FShortenLabel := TLabel.Create(Self);
-  FShortenLabel.Parent := FOpt2;
-  FShortenLabel.SetBounds(0, 49, 60, 20);
-  FShortenLabel.Caption := 'Shorten:';
+  FShortenLabel.Parent := PTop;
+  FShortenLabel.SetBounds(28, SY + 3, 40, 20);
+  FShortenLabel.Caption := 'Until:';
   FShorten := TComboBox.Create(Self);
-  FShorten.Parent := FOpt2;
+  FShorten.Parent := PTop;
   FShorten.Style := csDropDownList;
-  FShorten.SetBounds(64, 46, 240, 22);
-  FShorten.Items.Add('Only the preset''s Speed errors');
+  FShorten.SetBounds(70, SY, 300, 22);
+  FShorten.Items.Add('No more Speed errors');
   for i := 1 to 4 do
     FShorten.Items.Add('No more ' + AI_SHORTEN_LEVEL_NAME[i]);
   FShorten.ItemIndex := GShortenMode;
-  FShorten.Hint := 'Which subtitles the Shorten line shortens because they are read too fast (the names ' +
+  FShorten.Hint := 'How far the Shorten line shortens the subtitles read too fast (the names ' +
     'are those VSS gives the reading speed, RS, in the Rating column):'#13#10 +
-    '- Only the preset''s Speed errors: what the Speed check of the preset reports (SW4: from Fast, ' +
-    'acceptable, RS 31; SW2 and SW3: TOO FAST!, RS 35; Italian and Greek: TOO FAST! or over 30 characters ' +
-    'per second), just enough to be no longer reported;'#13#10 +
+    '- No more Speed errors: the subtitles the Speed check of the preset reports, shortened just enough ' +
+    'for it to report nothing (SW4: from Fast, acceptable, RS 31, so down under RS 31; SW2 and SW3: from ' +
+    'TOO FAST!, RS 35; Italian and Greek: TOO FAST! or over 30 characters per second);'#13#10 +
     '- No more TOO FAST! (RS 35 and more), Fast, acceptable (31 to 35), A bit fast (27 to 31) or Good ' +
     '(23 to 27): every subtitle in that level or above, just enough to go under it.'#13#10 +
     'The AI shortens only if it can without losing the meaning or making it harder to understand: ' +
@@ -910,7 +988,7 @@ begin
   FShorten.OnChange := ShortenChange;
   FShortenLabel.Hint := FShorten.Hint;
   FShortenLabel.ShowHint := True;
-  Inc(Y, 72);
+  Inc(Y, 50);
 
   // FEATURE (0.9.2): the instruction of the former "This subtitle" tab
   FInstr := TEdit.Create(Self);
@@ -1057,6 +1135,9 @@ begin
       4 : begin Col.Caption := 'Problem'; Col.Width := 220; end;
       5 : begin Col.Caption := 'RS now > after'; Col.Width := 100; end;
     end;
+    // FIX (0.9.5): a column dragged down to nothing disappeared, with no
+    // way to get it back; it now stops at this width when released
+    Col.MinWidth := 40;
   end;
   Align := alClient;
   UpdateForced;
@@ -1125,7 +1206,8 @@ begin
     FOpt.SetBounds(8, FTip.Top + FTip.Height + 2, W - 16, FOpt.Height);
     FOpt2.Width := W - 16;
     FWhole.Width := FOpt2.ClientWidth;
-    FShorten.Width := Max(120, Min(280, FOpt2.ClientWidth - 64));
+    FTMSeries.Width := Max(80, Min(240, FOpt2.ClientWidth - FTMSeries.Left));
+    FShorten.Width := Max(120, Min(300, W - 8 - FShorten.Left));
     // the list open: its names whole, even when the panel is narrow
     if FShorten.HandleAllocated then
       SendMessage(FShorten.Handle, CB_SETDROPPEDWIDTH, 340, 0);
@@ -1134,12 +1216,12 @@ begin
     // scope: side by side, or one under the other
     if FOpt.ClientWidth < FScopeSel.Width + 6 + FScopeAll.Width then
     begin
-      FScopeAll.SetBounds(0, 22, 140, 20);
+      FScopeAll.SetBounds(0, 22, 170, 20);
       FOpt.Height := 44;
     end
     else
     begin
-      FScopeAll.SetBounds(166, 0, 140, 20);
+      FScopeAll.SetBounds(166, 0, 170, 20);
       FOpt.Height := 22;
     end;
     FOpt2.Top := FOpt.Top + FOpt.Height + 2;
@@ -1252,7 +1334,8 @@ begin
 end;
 
 // FEATURE (0.9.2): "Translate the VO" is alone and on one subtitle; "tu /
-// vous" is always on the whole episode, with the whole episode as context.
+// vous" always has the whole episode as context (FIX 0.9.5: on the selection
+// or the whole episode, as chosen).
 procedure TAIChecksView.LineClick(Sender : TObject);
 var i, L : Integer;
 begin
@@ -1292,7 +1375,8 @@ begin
       FWholeBefore := FWhole.Checked;
       FForcedWhole := True;
     end;
-    FScopeAll.Checked := True;
+    // FIX (0.9.5): the AI reads the whole episode, but what is checked is
+    // still chosen (before, the whole episode, for every line ticked)
     FWhole.Checked := True;
   end
   else
@@ -1306,13 +1390,39 @@ begin
     if Translate then
       FScopeSel.Checked := True;
   end;
-  FScopeSel.Enabled := not FRunning and not Address;
-  FScopeAll.Enabled := not FRunning and not Address and not Translate;
+  FScopeSel.Enabled := not FRunning;
+  FScopeAll.Enabled := not FRunning and not Translate;
   FWhole.Enabled := not FRunning and not Address and not Translate;
+  FTM.Enabled := not FRunning;
+  FTMSeries.Enabled := not FRunning;
   FPerReq.Enabled := not FRunning and not Translate;
   FPerReqLabel.Enabled := FPerReq.Enabled;
   FShorten.Enabled := not FRunning and FLines[1].Checked and FLineOK[1];
   FShortenLabel.Enabled := FShorten.Enabled;
+end;
+
+// FEATURE (0.9.5): ticked by the user: the AI follows the TM even when an
+// entry looks wrong to it
+procedure TAIChecksView.TMClick(Sender : TObject);
+begin
+  if FSettingTM or not FTM.Checked then
+    Exit;
+  MessageBox(GetParentForm(Self).Handle, PChar('The AI will follow the Translation Memory of the series even when ' +
+    'an entry looks wrong to it (a name translated by mistake, for example): the TM wins over the context ' +
+    'sheet and the glossary.'#13#10#13#10'When an entry looks wrong, the AI still proposes it, and says why ' +
+    'in the Problem column.'#13#10#13#10'Tick it only if the TM of this series is reliable.'),
+    'AI gets the TM of the series', MB_OK or MB_ICONWARNING);
+end;
+
+// FEATURE (0.9.5): a series chosen here: as at the top right
+procedure TAIChecksView.TMSeriesChange(Sender : TObject);
+begin
+  if FSettingTM or not Assigned(AIChecksOnTMSeries) then
+    Exit;
+  if FTMSeries.ItemIndex <= 0 then
+    AIChecksOnTMSeries('')
+  else
+    AIChecksOnTMSeries(FTMSeries.Text);
 end;
 
 procedure TAIChecksView.ShortenChange(Sender : TObject);
@@ -1663,9 +1773,13 @@ begin
   begin
     for K in [ackMeaning, ackWordplay, ackTranslate] do
       GView.FAllowed[K] := False;
-    Note[AI_LINE_TRANSLATE] := ' - needs the VO (Project Properties)';
+    // FEATURE (0.9.5): with a VO SDH, says where to make the VO
+    if HasSdh then
+      Note[AI_LINE_TRANSLATE] := ' - needs the VO: "Make the VO" at the top'
+    else
+      Note[AI_LINE_TRANSLATE] := ' - needs the VO (Project Properties)';
     Note[2] := ' - spelling and grammar only: no VO';
-    Note[5] := ' - needs the VO (Project Properties)';
+    Note[5] := Note[AI_LINE_TRANSLATE];
   end;
   if RsTarget <= 0 then
   begin
@@ -1691,7 +1805,7 @@ begin
       if GView.FAllowed[K] then
         GView.FLineOK[i] := True;
     if i = AI_LINE_ADDRESS then
-      GView.FLines[i].Caption := AIAddressPair(LangCode) + ' (the whole episode)' + Note[i]
+      GView.FLines[i].Caption := AIAddressPair(LangCode) + ' (AI reads the whole episode)' + Note[i]
     // FIX (0.9.4): with no VO, the title no longer speaks of the VO
     else if (i = 2) and not HasVO then
       GView.FLines[i].Caption := 'Proofread: spelling and grammar only (no VO, so not the meaning)'
@@ -1792,6 +1906,66 @@ begin
   Result := Assigned(GView) and GView.FWhole.Checked;
 end;
 
+function AIChecksUseTM : Boolean;
+begin
+  Result := Assigned(GView) and GView.FTM.Checked;
+end;
+
+procedure AIChecksSetUseTM(Value : Boolean);
+begin
+  if not Assigned(GView) then
+    Exit;
+  GView.FSettingTM := True;
+  try
+    GView.FTM.Checked := Value;
+  finally
+    GView.FSettingTM := False;
+  end;
+end;
+
+procedure AIChecksSetTMSeriesList(Items : TStrings; Index : Integer);
+var i : Integer;
+begin
+  if not Assigned(GView) then
+    Exit;
+  GView.FSettingTM := True;
+  try
+    GView.FTMSeries.Items.BeginUpdate;
+    try
+      GView.FTMSeries.Items.Clear;
+      GView.FTMSeries.Items.Add('(no series)');
+      for i := 0 to Items.Count - 1 do
+        GView.FTMSeries.Items.Add(Items[i]);
+    finally
+      GView.FTMSeries.Items.EndUpdate;
+    end;
+    GView.FTMSeries.ItemIndex := Index + 1;
+  finally
+    GView.FSettingTM := False;
+  end;
+end;
+
+function AIChecksTMSeriesText : string;
+begin
+  Result := '';
+  if Assigned(GView) and (GView.FTMSeries.ItemIndex > 0) then
+    Result := GView.FTMSeries.Text;
+end;
+
+procedure AIChecksPickTMSeries(const Name : string);
+begin
+  if not Assigned(GView) then
+    Exit;
+  GView.FTMSeries.ItemIndex := Max(0, GView.FTMSeries.Items.IndexOf(Name));
+  GView.TMSeriesChange(nil);
+end;
+
+procedure AIChecksClickTM;
+begin
+  if Assigned(GView) then
+    GView.FTM.Checked := not GView.FTM.Checked;
+end;
+
 function AIChecksPerRequest : Integer;
 begin
   Result := 40;
@@ -1808,6 +1982,17 @@ begin
   else
     GView.FWhole.Checked := Whole;
   GView.FPerReq.ItemIndex := GView.FPerReq.Items.IndexOf(IntToStr(PerRequest));
+end;
+
+procedure AIChecksSetPerRequest(PerRequest : Integer);
+var i : Integer;
+begin
+  if not Assigned(GView) then
+    Exit;
+  i := GView.FPerReq.Items.IndexOf(IntToStr(PerRequest));
+  if i < 0 then
+    i := GView.FPerReq.Items.IndexOf('40');
+  GView.FPerReq.ItemIndex := i;
 end;
 
 function AIChecksShortenMode : Integer;
@@ -1829,7 +2014,9 @@ var Name : string;
 begin
   if not Assigned(GView) then
     Exit;
-  Name := 'Only the preset''s Speed errors';
+  // FEATURE (0.9.5): says what it does: shortened until the Speed check of
+  // the preset reports nothing (before: "Only the preset's Speed errors")
+  Name := 'No more Speed errors';
   if Errors <> '' then
     Name := Name + ' (' + Errors + ')';
   if GView.FShorten.Items[0] <> Name then
@@ -1888,6 +2075,7 @@ begin
     B.Checked := A.Checked;
     B.State := A.State;
     B.CheckLabel := A.CheckLabel;
+    B.Also := A.Also;
     Dst.Add(B);
   end;
 end;
@@ -1899,17 +2087,262 @@ begin
   Result := GHistory;
 end;
 
+// FIX (0.9.5): only the last AI_HISTORY_MAX requests of each project (the
+// requests made with no project open count as one more project); a request
+// still going on is kept
+procedure AIHistoryTrim;
+var i, j, N : Integer;
+begin
+  for i := AIHistory.Count - 1 downto 0 do
+  begin
+    if AIHistory[i].Seconds < 0 then
+      Continue;
+    N := 0;
+    for j := 0 to i - 1 do
+      if AnsiSameText(AIHistory[j].Project, AIHistory[i].Project) then
+        Inc(N);
+    if N >= AI_HISTORY_MAX then
+      AIHistory.Delete(i);
+  end;
+end;
+
 procedure AIHistoryAdd(Entry : TAIHistoryEntry);
 begin
   AIHistory.Insert(0, Entry);
-  while AIHistory.Count > AI_HISTORY_MAX do
-    AIHistory.Delete(AIHistory.Count - 1);
+  AIHistoryTrim;
   AIHistoryChanged;
 end;
 
 procedure AIHistoryChanged;
 begin
   if Assigned(GHistoryView) then
+    GHistoryView.Rebuild;
+  if Assigned(AIHistoryOnChange) then
+    AIHistoryOnChange;
+end;
+
+// -----------------------------------------------------------------------------
+// FEATURE (0.9.5): the History of a project, in a file next to it
+
+const
+  AI_HISTORY_KIND_KEY : array[TAIHistoryKind] of string = ('ask', 'checks', 'context');
+  AI_CHECK_STATE_KEY : array[TAICheckState] of string = ('proposed', 'applied', 'changed');
+
+function HistFloatStr(D : Double) : string;
+begin
+  Result := FloatToStr(D, TFormatSettings.Invariant);
+end;
+
+function HistFloat(const S : string) : Double;
+begin
+  Result := StrToFloatDef(S, 0, TFormatSettings.Invariant);
+end;
+
+procedure AIHistorySaveFile(const FileName, Project : string);
+var Root, Obj, IObj : TJSONObject;
+    Arr, IArr : TJSONArray;
+    i, j, N : Integer;
+    E : TAIHistoryEntry;
+    Issue : TAICheckIssue;
+    Tmp : string;
+begin
+  if (FileName = '') or (Project = '') then
+    Exit;
+  Root := TJSONObject.Create;
+  try
+    Root.AddPair('version', '1');
+    Arr := TJSONArray.Create;
+    Root.AddPair('entries', Arr);
+    N := 0;
+    for i := 0 to AIHistory.Count - 1 do
+    begin
+      E := AIHistory[i];
+      // a request still going on is saved when it ends
+      if (E.Seconds < 0) or not AnsiSameText(E.Project, Project) then
+        Continue;
+      Obj := TJSONObject.Create;
+      Arr.AddElement(Obj);
+      Obj.AddPair('kind', AI_HISTORY_KIND_KEY[E.Kind]);
+      Obj.AddPair('when', HistFloatStr(E.When));
+      Obj.AddPair('seconds', IntToStr(E.Seconds));
+      Obj.AddPair('title', E.Title);
+      Obj.AddPair('model', E.Model);
+      Obj.AddPair('quota', E.Quota);
+      Obj.AddPair('outcome', E.Outcome);
+      Obj.AddPair('detail', E.Detail);
+      Obj.AddPair('requests', IntToStr(E.Requests));
+      if E.Usage.Known then
+      begin
+        Obj.AddPair('input', IntToStr(E.Usage.Input));
+        Obj.AddPair('cachewrite', IntToStr(E.Usage.CacheWrite));
+        Obj.AddPair('cacheread', IntToStr(E.Usage.CacheRead));
+        Obj.AddPair('output', IntToStr(E.Usage.Output));
+        if E.Usage.HasCost then
+          Obj.AddPair('costusd', HistFloatStr(E.Usage.CostUSD));
+      end;
+      IArr := TJSONArray.Create;
+      Obj.AddPair('issues', IArr);
+      for j := 0 to E.Issues.Count - 1 do
+      begin
+        Issue := E.Issues[j];
+        IObj := TJSONObject.Create;
+        IArr.AddElement(IObj);
+        IObj.AddPair('n', IntToStr(Issue.SubIndex));
+        IObj.AddPair('check', AI_CHECK_KEY[Issue.Kind]);
+        IObj.AddPair('problem', Issue.Problem);
+        IObj.AddPair('proposal', Issue.Proposal);
+        IObj.AddPair('old', Issue.OldText);
+        IObj.AddPair('duration', IntToStr(Issue.Duration));
+        IObj.AddPair('checked', BoolToStr(Issue.Checked, True));
+        IObj.AddPair('state', AI_CHECK_STATE_KEY[Issue.State]);
+        IObj.AddPair('label', Issue.CheckLabel);
+        IObj.AddPair('also', Issue.Also);
+      end;
+      Inc(N);
+    end;
+    try
+      if N = 0 then
+      begin
+        // nothing left (Clear): no file
+        if FileExists(FileName) then
+          DeleteFile(FileName);
+        Exit;
+      end;
+      Tmp := FileName + '.tmp';
+      TFile.WriteAllText(Tmp, Root.ToJSON, TEncoding.UTF8);
+      if not MoveFileEx(PChar(Tmp), PChar(FileName), MOVEFILE_REPLACE_EXISTING) then
+        DeleteFile(Tmp);
+    except
+      // a folder that cannot be written: the History stays until VSS is closed
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+function AIHistoryHas(E : TAIHistoryEntry) : Boolean;
+var i : Integer;
+    F : TAIHistoryEntry;
+begin
+  Result := False;
+  for i := 0 to AIHistory.Count - 1 do
+  begin
+    F := AIHistory[i];
+    if (Abs(F.When - E.When) < 1 / SecsPerDay) and (F.Title = E.Title) and AnsiSameText(F.Project, E.Project) then
+      Exit(True);
+  end;
+end;
+
+procedure AIHistoryLoadFile(const FileName, Project : string);
+var V, Items : TJSONValue;
+    Obj, IObj : TJSONObject;
+    Arr, IArr : TJSONArray;
+    i, j, k : Integer;
+    E : TAIHistoryEntry;
+    Issue : TAICheckIssue;
+    HK : TAIHistoryKind;
+    CK : TAICheckKind;
+    CS : TAICheckState;
+    S : string;
+    Added : Boolean;
+begin
+  if (FileName = '') or (Project = '') or not FileExists(FileName) then
+    Exit;
+  try
+    V := TJSONObject.ParseJSONValue(TFile.ReadAllText(FileName, TEncoding.UTF8));
+  except
+    V := nil;
+  end;
+  if not Assigned(V) then
+    Exit;
+  Added := False;
+  try
+    if not (V is TJSONObject) then
+      Exit;
+    Items := TJSONObject(V).GetValue('entries');
+    if not (Items is TJSONArray) then
+      Exit;
+    Arr := TJSONArray(Items);
+    for i := 0 to Arr.Count - 1 do
+    begin
+      if not (Arr.Items[i] is TJSONObject) then
+        Continue;
+      Obj := TJSONObject(Arr.Items[i]);
+      E := TAIHistoryEntry.Create;
+      S := JsonStr(Obj, 'kind');
+      E.Kind := ahkAsk;
+      for HK := Low(TAIHistoryKind) to High(TAIHistoryKind) do
+        if S = AI_HISTORY_KIND_KEY[HK] then
+          E.Kind := HK;
+      E.When := HistFloat(JsonStr(Obj, 'when'));
+      E.Seconds := Max(0, StrToIntDef(JsonStr(Obj, 'seconds'), 0));
+      E.Title := JsonStr(Obj, 'title');
+      E.Model := JsonStr(Obj, 'model');
+      E.Quota := JsonStr(Obj, 'quota');
+      E.Outcome := JsonStr(Obj, 'outcome');
+      E.Detail := JsonStr(Obj, 'detail');
+      // the project as it is opened now (the file is next to it)
+      E.Project := Project;
+      E.Requests := StrToIntDef(JsonStr(Obj, 'requests'), 0);
+      E.Usage.Known := JsonStr(Obj, 'input') <> '';
+      E.Usage.Input := StrToInt64Def(JsonStr(Obj, 'input'), 0);
+      E.Usage.CacheWrite := StrToInt64Def(JsonStr(Obj, 'cachewrite'), 0);
+      E.Usage.CacheRead := StrToInt64Def(JsonStr(Obj, 'cacheread'), 0);
+      E.Usage.Output := StrToInt64Def(JsonStr(Obj, 'output'), 0);
+      E.Usage.HasCost := JsonStr(Obj, 'costusd') <> '';
+      E.Usage.CostUSD := HistFloat(JsonStr(Obj, 'costusd'));
+      Items := Obj.GetValue('issues');
+      if Items is TJSONArray then
+      begin
+        IArr := TJSONArray(Items);
+        for j := 0 to IArr.Count - 1 do
+        begin
+          if not (IArr.Items[j] is TJSONObject) then
+            Continue;
+          IObj := TJSONObject(IArr.Items[j]);
+          S := JsonStr(IObj, 'check');
+          k := -1;
+          for CK := Low(TAICheckKind) to High(TAICheckKind) do
+            if S = AI_CHECK_KEY[CK] then
+              k := Ord(CK);
+          if k < 0 then
+            Continue;
+          Issue := TAICheckIssue.Create;
+          Issue.Kind := TAICheckKind(k);
+          Issue.SubIndex := StrToIntDef(JsonStr(IObj, 'n'), -1);
+          Issue.Problem := JsonStr(IObj, 'problem');
+          Issue.Proposal := JsonStr(IObj, 'proposal');
+          Issue.OldText := JsonStr(IObj, 'old');
+          Issue.Duration := StrToIntDef(JsonStr(IObj, 'duration'), 0);
+          Issue.Checked := SameText(JsonStr(IObj, 'checked'), 'true');
+          S := JsonStr(IObj, 'state');
+          Issue.State := acsProposed;
+          for CS := Low(TAICheckState) to High(TAICheckState) do
+            if S = AI_CHECK_STATE_KEY[CS] then
+              Issue.State := CS;
+          Issue.CheckLabel := JsonStr(IObj, 'label');
+          Issue.Also := JsonStr(IObj, 'also');
+          E.Issues.Add(Issue);
+        end;
+      end;
+      // already in the list (the project opened again since VSS was started)
+      if (E.When = 0) or AIHistoryHas(E) then
+      begin
+        E.Free;
+        Continue;
+      end;
+      // newest first
+      k := 0;
+      while (k < AIHistory.Count) and (AIHistory[k].When > E.When) do
+        Inc(k);
+      AIHistory.Insert(k, E);
+      Added := True;
+    end;
+    AIHistoryTrim;
+  finally
+    V.Free;
+  end;
+  if Added and Assigned(GHistoryView) then
     GHistoryView.Rebuild;
 end;
 
@@ -1950,7 +2383,8 @@ begin
   Note.WordWrap := True;
   Note.SetBounds(8, 4, W - 16, 26);
   Note.Anchors := [akLeft, akTop, akRight];
-  Note.Caption := 'The requests to the AI since VSS was started, newest first (kept until VSS is closed).';
+  Note.Caption := 'The requests to the AI, newest first. Those made on a project are kept with it (file .aihistory.json ' +
+    'next to it) and come back when it is opened.';
   FNote := Note;
   FRestore := TButton.Create(Self);
   FRestore.Parent := PTop;
@@ -1965,7 +2399,7 @@ begin
   FClear.Parent := PTop;
   FClear.SetBounds(224, 32, 90, 26);
   FClear.Caption := 'Clear';
-  FClear.Hint := 'Removes every entry of the history (nothing else changes).';
+  FClear.Hint := 'Removes every entry of the history, also from the file of the open project (nothing else changes).';
   FClear.ShowHint := True;
   FClear.OnClick := ClearClick;
 
@@ -1987,18 +2421,23 @@ begin
   FList.ReadOnly := True;
   FList.HideSelection := False;
   FList.OnSelectItem := ListSelectItem;
-  for i := 0 to 6 do
+  for i := 0 to 7 do
   begin
     Col := FList.Columns.Add;
     case i of
       0 : begin Col.Caption := 'When'; Col.Width := 70; end;
       1 : begin Col.Caption := 'What'; Col.Width := 200; end;
-      2 : begin Col.Caption := 'Result'; Col.Width := 150; end;
-      3 : begin Col.Caption := 'Time'; Col.Width := 60; end;
-      4 : begin Col.Caption := 'Tokens'; Col.Width := 110; end;
-      5 : begin Col.Caption := 'Model'; Col.Width := 170; end;
-      6 : begin Col.Caption := 'Quota of your account'; Col.Width := 220; end;
+      // FEATURE (0.9.5): the project of the request
+      2 : begin Col.Caption := 'Project'; Col.Width := 150; end;
+      3 : begin Col.Caption := 'Result'; Col.Width := 150; end;
+      4 : begin Col.Caption := 'Time'; Col.Width := 60; end;
+      5 : begin Col.Caption := 'Tokens'; Col.Width := 110; end;
+      6 : begin Col.Caption := 'Model'; Col.Width := 170; end;
+      7 : begin Col.Caption := 'Quota of your account'; Col.Width := 220; end;
     end;
+    // FIX (0.9.5): a column dragged down to nothing disappeared, with no
+    // way to get it back; it now stops at this width when released
+    Col.MinWidth := 40;
   end;
   Align := alClient;
   Resize;
@@ -2035,6 +2474,20 @@ begin
   inherited;
 end;
 
+// FEATURE (0.9.5): "name of the project", "(other) name" when it is not the
+// one open now, "(none)" with no project
+function AIHistoryProjectName(const Project : string) : string;
+begin
+  if Project = '' then
+    Result := '(none)'
+  else
+  begin
+    Result := ChangeFileExt(ExtractFileName(Project), '');
+    if not AnsiSameText(Project, AIHistoryOpenProject) then
+      Result := '(other) ' + Result;
+  end;
+end;
+
 function HistoryDuration(Seconds : Integer) : string;
 begin
   if Seconds >= 60 then
@@ -2051,7 +2504,7 @@ var i, Keep, N : Integer;
 begin
   Sel := Selected;
   Keep := -1;
-  // FEATURE (0.9.2): the total since VSS was started
+  // FEATURE (0.9.2): the total of the list
   FillChar(Total, SizeOf(Total), 0);
   N := 0;
   for i := 0 to AIHistory.Count - 1 do
@@ -2060,10 +2513,11 @@ begin
     Inc(N, AIHistory[i].Requests);
   end;
   if Total.Known then
-    FNote.Caption := Format('The requests to the AI since VSS was started, newest first. In all: %d requests, ',
-      [N]) + AIUsageText(Total, False) + '.'
+    FNote.Caption := Format('The requests to the AI, newest first (those made on a project come back when it is ' +
+      'opened). In all: %d requests, ', [N]) + AIUsageText(Total, False) + '.'
   else
-    FNote.Caption := 'The requests to the AI since VSS was started, newest first (kept until VSS is closed).';
+    FNote.Caption := 'The requests to the AI, newest first. Those made on a project are kept with it (file .aihistory.json ' +
+      'next to it) and come back when it is opened.';
   Resize;
   FList.Items.BeginUpdate;
   try
@@ -2073,8 +2527,13 @@ begin
       E := AIHistory[i];
       Item := FList.Items.Add;
       Item.Data := E;
-      Item.Caption := FormatDateTime('hh:nn:ss', E.When);
+      // FEATURE (0.9.5): from the file of the project: the day too
+      if Trunc(E.When) = Date then
+        Item.Caption := FormatDateTime('hh:nn:ss', E.When)
+      else
+        Item.Caption := FormatDateTime('dd/mm hh:nn', E.When);
       Item.SubItems.Add(E.Title);
+      Item.SubItems.Add(AIHistoryProjectName(E.Project));
       Item.SubItems.Add(E.Outcome);
       if E.Seconds >= 0 then
         Item.SubItems.Add(HistoryDuration(E.Seconds))
@@ -2132,7 +2591,11 @@ begin
     S := S + #13#10#13#10 + StringReplace(StringReplace(E.Detail, #13#10, #10, [rfReplaceAll]), #10, #13#10,
       [rfReplaceAll]);
   FDetail.Text := S;
-  FRestore.Enabled := (E.Kind = ahkChecks) and (E.Issues.Count > 0) and (E.Seconds >= 0);
+  // FEATURE (0.9.5): only on the project open now (greyed for another one)
+  FRestore.Enabled := (E.Kind = ahkChecks) and (E.Issues.Count > 0) and (E.Seconds >= 0) and
+    (E.Project <> '') and AnsiSameText(E.Project, AIHistoryOpenProject);
+  if (E.Kind = ahkChecks) and (E.Issues.Count > 0) and (E.Seconds >= 0) and not FRestore.Enabled then
+    FDetail.Text := 'Made on another project: open it to show these proposals again.' + #13#10#13#10 + FDetail.Text;
 end;
 
 procedure TAIHistoryView.RestoreClick(Sender : TObject);
@@ -2154,7 +2617,8 @@ begin
   for i := AIHistory.Count - 1 downto 0 do
     if AIHistory[i].Seconds >= 0 then
       AIHistory.Delete(i);
-  Rebuild;
+  // FEATURE (0.9.5): and from the file of the open project
+  AIHistoryChanged;
 end;
 
 initialization

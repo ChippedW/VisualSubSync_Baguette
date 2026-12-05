@@ -197,9 +197,15 @@ type
     procedure LoadFromStream(Stream: TStream; Encoding: TEncoding); overload; override;
   end;
 
+// FEATURE (0.9.5): the mouse wheel scrolls the pages with a scroll bar
+// (Preferences > AI, the AI panel in a short window), without ever changing
+// a setting. Called once, at start.
+procedure InstallPageWheel;
+
 implementation
 
-uses Windows, Registry, ShlObj, StrUtils, VFW, Main, GlobalUnit;
+uses Windows, Registry, ShlObj, StrUtils, VFW, Main, GlobalUnit, Messages, Controls, Forms,
+  ComCtrls, ExtCtrls;
 
 // -----------------------------------------------------------------------------
 
@@ -2277,6 +2283,81 @@ begin
   except
     // Leave the file as it is - TIniFile then writes ANSI, as before
   end;
+end;
+
+// -----------------------------------------------------------------------------
+// FEATURE (0.9.5): the mouse wheel in the pages that scroll (a scroll box:
+// Preferences > AI, the Translate / check tab of the AI panel in a short
+// window). Before, the wheel did not move them; and the wheel can change a
+// setting (a closed list, a number) under the mouse or with the focus. Over
+// such a page now:
+// - a list of lines or a text with its own scroll bar, under the mouse,
+//   scrolls itself (the proposals, the detail...);
+// - anything else under the mouse (a closed list, a box, a check box, a
+//   label...): the page scrolls, and no setting changes;
+// - an open list (a combo box dropped down) keeps the wheel, to choose in it.
+// Elsewhere (the subtitles, the waveform, other windows) nothing changes.
+type
+  TPageWheel = class
+  private
+    FOld : TMessageEvent;
+    procedure AppMessage(var Msg : TMsg; var Handled : Boolean);
+  end;
+
+var
+  GPageWheel : TPageWheel = nil;
+
+procedure TPageWheel.AppMessage(var Msg : TMsg; var Handled : Boolean);
+var P : TPoint;
+    C, X : TWinControl;
+    SB : TScrollBox;
+    Delta, NewPos : Integer;
+begin
+  if Assigned(FOld) then
+    FOld(Msg, Handled);
+  if Handled or (Msg.message <> WM_MOUSEWHEEL) then
+    Exit;
+  // an open list keeps the wheel
+  if (Screen.ActiveControl is TCustomComboBox) and TCustomComboBox(Screen.ActiveControl).DroppedDown then
+    Exit;
+  P := Point(SmallInt(LoWord(Msg.lParam)), SmallInt(HiWord(Msg.lParam)));
+  C := FindVCLWindow(P);
+  SB := nil;
+  X := C;
+  while Assigned(X) and not Assigned(SB) do
+  begin
+    if X is TScrollBox then
+      SB := TScrollBox(X);
+    X := X.Parent;
+  end;
+  if not Assigned(SB) then
+    Exit;
+  Handled := True;
+  // a list or a text that scrolls itself
+  if (C <> SB) and ((C is TCustomListView) or (C is TCustomMemo) or (C is TCustomListBox) or
+    (C is TCustomTreeView)) and C.HandleAllocated and
+    ((GetWindowLong(C.Handle, GWL_STYLE) and WS_VSCROLL) <> 0) then
+  begin
+    SendMessage(C.Handle, WM_MOUSEWHEEL, Msg.wParam, Msg.lParam);
+    Exit;
+  end;
+  // the page
+  if not SB.VertScrollBar.IsScrollBarVisible then
+    Exit;
+  Delta := SmallInt(HiWord(Msg.wParam));
+  NewPos := SB.VertScrollBar.Position - MulDiv(Delta, 3 * SB.ScaleValue(16), WHEEL_DELTA);
+  if NewPos < 0 then
+    NewPos := 0;
+  SB.VertScrollBar.Position := NewPos;
+end;
+
+procedure InstallPageWheel;
+begin
+  if Assigned(GPageWheel) then
+    Exit;
+  GPageWheel := TPageWheel.Create;
+  GPageWheel.FOld := Application.OnMessage;
+  Application.OnMessage := GPageWheel.AppMessage;
 end;
 
 end.

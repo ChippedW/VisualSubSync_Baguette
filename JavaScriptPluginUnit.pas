@@ -460,6 +460,10 @@ var
   // every fix has run, after a confirmation, in the same undo step.
   g_JSDeleteAllowed : Boolean = False;
   g_JSDeleteRequests : TList = nil;
+  // Fork: the check that asked each deletion (name, object = the subtitle),
+  // shown in the question. g_JSFixingPlugin = the check whose FixError runs.
+  g_JSDeleteWhy : TStringList = nil;
+  g_JSFixingPlugin : WideString = '';
   // Fork: "dry run" of a FixError during error checking (see
   // TJavaScriptPlugin.DryRunFix). While g_JSDryRun is True, the plugin can only
   // change the copies listed in g_JSDryRunSubs: any other write (real
@@ -692,6 +696,15 @@ begin
     g_JSDeleteRequests.Add(FSubtitleRange)
   else if (not Value) and (i >= 0) then
     g_JSDeleteRequests.Delete(i);
+  // Fork: remember which check asked (not during a dry run)
+  if (not g_JSDryRun) and Assigned(g_JSDeleteWhy) then
+  begin
+    i := g_JSDeleteWhy.IndexOfObject(FSubtitleRange);
+    if Value and (i < 0) then
+      g_JSDeleteWhy.AddObject(g_JSFixingPlugin, FSubtitleRange)
+    else if (not Value) and (i >= 0) then
+      g_JSDeleteWhy.Delete(i);
+  end;
 end;
 
 procedure TSubtitleRangeJSWrapper.SetSubtitle(Value : TSubtitleRange);
@@ -1185,11 +1198,18 @@ end;
 
 procedure TJavaScriptPlugin.FixError(CurrentSub, PreviousSub, NextSub : TSubtitleRange);
 var Dummy : Boolean;
+    OldFixing : WideString;
 begin
   if Assigned(FFixErrorFunc) then
   begin
     FillParamArray(CurrentSub, PreviousSub, NextSub);
-    FFixErrorFunc.Call(FParamArray, Dummy);
+    OldFixing := g_JSFixingPlugin;
+    g_JSFixingPlugin := FName;
+    try
+      FFixErrorFunc.Call(FParamArray, Dummy);
+    finally
+      g_JSFixingPlugin := OldFixing;
+    end;
   end;
 end;
 

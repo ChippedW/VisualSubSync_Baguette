@@ -34,7 +34,10 @@ type
   TRenderer = class
   private
     FOnStopPlaying : TNotifyEvent;
+  protected
+    FRate : Integer;   // FEATURE (0.9.5): the playback rate set last (0 = 100 %)
   public
+    function Rate : Integer;
     function PlayRange(Start, Stop : Cardinal; Loop : Boolean = False) : Boolean; virtual; abstract;
     procedure Pause; virtual; abstract;
     procedure Resume; virtual; abstract;
@@ -605,7 +608,17 @@ end;
 
 procedure TRenderer.SetRate(Rate : Integer);
 begin
-  // do nothing
+  FRate := Rate;
+end;
+
+// FEATURE (0.9.5): the playback rate in use, for the tick of the menu
+// (Open sets it back to 100 %).
+function TRenderer.Rate : Integer;
+begin
+  if FRate <= 0 then
+    Result := 100
+  else
+    Result := FRate;
 end;
 
 //==============================================================================
@@ -1709,6 +1722,7 @@ end;
 
 procedure TDShowRenderer.SetRate(Rate : Integer);
 begin
+  inherited SetRate(Rate);
   if Assigned(FMediaSeeking) then
     FMediaSeeking.SetRate(Rate / 100);
 end;

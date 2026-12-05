@@ -589,13 +589,7 @@ type
     TimerSubtitlePreview: TTimer;
     RichEditUrbanDictionary: TTntRichEdit;
     PanelUrbanDictionaryHalf: TPanel;
-    N33: TTntMenuItem;
     Checkerrors1: TTntMenuItem;
-    MenuItemRemoveTextForHi: TTntMenuItem;
-    ActionFixCommonErrors: TTntAction;
-    ActionRemoveTextForHi: TTntAction;
-    MenuItemFixCommonErrors: TTntMenuItem;
-    MenuItemSEFix: TTntMenuItem;
     pmiWrapAroundSC: TMenuItem;
     ActionWrapAroundSC: TTntAction;
     procedure FormCreate(Sender: TObject);
@@ -759,6 +753,7 @@ type
     procedure ActionStylesExecute(Sender: TObject);
     procedure ActionSetPlaybackRate70Execute(Sender: TObject);
     procedure ActionSetPlaybackRate60Execute(Sender: TObject);
+    procedure Rate1Click(Sender: TObject);
     procedure ActionPauseExecute(Sender: TObject);
     procedure ActionToggleTimingModeExecute(Sender: TObject);
     procedure tbVolumeChange(Sender: TObject);
@@ -920,9 +915,6 @@ type
       Sender: TObject);
     procedure SubMenuCustomDictionaryClick(Sender: TObject);
     procedure TimerSubtitlePreviewTimer(Sender: TObject);
-    procedure ActionFixCommonErrorsExecute(Sender: TObject);
-    procedure ActionRemoveTextForHiExecute(Sender: TObject);
-    procedure MenuItemSEFixClick(Sender: TObject);
     procedure ActionWrapAroundSCExecute(Sender: TObject);
 
   private
@@ -942,7 +934,7 @@ type
     pmiExtractPreciseSC : TTntMenuItem;
     MenuItemExtractPreciseSC : TTntMenuItem;
     MenuItemCurrentSettings : TTntMenuItem;
-    MenuItemRecheckAfterFix : TTntMenuItem; // Fork: File > Re-check after a fix
+    MenuItemRecheckAfterFix : TTntMenuItem; // Fork: Checks > Re-check after a fix
     pmiFindSCInSelection : TTntMenuItem;
     // Fork: Checks menu items created in code (see CreateChecksMenuItems).
     MenuItemChecksDetectSC : TTntMenuItem;
@@ -985,7 +977,12 @@ type
     // FEATURE (0.9.2): the VO SDH in the header of the AI panel; the file
     // checked last (and its date), and what the check found
     LabelAISdhState : TLabel;
+    // FEATURE (0.9.5): the VO line of the AI panel's header
+    LabelAIVOState : TLabel;
+    FMakingVO : Boolean;
     ButtonAISdhLoad, ButtonAISdhExtract : TTntButton;
+    // FEATURE (0.9.5): "Make the VO" on the VO SDH line (no VO yet)
+    ButtonAIMakeVO : TTntButton;
     FAISdhCheckedFile : WideString;
     // FIX (0.9.4): the subtitle file is Greek ANSI (found from its bytes):
     // saved in Greek (1253) whatever the language of the project
@@ -1033,6 +1030,21 @@ type
     FAIFloatPending : Boolean;       // shown with the main window, at the start
     FAIContextRunning : Boolean;     // "Get context" is running
     FAIChecksEntry : TAIHistoryEntry; // the History entry of the proposals shown in Checks
+    // FEATURE (0.9.5): the project whose History file was read (its History is
+    // saved over it only then)
+    FAIHistoryFor : WideString;
+    // FEATURE (0.9.5): Alt + wheel (size of the texts), Shift + wheel on the
+    // band above the list (its size); see ZoomAppMessage
+    FZoomOldAppMessage : TMessageEvent;
+    FZoomAltUsed : Boolean;
+    FZoomWheelAcc : Integer;
+    FBandOrig : TDictionary<TControl, TRect>;
+    FBandOrigFont : TDictionary<TControl, Integer>;
+    FBandOrigHeight : Integer;
+    FBandImages : TVirtualImageList;
+    FBandZoom : Integer;
+    FHeaderPopupColumn : TColumnIndex;
+    FSizeColumnItem, FSizeAllColumnsItem, FSizeColumnsSep : TTntMenuItem;
     // FEATURE: "No VO (sign/caption)" - created in code (no .dfm change),
     // see CreateNoVOMenuItems.
     pmiMemoSubtitleVONoVO : TTntMenuItem;
@@ -1196,6 +1208,7 @@ type
     function GetTMPair(NodeData : PTreeData; out SourceText, TranslatedText : WideString) : Boolean;
     procedure UpdateTMCompletionStatus;
     procedure cbTMSeriesChange(Sender: TObject);
+    procedure SyncTMSeries;
     procedure MenuItemTMCompletionHistoryClick(Sender: TObject);
     procedure StatusBarPanelTMDblClick(Sender: TObject);
     procedure ButtonTMSeriesAddClick(Sender: TObject);
@@ -1302,6 +1315,9 @@ type
     procedure UpdateVolume;
     procedure UpdateSubtitleForPreview(ForceUpdate: Boolean);
     procedure SetSubtitleStartTime(SetStopTime : Boolean);
+    procedure PushTimeChangeUndo(R1 : TSubtitleRange; OldStart1, OldStop1 : Integer;
+      R2 : TSubtitleRange; OldStart2, OldStop2 : Integer);
+    procedure AddSubtitleWithUndo(StartTime, StopTime : Integer);
     procedure Merge(MergeType : TMergeType; MergeRange : TMergeRange);
 
     function DetectCharsetDataLoss : Boolean;
@@ -1370,15 +1386,8 @@ type
 
     procedure ChangeFps(FPSSource : double; FPSDestination : double);
 
-    procedure ActionSubtitleEdit(RemoveTextForHiExecute, FixCommonErrorsExecute : boolean);
 
     function ClaudeJSONEscape(const S: WideString): WideString;
-    function JSONExtractStringValue(const Raw: UTF8String; const Key: UTF8String; StartPos: Integer): UTF8String;
-    function JSONUnescape(const S: UTF8String): UTF8String;
-    function ClaudeBuildRequestBody(const Prompt: WideString): UTF8String;
-    function ClaudeExtractResponseText(const RawResponse: UTF8String): WideString;
-    function ClaudeAskForSuggestion(const APIKey: string; const CurrentText, PreviousText, NextText: WideString): WideString;
-    function BuildAlternativesInstruction(Count: Integer; const LanguageName: WideString): WideString;
     function GetEffectiveLanguageInfo: TLanguageInfo;
     // FEATURE: exposes the effective target language code (e.g. 'it',
     // 'el') to the JS plugin bridge, via TVSSCoreEngineIntf - see
@@ -1395,14 +1404,7 @@ type
     // Fork: spelling dictionary that goes with the language.
     function DictionaryForLanguage(const Code : String) : WideString;
     procedure SyncSpellDictionaryToLanguage(UsePresetDictionary : Boolean);
-    function ChatGPTBuildRequestBody(const Prompt: WideString): UTF8String;
-    function ChatGPTExtractResponseText(const RawResponse: UTF8String): WideString;
-    function ChatGPTAskForSuggestion(const APIKey: string; const CurrentText, PreviousText, NextText: WideString): WideString;
-    function GeminiBuildRequestBody(const Prompt: WideString): UTF8String;
-    function GeminiExtractResponseText(const RawResponse: UTF8String): WideString;
-    function GeminiAskForSuggestion(const APIKey: string; const CurrentText, PreviousText, NextText: WideString): WideString;
     procedure SetRichEditUnicodeText(RE: TTntRichEdit; const WS: WideString);
-    function UTF8BytesToWideString(const B: UTF8String): WideString;
 
   private
     // FEATURE: "Lock video window with columns" - see SetVideoInColumns.
@@ -1508,6 +1510,7 @@ type
     procedure GetCurrentSettings(Rows : TStrings);
     procedure ActionCurrentSettingsClick(Sender : TObject);
     procedure MenuItemRecheckAfterFixClick(Sender : TObject);
+    function RecheckAfterFixCaption : WideString;
     procedure AfterFixRecheck(const FixMsg, DoneMsg : WideString);
     procedure SyncSelectionToRange(Range : TSubtitleRange);
 
@@ -1586,6 +1589,22 @@ type
     function AIChecksRestore(Entry : TAIHistoryEntry) : string;
     function AIQuotaSpan(const A, B : string) : WideString;
     function AIContextFile : WideString;
+    function AIHistoryFile : WideString;
+    procedure AIHistorySave;
+    procedure WAVDisplayerVerticalScalingWheel(Sender : TObject);
+    procedure InstallZoomWheel;
+    procedure ZoomAppMessage(var Msg : TMsg; var Handled : Boolean);
+    procedure ZoomTexts(Steps : Integer; List : Boolean);
+    procedure BandZoomCollect(C : TWinControl);
+    procedure SetBandZoom(Percent : Integer);
+    function SubsColumnFitWidth(Column : TColumnIndex) : Integer;
+    procedure SizeSubsColumnsToFit(OnlyColumn : TColumnIndex);
+    procedure SubListHeaderPopupMenuPopup(Sender : TObject);
+    procedure pmiSizeColumnToFitClick(Sender : TObject);
+    procedure pmiSizeAllColumnsToFitClick(Sender : TObject);
+    procedure vtvSubsListColumnWidthDblClickResize(Sender: TVTHeader; Column: TColumnIndex;
+      Shift: TShiftState; P: TPoint; var Allowed: Boolean);
+    procedure vtvSubsListHeaderDblClick(Sender: TVTHeader; HitInfo: TVTHeaderHitInfo);
     function AIReadContext : WideString;
     function AIAllSubtitles(VO : Boolean) : WideString;
     function AIModelLine : WideString;
@@ -1595,6 +1614,8 @@ type
     // FEATURE: "AI checks" (AIChecksUnit.pas).
     procedure AIAddNorms(Lines : TStringList);
     function AIReadGlossary : WideString;
+    function AITMGlossary(out Count : Integer) : WideString;
+    function AITMTitle : WideString;
     procedure MenuItemAIChecksClick(Sender : TObject);
     function StartAIChecks(Kinds : TAICheckKinds; OnlySelected : Boolean) : string;
     procedure StopAIChecks;
@@ -1613,6 +1634,12 @@ type
     procedure SetAISdhFile(const F : WideString);
     procedure OfferVOFromSdh;
     procedure AIChecksNameTooFast(Issue : TAICheckIssue; MaxC : Integer);
+    function AIChecksAlsoText(const Also : string) : string;
+    function AITypographyPlugins : TObjectList<TJavaScriptPlugin>;
+    procedure AIFixTypography(Plugins : TObjectList<TJavaScriptPlugin>; Index : Integer);
+    function AILinePlugin : TJavaScriptPlugin;
+    function AILineProblem(LinePlugin : TJavaScriptPlugin; Typo : TObjectList<TJavaScriptPlugin>;
+      Index : Integer; const Proposal : string) : string;
     function AISpeedLimit : Integer;
     function AIShortenTarget : Double;
     function AIShortenLimit(out Cps : Integer) : Integer;
@@ -1628,6 +1655,17 @@ type
     function StartAITranslate(Index : Integer) : string;
     function AISdhVOText(Start, Stop : Integer) : WideString;
     procedure ActionCleanSdhVOClick(Sender : TObject);
+    function AIProjectHasVO : Boolean;
+    function AIMakeVOBlock : WideString;
+    procedure UpdateAIVOState;
+    procedure ButtonAIMakeVOClick(Sender : TObject);
+    // FEATURE (0.9.5): the VO made from a VO SDH file, and the VO SDH found in
+    // the video, also from Project Properties (no project change here).
+    function MakeVOFromSdhFile(Wnd : HWND; const Src : WideString; out OutName, Msg : WideString) : Boolean;
+    procedure SdhListAndExtract(const FF, Video, OutDir : string; out Listing : string;
+      out Tracks : TArray<string>);
+    function SdhPickBest(const ProjectFile, Listing : string; const Tracks : TArray<string>;
+      const OutDir : string; out Dest, Msg : WideString) : Boolean;
     // FEATURE: "No VO" override for on-screen signs/captions that have no
     // spoken VO - see IsNoVOOverride.
     function IsNoVOOverride(const S : WideString) : Boolean;
@@ -2062,6 +2100,10 @@ begin
   Application.OnException := DiagAppException;
   FDiagPrevActionExecute := Application.OnActionExecute;
   Application.OnActionExecute := DiagActionExecute;
+  // FEATURE (0.9.5): the mouse wheel scrolls the pages with a scroll bar
+  InstallPageWheel;
+  // FEATURE (0.9.5): Alt + wheel / Shift + wheel (see ZoomAppMessage)
+  InstallZoomWheel;
   FDiagPrevActiveFormChange := Screen.OnActiveFormChange;
   Screen.OnActiveFormChange := DiagActiveFormChange;
   FDiagHeapTimer := TTimer.Create(Self);
@@ -2237,6 +2279,7 @@ begin
   WAVDisplayer.OnCustomDrawRange := WAVDisplayer1CustomDrawRange;
   WAVDisplayer.OnRangeStartDblClick := WAVDisplayer1RangeStartDblClick;
   WAVDisplayer.OnRangeStopDblClick := WAVDisplayer1RangeStopDblClick;
+  WAVDisplayer.OnVerticalScalingWheel := WAVDisplayerVerticalScalingWheel;
 
   WAVDisplayer.UpdateColors;
 
@@ -2278,6 +2321,8 @@ begin
   EnableStyleControls(False);
 
   CurrentProject := TVSSProject.Create;
+  // FEATURE (0.9.5): the History of the project saved next to it
+  AIHistoryOnChange := AIHistorySave;
   CurrentProject.OnDirtyChange := CurrentProjectOnDirtyChange;
   CurrentProject.OnDirtySet := CurrentProjectOnDirtySet;
   AudioOnlyRenderer := TDShowRenderer.Create;
@@ -2393,6 +2438,7 @@ end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);
 begin
+  AIHistoryOnChange := nil;
   // Debug log: unhook before anything is freed.
   if Assigned(FDiagHeapTimer) then
     FDiagHeapTimer.Enabled := False;
@@ -2866,6 +2912,9 @@ begin
     if AIChecksColumnOrder <> '' then
       ConfigObject.AIChecksColumns := AIChecksColumnOrder;
     ConfigObject.AIChecksShorten := AIChecksShortenMode;
+    // FIX (0.9.5): "Subtitles per request" kept
+    ConfigObject.AIChecksPerRequest := AIChecksPerRequest;
+    ConfigObject.AIChecksTM := AIChecksUseTM;
     // Fork: the app settings, not those of the active preset.
     ConfigObject.SaveAppSettings(IniFile);
     SaveFormPosition(IniFile, MainForm);
@@ -3393,6 +3442,10 @@ begin
   ApplyAutoBackupSettings;
   ApplyAISettings;
   MenuItemRecheckAfterFix.Checked := ConfigObject.RecheckAfterFix;
+  MenuItemRecheckAfterFix.Caption := RecheckAfterFixCaption;
+  // FEATURE (0.9.5): the size of the band above the list, as it was left
+  if ConfigObject.BandZoom <> 100 then
+    SetBandZoom(ConfigObject.BandZoom);
 
   // Fork: tick the active preset remembered from the last session (the
   // menu is built in FormCreate, before the settings are read).
@@ -3441,6 +3494,13 @@ begin
 
     Header.Options := Header.Options + [hoVisible, hoDrag];
     Header.Style := hsFlatButtons;
+    // FEATURE (0.9.5): a double-click on the line between two column titles
+    // (or on a title) sizes the column to its content; right-click on the
+    // titles: "Size column to fit", "Size all columns to fit"
+    Header.Options := Header.Options + [hoDblClickResize];
+    OnColumnWidthDblClickResize := vtvSubsListColumnWidthDblClickResize;
+    OnHeaderDblClick := vtvSubsListHeaderDblClick;
+    SubListHeaderPopupMenu.OnPopup := SubListHeaderPopupMenuPopup;
 
     Column := Header.Columns.Add;
     Column.Text := '#';
@@ -4384,6 +4444,7 @@ var
   N, I, Found : Integer;
   LastRec : TTMCompletionRecord;
 begin
+  SyncTMSeries;
   if not Assigned(StatusBarPanelTM) then
     Exit;
   if (not Assigned(CurrentProject)) or (CurrentProject.Filename = '') then
@@ -4453,6 +4514,15 @@ end;
 procedure TMainForm.cbTMSeriesChange(Sender: TObject);
 begin
   UpdateTMCompletionStatus;
+end;
+
+// FEATURE (0.9.5): the series chosen at the top right: kept with the project
+// (saved with it), and the same in the AI panel
+procedure TMainForm.SyncTMSeries;
+begin
+  if Assigned(CurrentProject) and (CurrentProject.Filename <> '') then
+    CurrentProject.TMSeries := Trim(cbTMSeries.Text);
+  AIChecksSetTMSeriesList(cbTMSeries.Items, cbTMSeries.ItemIndex);
 end;
 
 // Completion history window (Antonis+Trias, 14/11/2026) -- see
@@ -4667,15 +4737,6 @@ begin
   ActionFindNext.Enabled := Enable;
   ActionGoto.Enabled := Enable;
   ActionCheckErrors.Enabled := Enable;
-  ActionFixCommonErrors.Enabled := Enable;
-  ActionRemoveTextForHi.Enabled := Enable;
-  MenuItemSeFix.Enabled := Enable;
-  if not NetFramework4Installed() then
-  begin
-    ActionFixCommonErrors.Enabled := False;
-    ActionRemoveTextForHi.Enabled := False;
-    MenuItemSeFix.Enabled := False;
-  end;
   ActionDelay.Enabled := Enable;
   ActionDelaySynchToCursor.Enabled := Enable;
   if Assigned(ActionAlignVOToCursor) then
@@ -5084,6 +5145,15 @@ var Ext : WideString;
 begin
   EnableStyle := False;
   StyleColumn := vtvSubsList.Header.Columns.Items[STYLE_COL_INDEX];
+  // FIX (0.9.5): the subtitles loaded again (Reload, Save As then reload,
+  // Subtitle Edit...) left the list of errors and the points of the desynch
+  // tool on the old subtitles, freed: VSS crashed (access violation) as soon
+  // as the list of errors was drawn again (a merge after Reload...). They do
+  // not apply to the subtitles loaded: emptied (VSS 2).
+  if Assigned(ErrorReportForm) then
+    ErrorReportForm.Clear;
+  if Assigned(ResynchToolForm) then
+    ResynchToolForm.Clear;
   g_WebRWSynchro.BeginWrite;
   try
     vtvSubsList.BeginUpdate;
@@ -5182,6 +5252,9 @@ begin
   for i := 0 to SubListHeaderPopupMenu.Items.Count-1 do
   begin
     MenuItem := SubListHeaderPopupMenu.Items[i];
+    // FEATURE (0.9.5): "Size column to fit"... are not columns
+    if MenuItem.Tag = 0 then
+      Continue;
     Column := (TObject(MenuItem.Tag) as TVirtualTreeColumn);
     MenuItem.Checked := (coVisible in Column.Options);
   end;
@@ -5207,6 +5280,13 @@ begin
   vtvSubsList.Repaint;
   if Assigned(vtvSubsList.FocusedNode) then
     UpdateMemoVO(vtvSubsList.GetNodeData(vtvSubsList.FocusedNode));
+  // FIX (0.9.5): a VO loaded (Clean SDH, Make the VO, Project Properties):
+  // the AI panel follows (Make the VO hidden, Translate / Wordplay usable)
+  if Assigned(LabelAISdhState) then
+  begin
+    UpdateAISdhState;
+    AIChecksPrepare;
+  end;
 end;
 
 //------------------------------------------------------------------------------
@@ -6511,10 +6591,12 @@ begin
   MenuItemChecksDetectSC.Caption := 'Detect scene changes...';
   MenuItemChecksDetectSC.OnClick := ActionExtractPreciseSceneChangeClick;
   SubMenuItemErrorChecking.Add(MenuItemChecksDetectSC);
+  // FIX (0.9.5): in Edit, under Spell check (before: in Checks; it is not a
+  // check)
   MenuItemCleanSdhVO := TTntMenuItem.Create(Self);
   MenuItemCleanSdhVO.Caption := 'Clean the SDH of the VO...';
   MenuItemCleanSdhVO.OnClick := ActionCleanSdhVOClick;
-  SubMenuItemErrorChecking.Add(MenuItemCleanSdhVO);
+  MenuItemEdit.Insert(MenuItemEdit.IndexOf(SubMenuItemSpellcheck) + 1, MenuItemCleanSdhVO);
   // FEATURE: File > Current settings... (see GetCurrentSettings), under the
   // presets.
   MenuItemCurrentSettings := TTntMenuItem.Create(Self);
@@ -6522,14 +6604,17 @@ begin
   MenuItemCurrentSettings.OnClick := ActionCurrentSettingsClick;
   ParentItem := MenuItemLoadPresets.Parent;
   ParentItem.Insert(ParentItem.IndexOf(MenuItemLoadPresets) + 1, MenuItemCurrentSettings);
-  // FEATURE: File > Re-check after a fix (also in the menu of the error
+  // FEATURE: Checks > Re-check after a fix (also in the menu of the error
   // list): see AfterFixRecheck. Ticked from the settings in FinishLoadSettings.
+  // FIX (0.9.5): in Checks, under Preferences... (before: in File), and its
+  // state in its name ("ON" / "OFF"): the tick alone was hard to see
   MenuItemRecheckAfterFix := TTntMenuItem.Create(Self);
-  MenuItemRecheckAfterFix.Caption := 'Re-check after a fix';
+  MenuItemRecheckAfterFix.Caption := RecheckAfterFixCaption;
   MenuItemRecheckAfterFix.Hint := 'After Fix errors, Fix selected errors or a Fix all of the error ' +
     'list, check the errors again: the list shows only the ones left.';
   MenuItemRecheckAfterFix.OnClick := MenuItemRecheckAfterFixClick;
-  ParentItem.Insert(ParentItem.IndexOf(MenuItemCurrentSettings) + 1, MenuItemRecheckAfterFix);
+  SubMenuItemErrorChecking.Insert(SubMenuItemErrorChecking.IndexOf(MenuItemErrorCheckingPreferences) + 1,
+    MenuItemRecheckAfterFix);
 end;
 
 // Fork: "Clean the SDH of the VO..." (see SdhCleanUnit). Writes <VO>.nosdh.srt next to the VO (the original is kept)
@@ -6571,19 +6656,19 @@ begin
   if (not FromSdh) and (SameText(WideExtractFileName(Src), WideExtractFileName(OutName)) or
     EndsText('.nosdh.srt', Src)) then
     OutName := Src;
-  if FromSdh and SameText(OutName, Src) then
-    Exit;
   if FromSdh then
-    Answer := MessageBoxW(Handle, PWideChar(WideString(
-      'The project has no VO: this makes one from the VO SDH, without what is written for the deaf and ' +
-      'hard of hearing: sound descriptions, speaker names, song lyrics...' + #13#10#13#10 +
-      'The VO is written to:' + #13#10 + OutName + #13#10 +
-      'and becomes the project''s VO. The VO SDH stays as it is, for the AI:' + #13#10 + Src + #13#10#13#10 +
-      'Keep the song lyrics (lines with a music note)?' + #13#10 +
-      'Yes: keep them   No: remove them   Cancel: do nothing')),
-      PWideChar(WideString('Clean the SDH of the VO')),
-      MB_YESNOCANCEL or MB_ICONQUESTION or MB_DEFBUTTON2)
-  else
+  begin
+    if not MakeVOFromSdhFile(Handle, Src, OutName, Msg) then
+      Exit;
+    // FEATURE (0.9.4): the VO SDH stays the VO SDH; the copy is the VO
+    CurrentProject.SubtitlesVO := OutName;
+    SaveProject(CurrentProject, True);
+    LoadVO(CurrentProject.SubtitlesVO);
+    UpdateAISdhState;
+    MessageBoxW(Handle, PWideChar(Msg), PWideChar(WideString('Clean the SDH of the VO')),
+      MB_OK or MB_ICONINFORMATION);
+    Exit;
+  end;
   Answer := MessageBoxW(Handle, PWideChar(WideString(
     'This removes from the VO what is written for the deaf and hard of hearing: ' +
     'sound descriptions, speaker names, song lyrics...' + #13#10#13#10 +
@@ -6601,29 +6686,6 @@ begin
       PWideChar(WideString('Clean the SDH of the VO')), MB_YESNO or MB_ICONQUESTION) <> IDYES then
       Exit;
 
-  if FromSdh then
-  begin
-    Parser := TSRTParser.Create;
-    try
-      Parser.Load(Src, GetEffectiveLanguageInfo.ANSICodepage);
-      SetLength(Cues, Parser.GetCount);
-      for i := 0 to Parser.GetCount - 1 do
-      begin
-        Cues[i].Start := Parser.GetAt(i).Start;
-        Cues[i].Stop := Parser.GetAt(i).Stop;
-        Txt := StringReplace(Parser.GetAt(i).Text, #13#10, #10, [rfReplaceAll]);
-        Txt := StringReplace(Txt, #13, #10, [rfReplaceAll]);
-        if Txt = '' then
-          Cues[i].Lines := nil
-        else
-          Cues[i].Lines := String(Txt).Split([#10]);
-      end;
-    finally
-      Parser.Free;
-    end;
-  end
-  else
-  begin
   SetLength(Cues, WAVDisplayer.RangeListVO.Count);
   for i := 0 to WAVDisplayer.RangeListVO.Count-1 do
   begin
@@ -6636,7 +6698,6 @@ begin
       Cues[i].Lines := nil
     else
       Cues[i].Lines := String(Txt).Split([#10]);
-  end;
   end;
   Cleaned := CleanSdhCues(Cues, KeepSongs, Report);
 
@@ -6663,13 +6724,7 @@ begin
     SL.Free;
   end;
 
-  if FromSdh then
-  begin
-    // FEATURE (0.9.4): the VO SDH stays the VO SDH; the copy is the VO
-    CurrentProject.SubtitlesVO := OutName;
-    SaveProject(CurrentProject, True);
-  end
-  else if not SameText(CurrentProject.SubtitlesVO, OutName) then
+  if not SameText(CurrentProject.SubtitlesVO, OutName) then
   begin
     // FEATURE (0.9.2): the original, with its SDH, is the VO SDH of the AI
     CurrentProject.SubtitlesVOSdh := CurrentProject.SubtitlesVO;
@@ -6680,10 +6735,6 @@ begin
   LoadVO(CurrentProject.SubtitlesVO);
   UpdateAISdhState;
 
-  if FromSdh then
-    Msg := Format('%d subtitles in the VO SDH, %d kept, %d removed, %d changed.',
-      [Report.Total, Report.Kept, Report.Removed, Report.Changed])
-  else
   Msg := Format('%d subtitles in the VO, %d kept, %d removed, %d changed.',
     [Report.Total, Report.Kept, Report.Removed, Report.Changed]);
   if Report.CapsSound then
@@ -6698,6 +6749,107 @@ begin
       'who speaks):' + #13#10 + AISdhVOFile;
   MessageBoxW(Handle, PWideChar(Msg), PWideChar(WideString('Clean the SDH of the VO')),
     MB_OK or MB_ICONINFORMATION);
+end;
+
+// FEATURE (0.9.5): makes the VO from a VO SDH file: <VO SDH>.nosdh.srt, the
+// VO SDH stays as it is. Asks about the songs (and before replacing a file);
+// does not change the project. Used by Clean the SDH of the VO, "Make the VO"
+// (AI panel) and Project Properties.
+function TMainForm.MakeVOFromSdhFile(Wnd : HWND; const Src : WideString; out OutName, Msg : WideString) : Boolean;
+var i, Answer : Integer;
+    Cues, Cleaned : TArray<TSdhCue>;
+    Report : TSdhReport;
+    Txt : WideString;
+    SL : TStringList;
+    Parser : TSRTParser;
+begin
+  Result := False;
+  Msg := '';
+  OutName := WideChangeFileExt(Src, '') + '.nosdh.srt';
+  if (Src = '') or not WideFileExists(Src) then
+  begin
+    MessageBoxW(Wnd, PWideChar(WideString('The VO SDH was not found:' + #13#10 + Src)),
+      PWideChar(WideString('Make the VO')), MB_OK or MB_ICONWARNING);
+    Exit;
+  end;
+  if not SameText(WideExtractFileExt(Src), '.srt') then
+  begin
+    MessageBoxW(Wnd, PWideChar(WideString('The VO SDH must be an SRT file to make the VO from it:' + #13#10 + Src)),
+      PWideChar(WideString('Make the VO')), MB_OK or MB_ICONWARNING);
+    Exit;
+  end;
+  Answer := MessageBoxW(Wnd, PWideChar(WideString(
+    'This makes the VO from the VO SDH, without what is written for the deaf and hard of hearing: ' +
+    'sound descriptions, speaker names, song lyrics...' + #13#10#13#10 +
+    'The VO is written to:' + #13#10 + OutName + #13#10 +
+    'and becomes the project''s VO. The VO SDH stays as it is, for the AI:' + #13#10 + Src + #13#10#13#10 +
+    'Keep the song lyrics (lines with a music note)?' + #13#10 +
+    'Yes: keep them   No: remove them   Cancel: do nothing')),
+    PWideChar(WideString('Make the VO')), MB_YESNOCANCEL or MB_ICONQUESTION or MB_DEFBUTTON2);
+  if Answer = IDCANCEL then
+    Exit;
+  if WideFileExists(OutName) then
+    if MessageBoxW(Wnd, PWideChar(WideString(OutName + #13#10 + 'already exists. Replace it?')),
+      PWideChar(WideString('Make the VO')), MB_YESNO or MB_ICONQUESTION) <> IDYES then
+      Exit;
+  Parser := TSRTParser.Create;
+  try
+    Parser.Load(Src, GetEffectiveLanguageInfo.ANSICodepage);
+    SetLength(Cues, Parser.GetCount);
+    for i := 0 to Parser.GetCount - 1 do
+    begin
+      Cues[i].Start := Parser.GetAt(i).Start;
+      Cues[i].Stop := Parser.GetAt(i).Stop;
+      Txt := StringReplace(Parser.GetAt(i).Text, #13#10, #10, [rfReplaceAll]);
+      Txt := StringReplace(Txt, #13, #10, [rfReplaceAll]);
+      if Txt = '' then
+        Cues[i].Lines := nil
+      else
+        Cues[i].Lines := String(Txt).Split([#10]);
+    end;
+  finally
+    Parser.Free;
+  end;
+  if Length(Cues) = 0 then
+  begin
+    MessageBoxW(Wnd, PWideChar(WideString('The VO SDH has no subtitle:' + #13#10 + Src)),
+      PWideChar(WideString('Make the VO')), MB_OK or MB_ICONWARNING);
+    Exit;
+  end;
+  Cleaned := CleanSdhCues(Cues, Answer = IDYES, Report);
+  SL := TStringList.Create;
+  try
+    for i := 0 to High(Cleaned) do
+    begin
+      SL.Add(IntToStr(i+1));
+      SL.Add(TimeMsToString(Cleaned[i].Start, ',') + ' --> ' + TimeMsToString(Cleaned[i].Stop, ','));
+      SL.Add(String.Join(#13#10, Cleaned[i].Lines));
+      SL.Add('');
+    end;
+    try
+      SL.SaveToFile(OutName, TEncoding.UTF8);
+    except
+      on E : Exception do
+      begin
+        MessageBoxW(Wnd, PWideChar(WideString('Could not write ' + OutName + ':' + #13#10 + E.Message)),
+          PWideChar(WideString('Make the VO')), MB_OK or MB_ICONERROR);
+        Exit;
+      end;
+    end;
+  finally
+    SL.Free;
+  end;
+  Msg := Format('%d subtitles in the VO SDH, %d kept, %d removed, %d changed.',
+    [Report.Total, Report.Kept, Report.Removed, Report.Changed]);
+  if Report.CapsSound then
+    Msg := Msg + #13#10 + 'Sound effects in capitals without brackets (BBC style) were removed.';
+  if Report.SpeakerChangeDashes then
+    Msg := Msg + #13#10 + 'Dashes marked a new speaker: changed to dialogue dashes.';
+  if Report.SecondSpeakerDashes > 0 then
+    Msg := Msg + #13#10 + Format('%d dialogues got the dash of their first line.', [Report.SecondSpeakerDashes]);
+  Msg := Msg + #13#10#13#10 + 'The VO is now:' + #13#10 + OutName + #13#10#13#10 +
+    'The VO SDH stays as it is, for the AI (it tells who speaks):' + #13#10 + Src;
+  Result := True;
 end;
 
 //------------------------------------------------------------------------------
@@ -7543,6 +7695,8 @@ begin
 
     WAVDisplayer.Enabled := True;
     WAVDisplayer.VerticalScaling := CurrentProject.WAVDisplayerVerticalScaling;
+    if Assigned(VerticalScalingForm) then
+      VerticalScalingForm.UpdateFromDisplayer;
 
     // ------ Load presets -----
     // Fork: built-in presets or the user's (preset manager). A project
@@ -7714,10 +7868,18 @@ begin
   SyncDictionaryLanguagesToTarget;
   UpdateFixTyposMenuState;
   ShowStatusBarMessage('Project loaded.');
+  // FEATURE (0.9.5): the series of the TM kept with the project (none, or
+  // one no longer in the TM: the list stays empty)
+  cbTMSeries.ItemIndex := cbTMSeries.Items.IndexOf(CurrentProject.TMSeries);
   UpdateTMCompletionStatus; // 14/11/2026
 
   PageControlMain.ActivePage := TabSheetSub;
   UpdateAIContextState;
+  // FEATURE (0.9.5): the History of the project comes back
+  FAIHistoryFor := CurrentProject.Filename;
+  AIHistoryOpenProject := CurrentProject.Filename;
+  AIHistoryLoadFile(AIHistoryFile, CurrentProject.Filename);
+  AIHistoryChanged;
   if Assigned(TabAIChecks) and (PageControlAI.ActivePage = TabAIChecks) then
     AIChecksPrepare;
 
@@ -7948,6 +8110,11 @@ begin
     ProjectFileIni.WriteString('VisualSubsync','SubtitlesVOSdh', '')
   else
     ProjectFileIni.DeleteKey('VisualSubsync','SubtitlesVOSdh');
+  // FEATURE (0.9.5): the series of the Translation Memory of the project
+  if Project.TMSeries <> '' then
+    ProjectFileIni.WriteString('VisualSubsync','TMSeries', Project.TMSeries)
+  else
+    ProjectFileIni.DeleteKey('VisualSubsync','TMSeries');
 
   if Length(Trim(MemoTextPipe.Text)) > 0 then
   begin
@@ -8110,11 +8277,13 @@ begin
   FNewProjectVideoFile := '';
 
   // First close current project
+  // FIX (0.9.5): asked first as before, but closed only once the new project
+  // is created (OK below): Cancel in the New Project window closed the
+  // project that was open, and left nothing open (VSS 2).
   if not CheckSubtitlesAreSaved then
   begin
     Exit;
   end;
-  CloseProject;
 
   // New project
   ProjectForm.ConfigureInNewProjectMode;
@@ -8125,6 +8294,7 @@ begin
     ProjectForm.SetVideoFileForNewProject(PresetVideoFile);
   if (ProjectForm.ShowModal = mrOK) then
   begin
+    CloseProject;
     // Create the project file
     // FIX: Unicode project file - see EnsureUnicodeIniFile (MiscToolsUnit)
     EnsureUnicodeIniFile(ProjectForm.EditProjectFilename.Text);
@@ -8610,6 +8780,8 @@ begin
       if (CurrentProject.Filename <> ProjectForm.EditProjectFilename.Text) then
       begin
         CurrentProject.Filename := ProjectForm.EditProjectFilename.Text;
+        // FEATURE (0.9.5): its requests can be shown again under its new name
+        AIHistoryOpenProject := CurrentProject.Filename;
         ProjectHasChanged := True;
       end;
 
@@ -10602,10 +10774,15 @@ begin
     WAVDisplayer.Close;
     WAVDisplayer.Invalidate;
     WAVDisplayer.VerticalScaling := 100;
+    if Assigned(VerticalScalingForm) then
+      VerticalScalingForm.UpdateFromDisplayer;
     WAVDisplayer.SetSceneChangeList(EmptyArray);
     MenuItemSetVideoResolution.Enabled := False;
 
     CurrentProject.Filename := '';
+    FAIHistoryFor := '';
+    AIHistoryOpenProject := '';
+    AIHistoryChanged;
     CurrentProject.VideoSource := '';
     CurrentProject.WAVFile := '';
     CurrentProject.PeakFile := '';
@@ -11217,6 +11394,22 @@ begin
   AudioOnlyRenderer.SetRate(100);
 end;
 
+// FEATURE (0.9.5): Playback Rate ticks the rate in use. Nothing said it
+// before (VSS 2), and it goes back to 100 % when a project is opened.
+procedure TMainForm.Rate1Click(Sender: TObject);
+var R : Integer;
+begin
+  if VideoRenderer.IsOpen then
+    R := VideoRenderer.Rate
+  else
+    R := AudioOnlyRenderer.Rate;
+  ActionSetPlaybackRate60.Checked := (R = 60);
+  ActionSetPlaybackRate70.Checked := (R = 70);
+  ActionSetPlaybackRate80.Checked := (R = 80);
+  ActionSetPlaybackRate90.Checked := (R = 90);
+  ActionSetPlaybackRate100.Checked := (R = 100);
+end;
+
 //------------------------------------------------------------------------------
 
 procedure TMainForm.OffsetCurrentSubtitleStartTime(Offset : Integer);
@@ -11793,6 +11986,9 @@ begin
   if not Assigned(g_JSDeleteRequests) then
     g_JSDeleteRequests := TList.Create;
   g_JSDeleteRequests.Clear;
+  if not Assigned(g_JSDeleteWhy) then
+    g_JSDeleteWhy := TStringList.Create;
+  g_JSDeleteWhy.Clear;
   g_JSDeleteAllowed := True;
 
   g_WebRWSynchro.BeginWrite;
@@ -12059,7 +12255,10 @@ var Idx : array of Integer;
     n, i, j, k, t : Integer;
     Dup : Boolean;
     R : TSubtitleRange;
-    Lst, Q : WideString;
+    Lst, Q, Txt, Why : WideString;
+    Owner : HWND;
+    WinList : TTaskWindowList;
+    Answer, w : Integer;
 begin
   Result := nil;
   if (not Assigned(g_JSDeleteRequests)) or (g_JSDeleteRequests.Count = 0) then
@@ -12087,7 +12286,11 @@ begin
   end;
   g_JSDeleteRequests.Clear;
   if n = 0 then
+  begin
+    if Assigned(g_JSDeleteWhy) then
+      g_JSDeleteWhy.Clear;
     Exit;
+  end;
   Lst := '';
   for i := 0 to n-1 do
   begin
@@ -12097,12 +12300,44 @@ begin
       Break;
     end;
     R := TSubtitleRange(WAVDisplayer.RangeList[Idx[i]]);
+    // FIX (0.9.5): the question did not say why: an empty subtitle showed
+    // nothing after its time. Its text, or "(no text)", and the check that
+    // asked.
+    Txt := Trim(StringReplace(R.Text, #13#10, ' / ', [rfReplaceAll]));
+    if Txt = '' then
+      Txt := '(no text)';
+    Why := '';
+    if Assigned(g_JSDeleteWhy) then
+    begin
+      w := g_JSDeleteWhy.IndexOfObject(R);
+      if (w >= 0) and (g_JSDeleteWhy[w] <> '') then
+        Why := '   (' + g_JSDeleteWhy[w] + ')';
+    end;
     Lst := Lst + Format('#%d  %s  ', [Idx[i] + 1, TimeMsToString(R.StartTime)]) +
-      StringReplace(R.Text, #13#10, ' / ', [rfReplaceAll]) + #13#10;
+      Txt + Why + #13#10;
   end;
-  Q := Format('The fixes ask to delete %d subtitle(s):', [n]) + #13#10#13#10 +
+  if Assigned(g_JSDeleteWhy) then
+    g_JSDeleteWhy.Clear;
+  Q := Format('The fixes ask to delete %d subtitle(s) (the check that asks is in brackets):', [n]) + #13#10#13#10 +
     Lst + #13#10 + 'Delete them? (Undo brings them back.)';
-  if MessageBoxW(Handle, PWideChar(Q), 'Fix error', MB_YESNO or MB_ICONQUESTION) <> IDYES then
+  // FIX (0.9.5): the question belongs to the window in front, above the
+  // others. Owned by the main window, it was behind the error list (which
+  // stays on top): not seen, VSS seemed to hang on the fix.
+  if Assigned(Screen.ActiveForm) and Screen.ActiveForm.Visible then
+    Owner := Screen.ActiveForm.Handle
+  else
+    Owner := Handle;
+  // FIX (0.9.5): owned by the error list, the question only disabled the
+  // error list: the main window could still be used while it was shown (a
+  // subtitle deleted or moved there, and the indexes above deleted the wrong
+  // ones). All the other windows are disabled, as a modal window does.
+  WinList := DisableTaskWindows(Owner);
+  try
+    Answer := MessageBoxW(Owner, PWideChar(Q), 'Fix error', MB_YESNO or MB_ICONQUESTION or MB_TOPMOST);
+  finally
+    EnableTaskWindows(WinList);
+  end;
+  if Answer <> IDYES then
     Exit;
   Result := TUndoableDeleteTask.Create;
   Result.SetCapacity(n);
@@ -12141,6 +12376,9 @@ begin
   if not Assigned(g_JSDeleteRequests) then
     g_JSDeleteRequests := TList.Create;
   g_JSDeleteRequests.Clear;
+  if not Assigned(g_JSDeleteWhy) then
+    g_JSDeleteWhy := TStringList.Create;
+  g_JSDeleteWhy.Clear;
   g_JSDeleteAllowed := True;
 
   g_WebRWSynchro.BeginWrite;
@@ -12260,6 +12498,16 @@ procedure TMainForm.MenuItemRecheckAfterFixClick(Sender : TObject);
 begin
   ConfigObject.RecheckAfterFix := not ConfigObject.RecheckAfterFix;
   MenuItemRecheckAfterFix.Checked := ConfigObject.RecheckAfterFix;
+  MenuItemRecheckAfterFix.Caption := RecheckAfterFixCaption;
+end;
+
+// FIX (0.9.5): the state in the name, the tick alone was hard to see
+function TMainForm.RecheckAfterFixCaption : WideString;
+begin
+  if Assigned(ConfigObject) and ConfigObject.RecheckAfterFix then
+    Result := 'Re-check after a fix: ON'
+  else
+    Result := 'Re-check after a fix: OFF';
 end;
 
 // FEATURE: "Re-check after a fix" (on by default). A fix never updated the
@@ -12366,12 +12614,26 @@ end;
 
 //------------------------------------------------------------------------------
 
+// FIX (0.9.5): a subtitle made while playing (Start / Stop current
+// subtitle, Stop and start, the space key in toggle mode) was added without
+// a step for Undo (VSS 2): Ctrl+Z then undid the change made before.
+procedure TMainForm.AddSubtitleWithUndo(StartTime, StopTime : Integer);
+var Task : TUndoableAddTask;
+begin
+  Task := TUndoableAddTask.Create;
+  Task.SetTime(StartTime, StopTime);
+  Task.SetAutoSelect(False);
+  Task.SetText('');
+  Task.DoTask;
+  PushUndoableTask(Task);
+end;
+
 procedure TMainForm.ActionStopSubExecute(Sender: TObject);
 begin
   if WAVDisplayer.IsPlaying and (StartSubtitleTime <> -1) and
     (WAVDisplayer.GetPlayCursorPos > (StartSubtitleTime + 400)) then
   begin
-    AddSubtitle(StartSubtitleTime, WAVDisplayer.GetPlayCursorPos, '', True, False);
+    AddSubtitleWithUndo(StartSubtitleTime, WAVDisplayer.GetPlayCursorPos);
     StartSubtitleTime := -1;
   end
   else
@@ -12385,7 +12647,7 @@ begin
   if WAVDisplayer.IsPlaying and (StartSubtitleTime <> -1) and
     (WAVDisplayer.GetPlayCursorPos > (StartSubtitleTime + 400)) then
   begin
-    AddSubtitle(StartSubtitleTime, WAVDisplayer.GetPlayCursorPos, '', True, False);
+    AddSubtitleWithUndo(StartSubtitleTime, WAVDisplayer.GetPlayCursorPos);
     StartSubtitleTime := WAVDisplayer.GetPlayCursorPos + 1;
   end
   else
@@ -12434,7 +12696,7 @@ begin
       begin
         if (WAVDisplayer.GetPlayCursorPos > (ToggleStartSubtitleTime + 400)) then
         begin
-          AddSubtitle(ToggleStartSubtitleTime, WAVDisplayer.GetPlayCursorPos, '', True, False);
+          AddSubtitleWithUndo(ToggleStartSubtitleTime, WAVDisplayer.GetPlayCursorPos);
         end;
       end;
       ToggleStartSubtitleTime := -1;
@@ -15600,13 +15862,20 @@ var NodeData : PTreeData;
     PreviousNodeData : PTreeData;
     AutofixOverlapping : Boolean;
     MinDurationBetweenSub : Integer;
+    OldStart, OldStop, PrevOldStart, PrevOldStop : Integer;
+    PrevRange : TSubtitleRange;
 begin
   if not Assigned(vtvSubsList.FocusedNode) then
     Exit;
 
+  PrevRange := nil;
+  PrevOldStart := 0;
+  PrevOldStop := 0;
   try
     g_WebRWSynchro.BeginWrite;
     NodeData := vtvSubsList.GetNodeData(vtvSubsList.FocusedNode);
+    OldStart := NodeData.Range.StartTime;
+    OldStop := NodeData.Range.StopTime;
     if WAVDisplayer.IsPlaying then
       NewStartTime := WAVDisplayer.GetPlayCursorPos
     else
@@ -15614,6 +15883,12 @@ begin
 
     // Autofix overlapping and ensure blank between subtitles
     PreviousNode := vtvSubsList.GetPrevious(vtvSubsList.FocusedNode);
+    if Assigned(PreviousNode) then
+    begin
+      PrevRange := PTreeData(vtvSubsList.GetNodeData(PreviousNode)).Range;
+      PrevOldStart := PrevRange.StartTime;
+      PrevOldStop := PrevRange.StopTime;
+    end;
     AutofixOverlapping := (ConfigObject.SpaceKeyBlankBetweenSubtitles > 0);
     if AutofixOverlapping and Assigned(PreviousNode) then
     begin
@@ -15666,9 +15941,44 @@ begin
   finally
     g_WebRWSynchro.EndWrite;
   end;
+  PushTimeChangeUndo(NodeData.Range, OldStart, OldStop, PrevRange, PrevOldStart, PrevOldStop);
 
   WAVDisplayer.UpdateView([uvfSelection, uvfRange]);
   vtvSubsList.Repaint;
+end;
+
+// FIX (0.9.5): Set subtitle start / stop time (the timing keys, the space
+// key in timing mode) changed the times without a step for Undo (VSS 2):
+// Ctrl+Z then undid the change made before, and left this one. The step is
+// recorded here, once the change is made (and sorted): the subtitle and the
+// previous one when its end was moved.
+procedure TMainForm.PushTimeChangeUndo(R1 : TSubtitleRange; OldStart1, OldStop1 : Integer;
+  R2 : TSubtitleRange; OldStart2, OldStop2 : Integer);
+var Task : TUndoableMultiChangeTask;
+
+  procedure AddOne(R : TSubtitleRange; OldStart, OldStop : Integer);
+  var Data : TChangeSubData;
+  begin
+    if not Assigned(R) or not Assigned(R.Node) then
+      Exit;
+    if (R.StartTime = OldStart) and (R.StopTime = OldStop) then
+      Exit;
+    Data := TChangeSubData.Create(R.Node.Index);
+    Data.OldStart := OldStart;
+    Data.OldStop := OldStop;
+    Data.NewStart := R.StartTime;
+    Data.NewStop := R.StopTime;
+    Task.AddData(Data);
+  end;
+
+begin
+  Task := TUndoableMultiChangeTask.Create;
+  AddOne(R1, OldStart1, OldStop1);
+  AddOne(R2, OldStart2, OldStop2);
+  if Task.GetCount = 0 then
+    Task.Free
+  else
+    PushUndoableTask(Task);   // done already
 end;
 
 //------------------------------------------------------------------------------
@@ -15684,6 +15994,7 @@ procedure TMainForm.SetFocusedSubtitleStopTime(Advance: Boolean; KeepStopIfSuper
 var NodeData : PTreeData;
     NewStopTime, NewStopCPS, NewDuration : Integer;
     UpdateStop : Boolean;
+    OldStart, OldStop : Integer;
 begin
   if not Assigned(vtvSubsList.FocusedNode) then
   begin
@@ -15728,6 +16039,8 @@ begin
   begin
     try
       g_WebRWSynchro.BeginWrite;
+      OldStart := NodeData.Range.StartTime;
+      OldStop := NodeData.Range.StopTime;
       NodeData.Range.StopTime := NewStopTime;
       // FIX (0.9.4): the zone follows the subtitle
       SyncSelectionToRange(NodeData.Range);
@@ -15735,6 +16048,7 @@ begin
     finally
       g_WebRWSynchro.EndWrite;
     end;
+    PushTimeChangeUndo(NodeData.Range, OldStart, OldStop, nil, 0, 0);
   end;
 
   if Advance then
@@ -18662,8 +18976,11 @@ begin
   CurrentProject.Presets := Name;
   // FIX: with no project open, choosing a preset marked the empty project
   // as modified, and opening the next one asked to save the file "".
-  if CurrentProject.Filename <> '' then
-    CurrentProject.IsDirty := True;
+  // FIX (0.9.5): with a project open, it marked the subtitles as modified
+  // (a "*" in the title, "save changes?" at close) when only the project's
+  // preset had changed: the project file is saved at once, without a word,
+  // and the subtitles keep their state (see SaveProjectStateSilently).
+  SaveProjectStateSilently;
   // Fork (as in Spirit): the preset's dictionary, else the language's.
   SyncSpellDictionaryToLanguage(True);
 end;
@@ -18726,8 +19043,7 @@ begin
   if Assigned(CurrentProject) and (CurrentProject.Presets <> '') then
   begin
     CurrentProject.Presets := '';
-    if CurrentProject.Filename <> '' then // FIX: see UsePreset
-      CurrentProject.IsDirty := True;
+    SaveProjectStateSilently; // FIX: see UsePreset
   end;
 end;
 
@@ -20363,117 +20679,6 @@ begin
 end;
 
 // -----------------------------------------------------------------------------
-// Explicit, unambiguous UTF-8 byte-array decode. Deliberately NOT using
-// UTF8Decode() here: that relies on the input string's tagged codepage
-// being correctly propagated as UTF8 (65001) through every intermediate
-// step, which turned out not to hold in practice for our hand-built
-// UTF8String values (see ClaudeExtractResponseText). Copying the raw
-// bytes into a TBytes array and decoding with TEncoding.UTF8 removes
-// that ambiguity entirely -- there is no string codepage tag involved.
-
-// -----------------------------------------------------------------------------
-// Very simple, targeted "manual" JSON parsing helpers, shared by all three
-// API integrations (Claude/ChatGPT/Gemini responses all use plain nested
-// JSON with UTF-8 string values). All scanning here happens on raw UTF-8
-// bytes. This is safe even for multi-byte Greek characters, because JSON's
-// structural characters ('"', '\', ':') are always single ASCII bytes in
-// UTF-8 and never appear as part of a multi-byte sequence.
-
-function TMainForm.JSONExtractStringValue(const Raw: UTF8String; const Key: UTF8String; StartPos: Integer): UTF8String;
-var
-  KeyPos, ValStart, ValEnd, i : Integer;
-  Escaped : Boolean;
-  KeyPattern : UTF8String;
-begin
-  Result := '';
-  
-  // Try both "key":"value" (no space) and "key": "value" (with space).
-  // Many JSON responses from APIs use whitespace for readability.
-  KeyPattern := '"' + Key + '":"';
-  KeyPos := PosEx(KeyPattern, Raw, StartPos);
-  
-  if KeyPos = 0 then
-  begin
-    // Try with space after colon
-    KeyPattern := '"' + Key + '": "';
-    KeyPos := PosEx(KeyPattern, Raw, StartPos);
-  end;
-  
-  if KeyPos = 0 then Exit;
-  
-  ValStart := KeyPos + Length(KeyPattern);
-  ValEnd := ValStart;
-  Escaped := False;
-  
-  while (ValEnd <= Length(Raw)) do
-  begin
-    if Escaped then
-      Escaped := False
-    else if Raw[ValEnd] = '\' then
-      Escaped := True
-    else if Raw[ValEnd] = '"' then
-      Break;
-    Inc(ValEnd);
-  end;
-  
-  Result := Copy(Raw, ValStart, ValEnd - ValStart);
-end;
-
-function TMainForm.JSONUnescape(const S: UTF8String): UTF8String;
-var
-  i, SegStart : Integer;
-begin
-  Result := '';
-  i := 1;
-  SegStart := 1;
-  while i <= Length(S) do
-  begin
-    if (S[i] = '\') and (i < Length(S)) then
-    begin
-      // Flush the plain (non-escaped) run seen so far as one bulk byte
-      // copy. Appending multi-byte UTF-8 characters one AnsiChar at a
-      // time via string concatenation silently corrupts them -- each
-      // individual byte gets round-tripped through the system ANSI
-      // codepage instead of being carried through as a raw byte. Copy()
-      // on a contiguous range does not have that problem.
-      if SegStart < i then
-        Result := Result + Copy(S, SegStart, i - SegStart);
-
-      case S[i+1] of
-        'n' : Result := Result + #13#10;
-        't' : Result := Result + #9;
-        '"' : Result := Result + '"';
-        '\' : Result := Result + '\';
-        '/' : Result := Result + '/';
-        else  Result := Result + S[i+1];
-      end;
-      Inc(i, 2);
-      SegStart := i;
-    end
-    else
-      Inc(i);
-  end;
-  if SegStart <= Length(S) then
-    Result := Result + Copy(S, SegStart, Length(S) - SegStart + 1);
-end;
-
-// -----------------------------------------------------------------------------
-
-function TMainForm.UTF8BytesToWideString(const B: UTF8String): WideString;
-var
-  Bytes : TBytes;
-begin
-  if Length(B) = 0 then
-  begin
-    Result := '';
-    Exit;
-  end;
-  SetLength(Bytes, Length(B));
-  Move(B[1], Bytes[0], Length(B));
-  Result := TEncoding.UTF8.GetString(Bytes);
-end;
-
-// -----------------------------------------------------------------------------
 
 function TMainForm.ClaudeJSONEscape(const S: WideString): WideString;
 var
@@ -20496,63 +20701,10 @@ begin
 end;
 
 // -----------------------------------------------------------------------------
-
-function TMainForm.ClaudeBuildRequestBody(const Prompt: WideString): UTF8String;
-var
-  BodyWide : WideString;
-begin
-  BodyWide := '{"model":"claude-sonnet-5","max_tokens":512,"messages":[{"role":"user","content":"' +
-              ClaudeJSONEscape(Prompt) + '"}]}';
-  // IMPORTANT: keep this as raw UTF8String bytes all the way through to
-  // HttpSendRequest. Returning/storing this as a Unicode "string" would
-  // silently re-encode it through the Windows ANSI codepage later (e.g.
-  // via PAnsiChar()), corrupting any non-ASCII (Greek) text.
-  Result := UTF8Encode(BodyWide);
-end;
-
-// -----------------------------------------------------------------------------
-// Very simple, targeted "manual" JSON parsing for just what we need from
-// the Claude response, working directly on the raw UTF-8 bytes.
-// We expect either: {"content":[{"type":"text","text":"..."}], ...}
-// or (on error): {"type":"error","error":{"type":"...","message":"..."}}
-
-function TMainForm.ClaudeExtractResponseText(const RawResponse: UTF8String): WideString;
-var
-  ErrMsg : UTF8String;
-begin
-  Result := '';
-
-  // Check for an API error first
-  if Pos('"type":"error"', RawResponse) > 0 then
-  begin
-    ErrMsg := JSONExtractStringValue(RawResponse, 'message', 1);
-    Result := UTF8BytesToWideString(JSONUnescape(ErrMsg));
-    if Result = '' then
-      Result := 'Unknown API error. Full response:'#13#10 + UTF8BytesToWideString(RawResponse);
-    Result := 'ERROR: ' + Result;
-    Exit;
-  end;
-
-  Result := UTF8BytesToWideString(JSONUnescape(JSONExtractStringValue(RawResponse, 'text', 1)));
-
-  if Result = '' then
-    Result := '(No response text found. Full response:'#13#10 + UTF8BytesToWideString(RawResponse) + ')';
-end;
-
-// -----------------------------------------------------------------------------
-
-// -----------------------------------------------------------------------------
 // The number of alternative translations to ask the AI for is a personal
 // preference, not a one-size-fits-all default -- some translators want a
 // single best guess, others want several to pick from depending on the
-// show's tone. Configurable in Preferences (Dictionary tab), shared by
-// all three providers so the wording only needs to live in one place.
-
-// -----------------------------------------------------------------------------
-// The number of alternative translations to ask the AI for is a personal
-// preference, not a one-size-fits-all default -- some translators want a
-// single best guess, others want several to pick from depending on the
-// show's tone. Configurable in Preferences (Dictionary tab), shared by
+// show's tone. Configurable in Preferences (AI tab), shared by
 // all three providers so the wording only needs to live in one place.
 // The target language is likewise configurable (Preferences > Dictionary >
 // "Target language") rather than assumed to always be Greek, so the same
@@ -21077,411 +21229,6 @@ begin
     ConfigObject.GlosbeLanguage := GlosbeValue;
 end;
 
-function TMainForm.BuildAlternativesInstruction(Count: Integer; const LanguageName: WideString): WideString;
-begin
-  if Count <= 1 then
-    Result := 'Give exactly 1 short, natural alternative ' + LanguageName + ' translation '
-  else
-    Result := 'Give exactly ' + IntToStr(Count) + ' short, natural alternative ' + LanguageName + ' translations ';
-end;
-
-function TMainForm.ClaudeAskForSuggestion(const APIKey: string; const CurrentText, PreviousText, NextText: WideString): WideString;
-var
-  hInet, hConnect, hRequest : HINTERNET;
-  RequestBody : UTF8String;
-  Headers : string;
-  ResponseBuffer : UTF8String;
-  Chunk : RawByteString;
-  Buffer : array[0..4095] of AnsiChar;
-  BytesRead : DWORD;
-  PromptText : WideString;
-  LangName : WideString;
-  dwFlags : DWORD;
-  Timeout : DWORD;
-begin
-  Result := '';
-  LangName := GetEffectiveLanguageInfo.NameEnglish;
-
-  PromptText :=
-    // FIX (fork): no community or language named here, the target language
-    // comes just below.
-    'You are an assistant for professional subtitling. The subtitle line ' +
-    'below is in its original source language (often English, but could ' +
-    'be another language) and needs to be translated into ' + LangName + '. ' +
-    BuildAlternativesInstruction(ConfigObject.TranslationAlternativesCount, LangName) +
-    'for the subtitle line ' +
-    'below. Adapt the meaning naturally, do not translate word for word, ' +
-    'keep it short and concise. Reply with only the suggestions, no extra ' +
-    'explanation.' + #13#10#13#10;
-
-  if PreviousText <> '' then
-    PromptText := PromptText + 'Previous subtitle: ' + PreviousText + #13#10;
-  PromptText := PromptText + 'SUBTITLE TO RENDER: ' + CurrentText + #13#10;
-  if NextText <> '' then
-    PromptText := PromptText + 'Next subtitle: ' + NextText + #13#10;
-
-  RequestBody := ClaudeBuildRequestBody(PromptText);
-
-  hInet := InternetOpen(PChar('VisualSubSync'), INTERNET_OPEN_TYPE_PRECONFIG, nil, nil, 0);
-  if hInet = nil then
-  begin
-    Result := 'ERROR: InternetOpen failed (code ' + IntToStr(GetLastError) + ')';
-    Exit;
-  end;
-  // Guard against a stalled/unresponsive connection freezing the whole
-  // app indefinitely (WinINet calls here run on the main thread with no
-  // default timeout) - give up after 20s at each stage instead of
-  // waiting forever. See the "app fully freezes with no error" investigation.
-  Timeout := 20000;
-  InternetSetOption(hInet, INTERNET_OPTION_CONNECT_TIMEOUT, @Timeout, SizeOf(Timeout));
-  InternetSetOption(hInet, INTERNET_OPTION_SEND_TIMEOUT, @Timeout, SizeOf(Timeout));
-  InternetSetOption(hInet, INTERNET_OPTION_RECEIVE_TIMEOUT, @Timeout, SizeOf(Timeout));
-  try
-    hConnect := InternetConnect(hInet, 'api.anthropic.com', INTERNET_DEFAULT_HTTPS_PORT,
-                                 nil, nil, INTERNET_SERVICE_HTTP, 0, 0);
-    if hConnect = nil then
-    begin
-      Result := 'ERROR: InternetConnect failed (code ' + IntToStr(GetLastError) + ')';
-      Exit;
-    end;
-    try
-      dwFlags := INTERNET_FLAG_SECURE or INTERNET_FLAG_RELOAD or INTERNET_FLAG_NO_CACHE_WRITE;
-      hRequest := HttpOpenRequest(hConnect, 'POST', '/v1/messages', nil, nil, nil, dwFlags, 0);
-      if hRequest = nil then
-      begin
-        Result := 'ERROR: HttpOpenRequest failed (code ' + IntToStr(GetLastError) + ')';
-        Exit;
-      end;
-      try
-        Headers := 'Content-Type: application/json'#13#10 +
-                   'x-api-key: ' + APIKey + #13#10 +
-                   'anthropic-version: 2023-06-01'#13#10;
-
-        if not HttpSendRequest(hRequest, PChar(Headers), Length(Headers),
-                                PAnsiChar(RequestBody), Length(RequestBody)) then
-        begin
-          Result := 'ERROR: HttpSendRequest failed (code ' + IntToStr(GetLastError) + '). ' +
-                     'Check your internet connection or proxy settings.';
-          Exit;
-        end;
-
-        ResponseBuffer := '';
-        repeat
-          if not InternetReadFile(hRequest, @Buffer, SizeOf(Buffer), BytesRead) then
-          begin
-            Result := 'ERROR: InternetReadFile failed (code ' + IntToStr(GetLastError) + ')';
-            Exit;
-          end;
-          if BytesRead > 0 then
-          begin
-            // SetString into a RawByteString copies the bytes exactly as-is,
-            // with no codepage conversion -- unlike Copy() on the AnsiChar
-            // buffer directly, which would tag the result with the system
-            // default ANSI codepage and silently corrupt the UTF-8 bytes
-            // the API actually sent (e.g. Greek suggestion text).
-            System.SetString(Chunk, PAnsiChar(@Buffer), BytesRead);
-            ResponseBuffer := ResponseBuffer + Chunk;
-          end;
-        until BytesRead = 0;
-
-        Result := ClaudeExtractResponseText(ResponseBuffer);
-      finally
-        InternetCloseHandle(hRequest);
-      end;
-    finally
-      InternetCloseHandle(hConnect);
-    end;
-  finally
-    InternetCloseHandle(hInet);
-  end;
-end;
-
-// -----------------------------------------------------------------------------
-// ChatGPT (OpenAI) API. Same shape of code as Claude's above, just a
-// different host/path/headers/request-response format. Model name is a
-// separate constant so it's easy to bump later without hunting through
-// the request-building code.
-
-function TMainForm.ChatGPTBuildRequestBody(const Prompt: WideString): UTF8String;
-const
-  CHATGPT_MODEL = 'gpt-4o-mini';
-var
-  BodyWide : WideString;
-begin
-  BodyWide := '{"model":"' + CHATGPT_MODEL + '","messages":[{"role":"user","content":"' +
-              ClaudeJSONEscape(Prompt) + '"}]}';
-  Result := UTF8Encode(BodyWide);
-end;
-
-// Expected: {"choices":[{"message":{"role":"assistant","content":"..."}}], ...}
-// or (on error): {"error":{"message":"...","type":"...","code":...}}
-
-function TMainForm.ChatGPTExtractResponseText(const RawResponse: UTF8String): WideString;
-var
-  ErrMsg : UTF8String;
-begin
-  Result := '';
-
-  if Pos('"error":', RawResponse) > 0 then
-  begin
-    ErrMsg := JSONExtractStringValue(RawResponse, 'message', 1);
-    Result := UTF8BytesToWideString(JSONUnescape(ErrMsg));
-    if Result = '' then
-      Result := 'Unknown API error. Full response:'#13#10 + UTF8BytesToWideString(RawResponse);
-    Result := 'ERROR: ' + Result;
-    Exit;
-  end;
-
-  Result := UTF8BytesToWideString(JSONUnescape(JSONExtractStringValue(RawResponse, 'content', 1)));
-
-  if Result = '' then
-    Result := '(No response text found. Full response:'#13#10 + UTF8BytesToWideString(RawResponse) + ')';
-end;
-
-function TMainForm.ChatGPTAskForSuggestion(const APIKey: string; const CurrentText, PreviousText, NextText: WideString): WideString;
-var
-  hInet, hConnect, hRequest : HINTERNET;
-  RequestBody : UTF8String;
-  Headers : string;
-  ResponseBuffer : UTF8String;
-  Chunk : RawByteString;
-  Buffer : array[0..4095] of AnsiChar;
-  BytesRead : DWORD;
-  PromptText : WideString;
-  LangName : WideString;
-  dwFlags : DWORD;
-  Timeout : DWORD;
-begin
-  Result := '';
-  LangName := GetEffectiveLanguageInfo.NameEnglish;
-
-  PromptText :=
-    // FIX (fork): no community or language named here, the target language
-    // comes just below.
-    'You are an assistant for professional subtitling. The subtitle line ' +
-    'below is in its original source language (often English, but could ' +
-    'be another language) and needs to be translated into ' + LangName + '. ' +
-    BuildAlternativesInstruction(ConfigObject.TranslationAlternativesCount, LangName) +
-    'for the subtitle line ' +
-    'below. Adapt the meaning naturally, do not translate word for word, ' +
-    'keep it short and concise. Reply with only the suggestions, no extra ' +
-    'explanation.' + #13#10#13#10;
-
-  if PreviousText <> '' then
-    PromptText := PromptText + 'Previous subtitle: ' + PreviousText + #13#10;
-  PromptText := PromptText + 'SUBTITLE TO RENDER: ' + CurrentText + #13#10;
-  if NextText <> '' then
-    PromptText := PromptText + 'Next subtitle: ' + NextText + #13#10;
-
-  RequestBody := ChatGPTBuildRequestBody(PromptText);
-
-  hInet := InternetOpen(PChar('VisualSubSync'), INTERNET_OPEN_TYPE_PRECONFIG, nil, nil, 0);
-  if hInet = nil then
-  begin
-    Result := 'ERROR: InternetOpen failed (code ' + IntToStr(GetLastError) + ')';
-    Exit;
-  end;
-  Timeout := 20000;
-  InternetSetOption(hInet, INTERNET_OPTION_CONNECT_TIMEOUT, @Timeout, SizeOf(Timeout));
-  InternetSetOption(hInet, INTERNET_OPTION_SEND_TIMEOUT, @Timeout, SizeOf(Timeout));
-  InternetSetOption(hInet, INTERNET_OPTION_RECEIVE_TIMEOUT, @Timeout, SizeOf(Timeout));
-  try
-    hConnect := InternetConnect(hInet, 'api.openai.com', INTERNET_DEFAULT_HTTPS_PORT,
-                                 nil, nil, INTERNET_SERVICE_HTTP, 0, 0);
-    if hConnect = nil then
-    begin
-      Result := 'ERROR: InternetConnect failed (code ' + IntToStr(GetLastError) + ')';
-      Exit;
-    end;
-    try
-      dwFlags := INTERNET_FLAG_SECURE or INTERNET_FLAG_RELOAD or INTERNET_FLAG_NO_CACHE_WRITE;
-      hRequest := HttpOpenRequest(hConnect, 'POST', '/v1/chat/completions', nil, nil, nil, dwFlags, 0);
-      if hRequest = nil then
-      begin
-        Result := 'ERROR: HttpOpenRequest failed (code ' + IntToStr(GetLastError) + ')';
-        Exit;
-      end;
-      try
-        Headers := 'Content-Type: application/json'#13#10 +
-                   'Authorization: Bearer ' + APIKey + #13#10;
-
-        if not HttpSendRequest(hRequest, PChar(Headers), Length(Headers),
-                                PAnsiChar(RequestBody), Length(RequestBody)) then
-        begin
-          Result := 'ERROR: HttpSendRequest failed (code ' + IntToStr(GetLastError) + '). ' +
-                     'Check your internet connection or proxy settings.';
-          Exit;
-        end;
-
-        ResponseBuffer := '';
-        repeat
-          if not InternetReadFile(hRequest, @Buffer, SizeOf(Buffer), BytesRead) then
-          begin
-            Result := 'ERROR: InternetReadFile failed (code ' + IntToStr(GetLastError) + ')';
-            Exit;
-          end;
-          if BytesRead > 0 then
-          begin
-            System.SetString(Chunk, PAnsiChar(@Buffer), BytesRead);
-            ResponseBuffer := ResponseBuffer + Chunk;
-          end;
-        until BytesRead = 0;
-
-        Result := ChatGPTExtractResponseText(ResponseBuffer);
-      finally
-        InternetCloseHandle(hRequest);
-      end;
-    finally
-      InternetCloseHandle(hConnect);
-    end;
-  finally
-    InternetCloseHandle(hInet);
-  end;
-end;
-
-// -----------------------------------------------------------------------------
-// Gemini (Google) API. Uses a different auth header (x-goog-api-key
-// instead of Bearer) and a different request/response JSON shape than
-// the other two.
-
-function TMainForm.GeminiBuildRequestBody(const Prompt: WideString): UTF8String;
-var
-  BodyWide : WideString;
-begin
-  BodyWide := '{"contents":[{"parts":[{"text":"' + ClaudeJSONEscape(Prompt) + '"}]}]}';
-  Result := UTF8Encode(BodyWide);
-end;
-
-// Expected: {"candidates":[{"content":{"parts":[{"text":"..."}]}}], ...}
-// or (on error): {"error":{"code":...,"message":"...","status":"..."}}
-
-function TMainForm.GeminiExtractResponseText(const RawResponse: UTF8String): WideString;
-var
-  ErrMsg : UTF8String;
-begin
-  Result := '';
-
-  if Pos('"error":', RawResponse) > 0 then
-  begin
-    ErrMsg := JSONExtractStringValue(RawResponse, 'message', 1);
-    Result := UTF8BytesToWideString(JSONUnescape(ErrMsg));
-    if Result = '' then
-      Result := 'Unknown API error. Full response:'#13#10 + UTF8BytesToWideString(RawResponse);
-    Result := 'ERROR: ' + Result;
-    Exit;
-  end;
-
-  Result := UTF8BytesToWideString(JSONUnescape(JSONExtractStringValue(RawResponse, 'text', 1)));
-
-  if Result = '' then
-    Result := '(No response text found. Full response:'#13#10 + UTF8BytesToWideString(RawResponse) + ')';
-end;
-
-function TMainForm.GeminiAskForSuggestion(const APIKey: string; const CurrentText, PreviousText, NextText: WideString): WideString;
-const
-  GEMINI_MODEL = 'gemini-2.5-flash';
-var
-  hInet, hConnect, hRequest : HINTERNET;
-  RequestBody : UTF8String;
-  Headers : string;
-  ResponseBuffer : UTF8String;
-  Chunk : RawByteString;
-  Buffer : array[0..4095] of AnsiChar;
-  BytesRead : DWORD;
-  PromptText : WideString;
-  LangName : WideString;
-  dwFlags : DWORD;
-  RequestPath : string;
-  Timeout : DWORD;
-begin
-  Result := '';
-  LangName := GetEffectiveLanguageInfo.NameEnglish;
-
-  PromptText :=
-    // FIX (fork): no community or language named here, the target language
-    // comes just below.
-    'You are an assistant for professional subtitling. The subtitle line ' +
-    'below is in its original source language (often English, but could ' +
-    'be another language) and needs to be translated into ' + LangName + '. ' +
-    BuildAlternativesInstruction(ConfigObject.TranslationAlternativesCount, LangName) +
-    'for the subtitle line ' +
-    'below. Adapt the meaning naturally, do not translate word for word, ' +
-    'keep it short and concise. Reply with only the suggestions, no extra ' +
-    'explanation.' + #13#10#13#10;
-
-  if PreviousText <> '' then
-    PromptText := PromptText + 'Previous subtitle: ' + PreviousText + #13#10;
-  PromptText := PromptText + 'SUBTITLE TO RENDER: ' + CurrentText + #13#10;
-  if NextText <> '' then
-    PromptText := PromptText + 'Next subtitle: ' + NextText + #13#10;
-
-  RequestBody := GeminiBuildRequestBody(PromptText);
-
-  hInet := InternetOpen(PChar('VisualSubSync'), INTERNET_OPEN_TYPE_PRECONFIG, nil, nil, 0);
-  if hInet = nil then
-  begin
-    Result := 'ERROR: InternetOpen failed (code ' + IntToStr(GetLastError) + ')';
-    Exit;
-  end;
-  Timeout := 20000;
-  InternetSetOption(hInet, INTERNET_OPTION_CONNECT_TIMEOUT, @Timeout, SizeOf(Timeout));
-  InternetSetOption(hInet, INTERNET_OPTION_SEND_TIMEOUT, @Timeout, SizeOf(Timeout));
-  InternetSetOption(hInet, INTERNET_OPTION_RECEIVE_TIMEOUT, @Timeout, SizeOf(Timeout));
-  try
-    hConnect := InternetConnect(hInet, 'generativelanguage.googleapis.com', INTERNET_DEFAULT_HTTPS_PORT,
-                                 nil, nil, INTERNET_SERVICE_HTTP, 0, 0);
-    if hConnect = nil then
-    begin
-      Result := 'ERROR: InternetConnect failed (code ' + IntToStr(GetLastError) + ')';
-      Exit;
-    end;
-    try
-      dwFlags := INTERNET_FLAG_SECURE or INTERNET_FLAG_RELOAD or INTERNET_FLAG_NO_CACHE_WRITE;
-      RequestPath := '/v1beta/models/' + GEMINI_MODEL + ':generateContent';
-      hRequest := HttpOpenRequest(hConnect, 'POST', PChar(RequestPath), nil, nil, nil, dwFlags, 0);
-      if hRequest = nil then
-      begin
-        Result := 'ERROR: HttpOpenRequest failed (code ' + IntToStr(GetLastError) + ')';
-        Exit;
-      end;
-      try
-        Headers := 'Content-Type: application/json'#13#10 +
-                   'x-goog-api-key: ' + APIKey + #13#10;
-
-        if not HttpSendRequest(hRequest, PChar(Headers), Length(Headers),
-                                PAnsiChar(RequestBody), Length(RequestBody)) then
-        begin
-          Result := 'ERROR: HttpSendRequest failed (code ' + IntToStr(GetLastError) + '). ' +
-                     'Check your internet connection or proxy settings.';
-          Exit;
-        end;
-
-        ResponseBuffer := '';
-        repeat
-          if not InternetReadFile(hRequest, @Buffer, SizeOf(Buffer), BytesRead) then
-          begin
-            Result := 'ERROR: InternetReadFile failed (code ' + IntToStr(GetLastError) + ')';
-            Exit;
-          end;
-          if BytesRead > 0 then
-          begin
-            System.SetString(Chunk, PAnsiChar(@Buffer), BytesRead);
-            ResponseBuffer := ResponseBuffer + Chunk;
-          end;
-        until BytesRead = 0;
-
-        Result := GeminiExtractResponseText(ResponseBuffer);
-      finally
-        InternetCloseHandle(hRequest);
-      end;
-    finally
-      InternetCloseHandle(hConnect);
-    end;
-  finally
-    InternetCloseHandle(hInet);
-  end;
-end;
-
 
 // page navigation only happens once the WebView2 environment has finished
 // being created (see EdgeBrowserAICreateWebViewCompleted below); Navigate
@@ -21815,8 +21562,8 @@ begin
     Exit;
   end;
   // Every AI, the API keys of VSS 2 included, gets the same tasks and the
-  // same prompt (BuildAIPrompt). VSS 2's own API-key requests
-  // (ClaudeAskForSuggestion...) are no longer used by the panel.
+  // same prompt (BuildAIPrompt). FIX (0.9.5): VSS 2's own API-key requests
+  // (ClaudeAskForSuggestion...), no longer used by the panel, are removed.
   AskAIAgent;
 end;
 
@@ -21899,8 +21646,18 @@ begin
     StrictMax := MaxPerLine;
   Lines.Add(Format('- At most %d lines. One line: at most %d characters. Two lines: at most %d ' +
     'characters each.', [MaxLines, MaxPerLine, StrictMax]));
-  if GetPluginParamValue('Line', 'ParamNoNeedForTwoLines') > 0 then
-    Lines.Add(Format('- If the text fits on one line (%d characters), keep it on one line.', [MaxPerLine]));
+  // FIX (0.9.5): as the Line check (ParamNoNeedForTwoLines 1, the presets):
+  // two lines are fine when the first one ends a sentence, or for a
+  // dialogue; before, the AI was told to put them on one line all the same
+  case GetPluginParamValue('Line', 'ParamNoNeedForTwoLines') of
+    0 : ;
+    1 : Lines.Add(Format('- If the text fits on one line (%d characters), keep it on one line, ' +
+          'unless the first line ends a sentence (. ? ! ...) or it is a dialogue: then two lines ' +
+          'are fine too.', [MaxPerLine]));
+  else
+    Lines.Add(Format('- If the text fits on one line (%d characters), keep it on one line ' +
+      '(a dialogue keeps one line per speaker).', [MaxPerLine]));
+  end;
   Lines.Add('- Line break: between two units of meaning (after punctuation if possible), with lines ' +
     'of similar length.' + AINonEndingWords);
   // FEATURE (0.9.4): the limit of the Shorten choice
@@ -21929,7 +21686,8 @@ end;
 // Glossary of the series: <project>.glossary.txt, else glossary.txt next to
 // the project (characters, places, terms, as the user writes it).
 function TMainForm.AIReadGlossary : WideString;
-var GlossaryFile : WideString;
+var GlossaryFile, TM : WideString;
+    Count : Integer;
 begin
   Result := '';
   if Assigned(CurrentProject) and (CurrentProject.Filename <> '') then
@@ -21944,6 +21702,107 @@ begin
       Result := '';
     end;
   end;
+  // FEATURE (0.9.5): with the TM of the series
+  if AIChecksUseTM then
+  begin
+    TM := AITMGlossary(Count);
+    if TM <> '' then
+    begin
+      if Trim(Result) <> '' then
+        Result := Trim(Result) + #13#10#13#10;
+      Result := Result + TM;
+    end;
+  end;
+end;
+
+// FEATURE (0.9.5): in the History: the TM sent, and how many entries
+function TMainForm.AITMTitle : WideString;
+var Count : Integer;
+begin
+  AITMGlossary(Count);
+  Result := WideFormat(', TM "%s": %d entries', [Trim(cbTMSeries.Text), Count]);
+end;
+
+// FEATURE (0.9.5): what the Translation Memory has for the series chosen
+// top right (Nomenclature, Terminology; the Toponyms have no series), only
+// the entries whose original text is in the VO of this episode, so that
+// the AI gets what it needs and few tokens. Count: the entries sent.
+function TMainForm.AITMGlossary(out Count : Integer) : WideString;
+var Series, VOAll, Names, Terms, Places : WideString;
+    Nom : TTMNomenclatureArray;
+    Ter : TTMTerminologyArray;
+    Topo : TTMToponymArray;
+    i : Integer;
+    Node : PVirtualNode;
+
+  function InVO(const S : WideString) : Boolean;
+  begin
+    Result := (Trim(S) <> '') and (Pos(WideUpperCase(Trim(S)), VOAll) > 0);
+  end;
+
+begin
+  Result := '';
+  Count := 0;
+  Series := Trim(cbTMSeries.Text);
+  if Series = '' then
+    Exit;
+  VOAll := '';
+  Node := vtvSubsList.GetFirst;
+  while Assigned(Node) do
+  begin
+    VOAll := VOAll + ' ' + GetVOTextForAI(vtvSubsList.GetNodeData(Node));
+    Node := vtvSubsList.GetNext(Node);
+  end;
+  // with no VO, the VO SDH (its speaker names too)
+  VOAll := WideUpperCase(VOAll + ' ' + AISdhVOText(0, MaxInt div 2));
+  try
+    Nom := TMSearchNomenclatureBySeries(GetTMDatabaseFilename, Series);
+    Ter := TMSearchTerminologyBySeries(GetTMDatabaseFilename, Series);
+    Topo := TMSearchToponyms(GetTMDatabaseFilename, '', 0);
+  except
+    Exit; // a database problem must never stop the AI
+  end;
+  Names := '';
+  for i := 0 to High(Nom) do
+    if InVO(Nom[i].SourceName) then
+    begin
+      Names := Names + '- ' + Trim(Nom[i].SourceName) + ' -> ' + Trim(Nom[i].TranslatedName) + #13#10;
+      Inc(Count);
+    end;
+  Terms := '';
+  for i := 0 to High(Ter) do
+    if InVO(Ter[i].SourceTerm) then
+    begin
+      Terms := Terms + '- ' + Trim(Ter[i].SourceTerm) + ' -> ' + Trim(Ter[i].TranslatedTerm);
+      if Trim(Ter[i].Category) <> '' then
+        Terms := Terms + ' (' + Trim(Ter[i].Category) + ')';
+      Terms := Terms + #13#10;
+      Inc(Count);
+    end;
+  Places := '';
+  for i := 0 to High(Topo) do
+    if InVO(Topo[i].SourceToponym) then
+    begin
+      Places := Places + '- ' + Trim(Topo[i].SourceToponym) + ' -> ' + Trim(Topo[i].TranslatedToponym) + #13#10;
+      Inc(Count);
+    end;
+  if Count = 0 then
+    Exit;
+  // FEATURE (0.9.5): the TM wins over the context sheet and the glossary
+  // file (in the tests, the AI followed one or the other); an entry that
+  // does not fit is said, not dropped in silence
+  Result := 'From the translation memory of the subtitler, series "' + Series + '" (VO -> translation). ' +
+    'These are the subtitler''s own choices: they win over the context sheet and the glossary above ' +
+    'when they disagree; use them. Where the word of an entry has another meaning in a subtitle (a name ' +
+    'that is also a common word, another thing with the same name), do not apply it there. When an ' +
+    'entry looks wrong, still follow it, and say in the problem that it looks wrong and why.' + #13#10;
+  if Names <> '' then
+    Result := Result + 'Names:' + #13#10 + Names;
+  if Terms <> '' then
+    Result := Result + 'Terms:' + #13#10 + Terms;
+  if Places <> '' then
+    Result := Result + 'Places:' + #13#10 + Places;
+  Result := Copy(Trim(Result), 1, 6000);
 end;
 
 function TMainForm.BuildAIPrompt(Task : Integer; out Prompt, ErrorText : WideString) : Boolean;
@@ -22152,6 +22011,11 @@ begin
     if Task <= 2 then
       Lines.Add('Answer format: one proposal per line, numbered (1., 2., ...), nothing else. ' +
         'Write " | " where the subtitle goes to its second line.');
+    // FEATURE (0.9.5): the doubt about an entry of the TM, shown in the
+    // Problem column (the proposals have no other place for it)
+    if (Task <= 2) and (Pos(WideString('From the translation memory of the subtitler'), Glossary) > 0) then
+      Lines.Add('When a proposal follows an entry of the translation memory that looks wrong, end its line ' +
+        'with " ## " and, in a few words in English, why it looks wrong.');
     Prompt := Lines.Text;
     Result := True;
   finally
@@ -22225,7 +22089,10 @@ begin
   begin
     P := ParseAIProposals(Answer);
     for i := 0 to High(P) do
-      ListBoxAIProposals.Items.Add(P[i]);
+      if Pos('##', P[i]) > 0 then
+        ListBoxAIProposals.Items.Add(Trim(Copy(P[i], 1, Pos('##', P[i]) - 1)))
+      else
+        ListBoxAIProposals.Items.Add(P[i]);
   end;
   if ListBoxAIProposals.Items.Count > 0 then
     ListBoxAIProposals.ItemIndex := 0;
@@ -22321,7 +22188,7 @@ begin
   PanelAIHeader.BevelOuter := bvNone;
   PanelAIHeader.Align := alTop;
   PanelAIHeader.Width := W;
-  PanelAIHeader.Height := RowH * 3 + 16;
+  PanelAIHeader.Height := RowH * 4 + 20;
 
   ButtonAIDock := TTntButton.Create(Self);
   ButtonAIDock.Parent := PanelAIHeader;
@@ -22382,7 +22249,7 @@ begin
   ButtonAISdhExtract := TTntButton.Create(Self);
   ButtonAISdhExtract.Parent := PanelAIHeader;
   ButtonAISdhExtract.Caption := 'From the video';
-  ButtonAISdhExtract.SetBounds(W - RowH * 5 - 4, RowH * 2 + 12, RowH * 5, RowH);
+  ButtonAISdhExtract.SetBounds(W - RowH * 5 - 4, RowH * 3 + 16, RowH * 5, RowH);
   ButtonAISdhExtract.Anchors := [akTop, akRight];
   ButtonAISdhExtract.Hint := 'Looks for the VO SDH in the subtitle tracks of the video, by what they ' +
     'contain (speaker names, sounds in brackets, music notes),'#13#10'even when the track is not marked ' +
@@ -22394,7 +22261,7 @@ begin
   ButtonAISdhLoad := TTntButton.Create(Self);
   ButtonAISdhLoad.Parent := PanelAIHeader;
   ButtonAISdhLoad.Caption := 'Load...';
-  ButtonAISdhLoad.SetBounds(ButtonAISdhExtract.Left - RowH * 3 - 4, RowH * 2 + 12, RowH * 3, RowH);
+  ButtonAISdhLoad.SetBounds(ButtonAISdhExtract.Left - RowH * 3 - 4, RowH * 3 + 16, RowH * 3, RowH);
   ButtonAISdhLoad.Anchors := [akTop, akRight];
   ButtonAISdhLoad.Hint := 'Loads the VO SDH from a subtitle file. VSS checks it without the AI: it must ' +
     'have SDH marks (speaker names, sounds, music)'#13#10'and be at the same times as the VO.';
@@ -22405,11 +22272,35 @@ begin
   LabelAISdhState.AutoSize := False;
   LabelAISdhState.Layout := tlCenter;
   LabelAISdhState.EllipsisPosition := epEndEllipsis;
-  LabelAISdhState.SetBounds(6, RowH * 2 + 12, ButtonAISdhLoad.Left - 10, RowH);
+  LabelAISdhState.SetBounds(6, RowH * 3 + 16, ButtonAISdhLoad.Left - 10, RowH);
   LabelAISdhState.Anchors := [akLeft, akTop, akRight];
   LabelAISdhState.Font.Style := [fsBold];
   LabelAISdhState.StyleElements := [seClient, seBorder];
   LabelAISdhState.ShowHint := True;
+
+  // FEATURE (0.9.5): header, row 3: the VO (its state; "Make the VO" from
+  // the VO SDH while there is none). The VO SDH is row 4.
+  ButtonAIMakeVO := TTntButton.Create(Self);
+  ButtonAIMakeVO.Name := 'ButtonAIMakeVO';
+  ButtonAIMakeVO.Parent := PanelAIHeader;
+  ButtonAIMakeVO.Caption := 'Make the VO';
+  ButtonAIMakeVO.SetBounds(W - RowH * 5 - 4, RowH * 2 + 12, RowH * 5, RowH);
+  ButtonAIMakeVO.Anchors := [akTop, akRight];
+  ButtonAIMakeVO.Hint := 'Makes the VO from the VO SDH (line below), without its SDH (speaker names, ' +
+    'sounds, songs),'#13#10'as Checks > Clean the SDH of the VO. The VO SDH stays as it is, for the AI.';
+  ButtonAIMakeVO.ShowHint := True;
+  ButtonAIMakeVO.Visible := False;
+  ButtonAIMakeVO.OnClick := ButtonAIMakeVOClick;
+  LabelAIVOState := TLabel.Create(Self);
+  LabelAIVOState.Parent := PanelAIHeader;
+  LabelAIVOState.AutoSize := False;
+  LabelAIVOState.Layout := tlCenter;
+  LabelAIVOState.EllipsisPosition := epEndEllipsis;
+  LabelAIVOState.SetBounds(6, RowH * 2 + 12, ButtonAIMakeVO.Left - 10, RowH);
+  LabelAIVOState.Anchors := [akLeft, akTop, akRight];
+  LabelAIVOState.Font.Style := [fsBold];
+  LabelAIVOState.StyleElements := [seClient, seBorder];
+  LabelAIVOState.ShowHint := True;
 
   // The tabs.
   PageControlAI := TPageControl.Create(Self);
@@ -22473,8 +22364,11 @@ begin
     end,
     procedure(Index : Integer)
     begin
+      // FIX (0.9.5): as a double-click in the list of subtitles (or in the
+      // list of errors): selected on the waveform too, so Play starts there
+      // (before, only the line of the list: Play started at the old place)
       if (Index >= 0) and (Index < WAVDisplayer.RangeList.Count) then
-        FocusNodeAt(Index);
+        SelectNodeAtIndex(Index);
     end,
     function(Issues : TList<TAICheckIssue>) : string
     begin
@@ -22486,6 +22380,14 @@ begin
       StopAIRequestNow;
     end);
   AIChecksSetIssues(FAIChecks.Issues);
+  // FEATURE (0.9.5): a series chosen in the AI panel: as at the top right
+  AIChecksOnTMSeries :=
+    procedure(Name : string)
+    begin
+      cbTMSeries.ItemIndex := cbTMSeries.Items.IndexOf(Name);
+      UpdateTMCompletionStatus;
+    end;
+  AIChecksSetTMSeriesList(cbTMSeries.Items, cbTMSeries.ItemIndex);
   AIHistoryCreateView(TabAIHistory,
     function(Entry : TAIHistoryEntry) : string
     begin
@@ -22541,7 +22443,7 @@ begin
   CheckBoxAIBesideContext := TCheckBox.Create(Self);
   CheckBoxAIBesideContext.Parent := PanelAIHeader;
   CheckBoxAIBesideContext.Caption := 'Context beside';
-  CheckBoxAIBesideContext.SetBounds(6, RowH * 3 + 16, RowH * 6, RowH);
+  CheckBoxAIBesideContext.SetBounds(6, RowH * 4 + 20, RowH * 6, RowH);
   CheckBoxAIBesideContext.Hint := 'Shows the context sheet in a column on the right of this window, ' +
     'instead of its tab'#13#10'(the window gets wider). Only in the AI panel''s own window: anchored ' +
     'on the right, it is a tab.';
@@ -22552,7 +22454,7 @@ begin
   CheckBoxAIBesideHistory.Parent := PanelAIHeader;
   CheckBoxAIBesideHistory.Caption := 'History beside';
   CheckBoxAIBesideHistory.SetBounds(CheckBoxAIBesideContext.Left + CheckBoxAIBesideContext.Width + 8,
-    RowH * 3 + 16, RowH * 6, RowH);
+    RowH * 4 + 20, RowH * 6, RowH);
   CheckBoxAIBesideHistory.Hint := 'Shows the History in a column on the right of this window, ' +
     'instead of its tab'#13#10'(the window gets wider). Only in the AI panel''s own window: anchored ' +
     'on the right, it is a tab.';
@@ -22707,10 +22609,11 @@ begin
     // FIX (0.9.3): row 3 is the VO SDH line; the boxes are on row 4. Before,
     // the boxes were drawn over the VO SDH line in the window, and anchored
     // the header was 2 rows high: the VO SDH line was cut off.
+    // FEATURE (0.9.5): one row more, the VO (row 3), above the VO SDH
     if Floating then
-      PanelAIHeader.Height := ButtonAskAI.Height * 4 + 20
+      PanelAIHeader.Height := ButtonAskAI.Height * 5 + 24
     else
-      PanelAIHeader.Height := ButtonAskAI.Height * 3 + 16;
+      PanelAIHeader.Height := ButtonAskAI.Height * 4 + 20;
     CtxW := ConfigObject.AIBesideContextWidth;
     if CtxW < SplitterAIBesideContext.MinSize then
       CtxW := ButtonAskAI.Height * 15;
@@ -22839,6 +22742,8 @@ begin
   // FEATURE (0.9.4): the columns of the AI list as the user left them
   AIChecksSetColumnOrder(ConfigObject.AIChecksColumns);
   AIChecksSetShortenMode(ConfigObject.AIChecksShorten);
+  AIChecksSetPerRequest(ConfigObject.AIChecksPerRequest);
+  AIChecksSetUseTM(ConfigObject.AIChecksTM);
   if ConfigObject.AIPanelWidth >= SplitterAISide.MinSize then
     PanelAISide.Width := ConfigObject.AIPanelWidth;
   if (ConfigObject.AIPanelTab >= 0) and (ConfigObject.AIPanelTab < PageControlAI.PageCount) then
@@ -23268,7 +23173,7 @@ begin
     begin
       if (Trim(ConfigObject.ClaudeAPIKey) = '') and (Trim(ConfigObject.ChatGPTAPIKey) = '') and
         (Trim(ConfigObject.GeminiAPIKey) = '') then
-        Add('API keys: none', 'API keys: enabled, but no key is set (Preferences > Dictionary).')
+        Add('API keys: none', 'API keys: enabled, but no key is set (Preferences > AI).')
       else
         Add('API key', 'API keys: enabled.');
     end;
@@ -23290,6 +23195,8 @@ begin
   end;
   StatusBarPanelAI.Caption := ' AI: ' + T;
   StatusBarPanelAI.Hint := Copy(H, 3, MaxInt);
+  // FEATURE (0.9.5): the AI starts or ends: "Make the VO" follows
+  UpdateAIVOState;
 end;
 
 procedure TMainForm.StatusBarPanelAIClick(Sender : TObject);
@@ -23464,6 +23371,406 @@ begin
     Result := WideChangeFileExt(CurrentProject.Filename, '.context.txt');
 end;
 
+// -----------------------------------------------------------------------------
+// FEATURE (0.9.5): Alt + mouse wheel: the size of the texts (the list of the
+// subtitles, or the boxes of the text and the VO under it, where the mouse
+// is). Shift + mouse wheel on the band above the list (buttons, times...):
+// its size. Nothing else changes: Ctrl + wheel and Shift + wheel elsewhere
+// (the waveform, the list) do what they did. Seen before the controls get
+// the wheel (the list would scroll).
+
+// FIX (0.9.5): the vertical zoom changed with the mouse wheel is saved with
+// the project (VSS 2: only by the Vertical scaling window), and that window
+// follows it
+procedure TMainForm.WAVDisplayerVerticalScalingWheel(Sender : TObject);
+begin
+  if CurrentProject.Filename <> '' then
+    CurrentProject.IsDirty := True;
+  if Assigned(VerticalScalingForm) then
+    VerticalScalingForm.UpdateFromDisplayer;
+  ShowStatusBarMessage(Format('Vertical scaling: %d %%', [WAVDisplayer.VerticalScaling]));
+end;
+
+procedure TMainForm.InstallZoomWheel;
+begin
+  FBandZoom := 100;
+  FZoomOldAppMessage := Application.OnMessage;
+  Application.OnMessage := ZoomAppMessage;
+end;
+
+procedure TMainForm.ZoomAppMessage(var Msg : TMsg; var Handled : Boolean);
+var P : TPoint;
+    C : TWinControl;
+    Alt, Shift, Ctrl, OverBand : Boolean;
+    Steps : Integer;
+begin
+  if (Msg.message = WM_MOUSEWHEEL) and Visible and Assigned(CurrentProject) then
+  begin
+    Alt := GetKeyState(VK_MENU) < 0;
+    Shift := GetKeyState(VK_SHIFT) < 0;
+    Ctrl := GetKeyState(VK_CONTROL) < 0;
+    if (Alt xor Shift) and not Ctrl then
+    begin
+      P := Point(SmallInt(LoWord(Msg.lParam)), SmallInt(HiWord(Msg.lParam)));
+      C := FindVCLWindow(P);
+      OverBand := False;
+      if Shift and Assigned(C) then
+        OverBand := (C = PanelPlaybackControl) or PanelPlaybackControl.ContainsControl(C);
+      if Assigned(C) and ((Alt and ((C = vtvSubsList) or (C = MemoSubtitleText) or (C = MemoSubtitleVO) or
+        (C = MemoLinesCounter))) or OverBand) then
+      begin
+        Handled := True;
+        // a mouse with a finer wheel: one step every 120
+        Inc(FZoomWheelAcc, SmallInt(HiWord(Msg.wParam)));
+        Steps := FZoomWheelAcc div WHEEL_DELTA;
+        FZoomWheelAcc := FZoomWheelAcc mod WHEEL_DELTA;
+        if Alt then
+        begin
+          // the Alt key let go after this: not the menu
+          FZoomAltUsed := True;
+          if Steps <> 0 then
+            ZoomTexts(Steps, C = vtvSubsList);
+        end
+        else if Steps <> 0 then
+        begin
+          SetBandZoom(FBandZoom + 10 * Steps);
+          ShowStatusBarMessage(Format('Band above the list: %d %% (Shift + mouse wheel on it)', [FBandZoom]));
+        end;
+        Exit;
+      end;
+    end;
+  end
+  else if FZoomAltUsed and ((Msg.message = WM_SYSKEYUP) or (Msg.message = WM_KEYUP)) and
+    (Msg.wParam = VK_MENU) then
+  begin
+    // Alt + wheel: Alt let go must not open the menu
+    FZoomAltUsed := False;
+    Handled := True;
+    Exit;
+  end
+  else if (Msg.message = WM_SYSKEYDOWN) and (Msg.wParam = VK_MENU) then
+    FZoomAltUsed := False;
+  if Assigned(FZoomOldAppMessage) then
+    FZoomOldAppMessage(Msg, Handled);
+end;
+
+procedure TMainForm.ZoomTexts(Steps : Integer; List : Boolean);
+var F : TFont;
+    NewSize : Integer;
+begin
+  F := TFont.Create;
+  try
+    if List then
+      String2Font(ConfigObject.SubListFont, F)
+    else
+      String2Font(ConfigObject.SubTextFont, F);
+    NewSize := EnsureRange(F.Size + Steps, 6, 40);
+    if NewSize = F.Size then
+      Exit;
+    F.Size := NewSize;
+    if List then
+      ConfigObject.SubListFont := Font2String(F)
+    else
+      ConfigObject.SubTextFont := Font2String(F);
+  finally
+    F.Free;
+  end;
+  ApplyFontSettings;
+  if List then
+    ShowStatusBarMessage(Format('List of the subtitles: text size %d (Alt + mouse wheel; also in ' +
+      'Preferences > Fonts)', [NewSize]))
+  else
+    ShowStatusBarMessage(Format('Text boxes: text size %d (Alt + mouse wheel; also in Preferences > Fonts)',
+      [NewSize]));
+end;
+
+type
+  TZoomControl = class(TControl);
+
+// The size and the font of each control of the band at 100 % (the ones
+// added since are taken as they are).
+procedure TMainForm.BandZoomCollect(C : TWinControl);
+var i : Integer;
+    X : TControl;
+begin
+  for i := 0 to C.ControlCount - 1 do
+  begin
+    X := C.Controls[i];
+    if not FBandOrig.ContainsKey(X) then
+    begin
+      FBandOrig.Add(X, X.BoundsRect);
+      FBandOrigFont.Add(X, TZoomControl(X).Font.Height);
+    end;
+    if X is TWinControl then
+      BandZoomCollect(TWinControl(X));
+  end;
+end;
+
+procedure TMainForm.SetBandZoom(Percent : Integer);
+var Pair : TPair<TControl, TRect>;
+    X : TControl;
+    R : TRect;
+    Src : TComponent;
+    i : Integer;
+begin
+  // under 80 %, the texts of the band are too small to read
+  Percent := EnsureRange(Percent, 80, 200);
+  if not Assigned(FBandOrig) then
+  begin
+    FBandZoom := 100;
+    FBandOrig := TDictionary<TControl, TRect>.Create;
+    FBandOrigFont := TDictionary<TControl, Integer>.Create;
+    FBandOrigHeight := PanelPlaybackControl.Height;
+  end;
+  BandZoomCollect(PanelPlaybackControl);
+  // the icons: a copy of the list, at the new size (the list itself is used
+  // elsewhere too)
+  Src := FindComponent('VirtualImageList1');
+  if (Src is TVirtualImageList) and not Assigned(FBandImages) then
+  begin
+    FBandImages := TVirtualImageList.Create(Self);
+    FBandImages.ImageCollection := TVirtualImageList(Src).ImageCollection;
+    FBandImages.AutoFill := True;
+    for X in FBandOrig.Keys do
+      if (X is TSpeedButton) and (TSpeedButton(X).Images = Src) then
+        TSpeedButton(X).Images := FBandImages;
+  end;
+  PanelPlaybackControl.DisableAlign;
+  try
+    PanelPlaybackControl.Height := MulDiv(FBandOrigHeight, Percent, 100);
+    for Pair in FBandOrig do
+    begin
+      X := Pair.Key;
+      R := Pair.Value;
+      // a tab or an aligned control is placed by its parent
+      if (X.Align = alNone) and not (X is TTabSheet) then
+        X.SetBounds(MulDiv(R.Left, Percent, 100), MulDiv(R.Top, Percent, 100),
+          MulDiv(R.Right - R.Left, Percent, 100), MulDiv(R.Bottom - R.Top, Percent, 100));
+      if FBandOrigFont.ContainsKey(X) then
+        TZoomControl(X).Font.Height := MulDiv(FBandOrigFont[X], Percent, 100);
+    end;
+  finally
+    PanelPlaybackControl.EnableAlign;
+  end;
+  if Assigned(FBandImages) and (Src is TVirtualImageList) then
+  begin
+    FBandImages.SetSize(MulDiv(TVirtualImageList(Src).Width, Percent, 100),
+      MulDiv(TVirtualImageList(Src).Height, Percent, 100));
+    for i := 0 to PanelPlaybackControl.ControlCount - 1 do
+      PanelPlaybackControl.Controls[i].Invalidate;
+  end;
+  FBandZoom := Percent;
+  ConfigObject.BandZoom := Percent;
+end;
+
+// -----------------------------------------------------------------------------
+// FEATURE (0.9.5): the columns of the list sized to their content (as "Size
+// all columns to fit" in the Windows file explorer). With not enough room
+// for all of them, as the grids of the other programs do: never a scroll bar
+// (it would make the list hard to use); the short columns (#, times, RS...)
+// keep the width of their content, the long texts (Text, VO/Other,
+// Override) share the rest in proportion to their content, cut with "..."
+// (at least their smallest width); with more room than needed, the texts get
+// the rest. A double-click or "Size column to fit" sizes one column, also
+// without a scroll bar (it gets at most the room the others leave).
+
+function TMainForm.SubsColumnFitWidth(Column : TColumnIndex) : Integer;
+var Col : TVirtualTreeColumn;
+begin
+  Col := vtvSubsList.Header.Columns[Column];
+  Result := vtvSubsList.GetMaxColumnWidth(Column, False) + 8;
+  vtvSubsList.Canvas.Font.Assign(vtvSubsList.Header.Font);
+  Result := Max(Result, vtvSubsList.Canvas.TextWidth(Col.Text) + 2 * vtvSubsList.Header.Columns[Column].Margin + 12);
+  vtvSubsList.Canvas.Font.Assign(vtvSubsList.Font);
+  Result := Max(Result, Col.MinWidth);
+end;
+
+procedure TMainForm.SizeSubsColumnsToFit(OnlyColumn : TColumnIndex);
+var Cols : TVirtualTreeColumns;
+    i, Avail, Total, FixedSum, FlexSum, Rest, Others, Last, ContSum : Integer;
+    W, Cont : array of Integer;
+    Flex : array of Boolean;
+    function IsText(const S : string) : Boolean;
+    begin
+      Result := SameText(S, 'Text') or SameText(S, 'VO/Other') or SameText(S, 'Override');
+    end;
+begin
+  Cols := vtvSubsList.Header.Columns;
+  if Cols.Count = 0 then
+    Exit;
+  Avail := vtvSubsList.ClientWidth;
+  if Avail <= 0 then
+    Exit;
+  SetLength(W, Cols.Count);
+  SetLength(Cont, Cols.Count);
+  SetLength(Flex, Cols.Count);
+  vtvSubsList.BeginUpdate;
+  try
+    if OnlyColumn >= 0 then
+    begin
+      // one column: its content, at most the room the others leave
+      Others := 0;
+      for i := 0 to Cols.Count - 1 do
+        if (i <> OnlyColumn) and (coVisible in Cols[i].Options) then
+          Inc(Others, Cols[i].Width);
+      Cols[OnlyColumn].Width := Max(Cols[OnlyColumn].MinWidth,
+        Min(SubsColumnFitWidth(OnlyColumn), Avail - Others));
+    end
+    else
+    begin
+      FixedSum := 0;
+      FlexSum := 0;
+      ContSum := 0;
+      Last := -1;
+      for i := 0 to Cols.Count - 1 do
+      begin
+        if not (coVisible in Cols[i].Options) then
+          Continue;
+        W[i] := SubsColumnFitWidth(i);
+        Flex[i] := IsText(Cols[i].Text);
+        if Flex[i] then
+        begin
+          Inc(FlexSum, W[i]);
+          Cont[i] := Max(1, vtvSubsList.GetMaxColumnWidth(i, False));
+          Inc(ContSum, Cont[i]);
+          // the longest one takes the pixels left by the rounding
+          if (Last < 0) or (Cont[i] > Cont[Last]) then
+            Last := i;
+        end
+        else
+          Inc(FixedSum, W[i]);
+      end;
+      Total := FixedSum + FlexSum;
+      if Last >= 0 then
+      begin
+        Rest := Avail - FixedSum;
+        // more room than their content: the rest in proportion to their
+        // content (an empty column gets nearly nothing); less: each one cut in
+        // proportion
+        Others := 0;
+        for i := 0 to Cols.Count - 1 do
+          if (coVisible in Cols[i].Options) and Flex[i] and (i <> Last) then
+          begin
+            if Rest >= FlexSum then
+              Inc(W[i], MulDiv(Rest - FlexSum, Cont[i], ContSum))
+            else
+              W[i] := Max(Cols[i].MinWidth, MulDiv(W[i], Rest, Max(FlexSum, 1)));
+            Inc(Others, W[i]);
+          end;
+        // the last one takes exactly what is left (no pixel too many)
+        W[Last] := Max(Cols[Last].MinWidth, Rest - Others);
+        Total := FixedSum + Others + W[Last];
+      end;
+      // still too wide (a very narrow window): the short ones down to their
+      // smallest width, in proportion
+      if Total > Avail then
+      begin
+        Rest := Total - Avail;
+        Others := 0;
+        for i := 0 to Cols.Count - 1 do
+          if (coVisible in Cols[i].Options) and not Flex[i] then
+            Inc(Others, W[i] - Cols[i].MinWidth);
+        if Others > 0 then
+          for i := 0 to Cols.Count - 1 do
+            if (coVisible in Cols[i].Options) and not Flex[i] then
+              Dec(W[i], Min(W[i] - Cols[i].MinWidth, MulDiv(W[i] - Cols[i].MinWidth, Rest, Others) + 1));
+      end;
+      for i := 0 to Cols.Count - 1 do
+        if coVisible in Cols[i].Options then
+          Cols[i].Width := W[i];
+    end;
+  finally
+    vtvSubsList.EndUpdate;
+  end;
+  UpdateColumnsVideoWidth;
+end;
+
+procedure TMainForm.SubListHeaderPopupMenuPopup(Sender : TObject);
+var P : TPoint;
+begin
+  P := vtvSubsList.ScreenToClient(SubListHeaderPopupMenu.PopupPoint);
+  FHeaderPopupColumn := vtvSubsList.Header.Columns.ColumnFromPosition(Point(P.X, 0));
+  if not Assigned(FSizeColumnItem) then
+  begin
+    FSizeColumnsSep := TTntMenuItem.Create(Self);
+    FSizeColumnsSep.Caption := '-';
+    FSizeColumnItem := TTntMenuItem.Create(Self);
+    FSizeColumnItem.Caption := 'Size column to fit';
+    FSizeColumnItem.OnClick := pmiSizeColumnToFitClick;
+    FSizeAllColumnsItem := TTntMenuItem.Create(Self);
+    FSizeAllColumnsItem.Caption := 'Size all columns to fit';
+    FSizeAllColumnsItem.OnClick := pmiSizeAllColumnsToFitClick;
+  end;
+  // first in the menu (the columns to show come after)
+  if FSizeColumnItem.Parent = nil then
+  begin
+    SubListHeaderPopupMenu.Items.Insert(0, FSizeColumnsSep);
+    SubListHeaderPopupMenu.Items.Insert(0, FSizeAllColumnsItem);
+    SubListHeaderPopupMenu.Items.Insert(0, FSizeColumnItem);
+  end;
+  FSizeColumnItem.Enabled := FHeaderPopupColumn >= 0;
+  if FHeaderPopupColumn >= 0 then
+    FSizeColumnItem.Caption := 'Size column to fit (' + vtvSubsList.Header.Columns[FHeaderPopupColumn].Text + ')'
+  else
+    FSizeColumnItem.Caption := 'Size column to fit';
+end;
+
+procedure TMainForm.pmiSizeColumnToFitClick(Sender : TObject);
+begin
+  if FHeaderPopupColumn >= 0 then
+    SizeSubsColumnsToFit(FHeaderPopupColumn);
+end;
+
+procedure TMainForm.pmiSizeAllColumnsToFitClick(Sender : TObject);
+begin
+  SizeSubsColumnsToFit(-1);
+end;
+
+// The double-click on the line between two titles: VSS sizes it (no scroll bar)
+procedure TMainForm.vtvSubsListColumnWidthDblClickResize(Sender: TVTHeader; Column: TColumnIndex;
+  Shift: TShiftState; P: TPoint; var Allowed: Boolean);
+begin
+  Allowed := False;
+  if Column >= 0 then
+    SizeSubsColumnsToFit(Column);
+end;
+
+procedure TMainForm.vtvSubsListHeaderDblClick(Sender: TVTHeader; HitInfo: TVTHeaderHitInfo);
+var Column : TColumnIndex;
+begin
+  // the columns of the list take no click (coAllowClick off): the column
+  // from the place
+  Column := HitInfo.Column;
+  if Column < 0 then
+    Column := vtvSubsList.Header.Columns.ColumnFromPosition(Point(HitInfo.X, Max(HitInfo.Y, 0)));
+  if Column >= 0 then
+    SizeSubsColumnsToFit(Column);
+end;
+
+// FEATURE (0.9.5): the History of the project, next to it
+function TMainForm.AIHistoryFile : WideString;
+begin
+  Result := '';
+  if Assigned(CurrentProject) and (CurrentProject.Filename <> '') then
+    Result := WideChangeFileExt(CurrentProject.Filename, '.aihistory.json');
+end;
+
+procedure TMainForm.AIHistorySave;
+var F : WideString;
+begin
+  F := AIHistoryFile;
+  if F = '' then
+    Exit;
+  // never over a file not read yet (a project named again, made again...)
+  if not WideSameText(FAIHistoryFor, CurrentProject.Filename) then
+  begin
+    if WideFileExists(F) then
+      Exit;
+    FAIHistoryFor := CurrentProject.Filename;
+  end;
+  AIHistorySaveFile(F, CurrentProject.Filename);
+end;
+
 function TMainForm.AIReadContext : WideString;
 var F : WideString;
 begin
@@ -23605,7 +23912,7 @@ begin
             Model := AI_API_DEFAULT_MODEL[ProviderIndex];
           if Trim(APIKey) = '' then
           begin
-            OnDone(False, 'No API key is set for ' + ProviderName + ': Preferences > Dictionary. ' +
+            OnDone(False, 'No API key is set for ' + ProviderName + ': Preferences > AI. ' +
               'An API key is paid separately, per use; with your Claude or ChatGPT subscription, ' +
               'choose "your subscription" in the list instead.');
             Exit;
@@ -23673,7 +23980,7 @@ begin
       if (not OK) and (ProviderIndex <= 2) and ((Pos(' 401', Err) > 0) or (Pos(' 403', Err) > 0) or
         (Pos('api key', LowerCase(Err)) > 0) or (Pos('api_key', LowerCase(Err)) > 0)) then
         Err := Err + #13#10#13#10 + 'Check the API key of ' + ProviderName + ' (Preferences > ' +
-          'Dictionary), and that its account has credit: an API key is paid separately, per use.'
+          'AI), and that its account has credit: an API key is paid separately, per use.'
       else if (not OK) and ((ProviderIndex = 3) or (ProviderIndex = 5)) and ((Pos('authenticat', LowerCase(Err)) > 0) or
         (Pos('login', LowerCase(Err)) > 0) or (Pos('oauth', LowerCase(Err)) > 0) or
         (Pos('sign in', LowerCase(Err)) > 0) or (Pos('not logged', LowerCase(Err)) > 0)) then
@@ -24228,13 +24535,15 @@ begin
   end
   else if AISdhValid then
   begin
-    LabelAISdhState.Caption := #$2714 + ' VO SDH: ' + WideExtractFileName(F) + ' (adds tokens)';
+    // FIX (0.9.5): "(adds tokens)" took the place of the file name; it is
+    // said in the tooltip
+    LabelAISdhState.Caption := #$2714 + ' VO SDH: ' + WideExtractFileName(F);
     if Dark then
       LabelAISdhState.Font.Color := $0060D060
     else
       LabelAISdhState.Font.Color := $00208020;
     LabelAISdhState.Hint := F + #13#10 + FAISdhReport + #13#10 + 'Sent to the AI with each request (around ' +
-      'the subtitles asked, or all of it with the whole episode as context): it tells who speaks, and adds tokens.';
+      'the subtitles asked, or all of it with "AI reads the whole episode each time"): it tells who speaks, and adds tokens.';
   end
   else
   begin
@@ -24248,7 +24557,112 @@ begin
   if FAISdhExtracting then
     LabelAISdhState.Caption := 'Looking for the VO SDH in the video...';
   ButtonAISdhLoad.Enabled := HasProject and not FAISdhExtracting;
+  UpdateAIVOState;
   ButtonAISdhExtract.Enabled := HasProject and not FAISdhExtracting and (CurrentProject.VideoSource <> '');
+end;
+
+// FEATURE (0.9.5): the VO line of the AI panel's header. Green: the VO
+// is loaded; orange: none, with "Make the VO" (from the VO SDH) when it can
+// run (AIMakeVOBlock says why not).
+function TMainForm.AIProjectHasVO : Boolean;
+begin
+  Result := Assigned(CurrentProject) and (CurrentProject.SubtitlesVO <> '') and
+    WideFileExists(CurrentProject.SubtitlesVO) and (WAVDisplayer.RangeListVO.Count > 0);
+end;
+
+function TMainForm.AIMakeVOBlock : WideString;
+var F : WideString;
+begin
+  Result := '';
+  if (not Assigned(CurrentProject)) or (CurrentProject.Filename = '') then
+    Exit('Open a project first.');
+  if AIProjectHasVO then
+    Exit('The project has a VO.');
+  F := AISdhVOFile;
+  if F = '' then
+    Exit('No VO SDH to make it from: load the VO in File > Project Properties, or a VO SDH ' +
+      '("Load...", "From the video" on the line below).');
+  if not SameText(WideExtractFileExt(F), '.srt') then
+    Exit('The VO SDH is not an SRT file (' + WideExtractFileName(F) + '): the VO can only be made ' +
+      'from an SRT file.');
+  if not WideFileExists(F) then
+    Exit('The VO SDH file was not found:' + #13#10 + F);
+  if FMakingVO then
+    Exit('The VO is being made.');
+  if FAISdhExtracting then
+    Exit('Wait: VSS is looking for the VO SDH in the video.');
+  if (Assigned(FAIChecks) and FAIChecks.Running) or FAIBusy or FAIContextRunning then
+    Exit('Wait until the AI has finished (or "Stop now"): the VO goes with its requests.');
+end;
+
+procedure TMainForm.UpdateAIVOState;
+var Back : TColor;
+    Dark, HasProject, HasVO : Boolean;
+    Why : WideString;
+begin
+  if not (Assigned(LabelAIVOState) and Assigned(ButtonAIMakeVO)) then
+    Exit;
+  Back := ColorToRGB(StyleServices.GetSystemColor(clBtnFace));
+  Dark := (GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114) div 1000 < 128;
+  HasProject := Assigned(CurrentProject) and (CurrentProject.Filename <> '');
+  HasVO := AIProjectHasVO;
+  Why := AIMakeVOBlock;
+  if not HasProject then
+  begin
+    LabelAIVOState.Caption := 'No VO';
+    LabelAIVOState.Font.Color := StyleServices.GetSystemColor(clGrayText);
+    LabelAIVOState.Hint := 'Open a project: its VO is shown here.';
+  end
+  else if HasVO then
+  begin
+    LabelAIVOState.Caption := #$2714 + ' VO: ' + WideExtractFileName(CurrentProject.SubtitlesVO);
+    if Dark then
+      LabelAIVOState.Font.Color := $0060D060
+    else
+      LabelAIVOState.Font.Color := $00208020;
+    LabelAIVOState.Hint := CurrentProject.SubtitlesVO + #13#10 + Format('%d subtitles. ',
+      [WAVDisplayer.RangeListVO.Count]) + 'The original the AI translates and checks the meaning against.';
+  end
+  else
+  begin
+    if (CurrentProject.SubtitlesVO <> '') and not WideFileExists(CurrentProject.SubtitlesVO) then
+      LabelAIVOState.Caption := #$26A0 + ' VO not found: ' + WideExtractFileName(CurrentProject.SubtitlesVO)
+    else
+      LabelAIVOState.Caption := #$26A0 + ' No VO';
+    if Dark then
+      LabelAIVOState.Font.Color := $0040A0FF
+    else
+      LabelAIVOState.Font.Color := $000060D0;
+    LabelAIVOState.Hint := 'Without the VO, the AI cannot translate it, check the meaning or the wordplay.' +
+      #13#10'Give it in File > Project Properties ("Reference VO"), or make it from the VO SDH: "Make the VO".';
+    if Why <> '' then
+      LabelAIVOState.Hint := LabelAIVOState.Hint + #13#10#13#10 + '"Make the VO" is not possible now: ' + Why;
+  end;
+  ButtonAIMakeVO.Visible := HasProject and not HasVO;
+  ButtonAIMakeVO.Enabled := Why = '';
+end;
+
+procedure TMainForm.ButtonAIMakeVOClick(Sender : TObject);
+var Why : WideString;
+begin
+  Why := AIMakeVOBlock;
+  if Why <> '' then
+  begin
+    UpdateAIVOState;
+    if AIConfirmAuto = 0 then
+      MessageBoxW(Handle, PWideChar(Why), PWideChar(WideString('Make the VO')), MB_OK or MB_ICONINFORMATION);
+    Exit;
+  end;
+  // one at a time: the AI panel's own window stays usable while the
+  // questions are open
+  FMakingVO := True;
+  UpdateAIVOState;
+  try
+    ActionCleanSdhVOClick(ButtonAIMakeVO);
+  finally
+    FMakingVO := False;
+    UpdateAIVOState;
+  end;
 end;
 
 procedure TMainForm.SetAISdhFile(const F : WideString);
@@ -24339,11 +24753,26 @@ begin
   ForceDirectories(OutDir);
   TThread.CreateAnonymousThread(
     procedure
-    var Code, i, k : Integer;
-        Listing, Err, Out2, Err2, Maps, Line, Codec : string;
-        Lines : TStringList;
+    var Listing : string;
         Tracks : TArray<string>;
     begin
+      SdhListAndExtract(FF, Video, OutDir, Listing, Tracks);
+      TThread.Queue(nil,
+        procedure
+        begin
+          AISdhExtractDone(Proj, Listing, Tracks, OutDir);
+        end);
+    end).Start;
+end;
+
+// FEATURE (0.9.5): lists the subtitle tracks of the video and extracts the
+// text ones to OutDir (track<k>.srt). Runs in a thread: no VCL here.
+procedure TMainForm.SdhListAndExtract(const FF, Video, OutDir : string; out Listing : string;
+  out Tracks : TArray<string>);
+var Code, i, k : Integer;
+    Err, Out2, Err2, Maps, Line, Codec : string;
+    Lines : TStringList;
+begin
       Listing := '';
       SetLength(Tracks, 0);
       try
@@ -24384,26 +24813,48 @@ begin
         on E : Exception do
           Listing := 'ERROR ' + E.Message;
       end;
-      TThread.Queue(nil,
-        procedure
-        begin
-          AISdhExtractDone(Proj, Listing, Tracks, OutDir);
-        end);
-    end).Start;
 end;
 
 procedure TMainForm.AISdhExtractDone(const ProjectFile, Listing : string; const Tracks : TArray<string>;
   const OutDir : string);
-var i, Best : Integer;
-    BestScore, Score : Double;
-    Rep, Msg, Dest, BestName : WideString;
-    BestFile, Fn, Desc, Name : string;
-    Parts : TArray<string>;
+var Msg, Dest : WideString;
+    Found : Boolean;
 begin
   FAISdhExtracting := False;
   try
     if (not Assigned(CurrentProject)) or not SameText(CurrentProject.Filename, ProjectFile) then
       Exit;
+    Found := SdhPickBest(ProjectFile, Listing, Tracks, OutDir, Dest, Msg);
+    if Found then
+      SetAISdhFile(Dest);
+    FAISdhExtractMsg := Msg;
+    if AIConfirmAuto = 0 then
+      ShowAISdhReport(FAISdhExtractMsg);
+    if Found then
+      OfferVOFromSdh;
+  finally
+    try
+      if TDirectory.Exists(OutDir) then
+        TDirectory.Delete(OutDir, True);
+    except
+    end;
+    UpdateAISdhState;
+  end;
+end;
+
+// FEATURE (0.9.5): checks the extracted tracks (AISdhCheck), copies the best
+// one next to the project (<project>.vo-sdh.srt) and says what was found.
+// Does not change the project.
+function TMainForm.SdhPickBest(const ProjectFile, Listing : string; const Tracks : TArray<string>;
+  const OutDir : string; out Dest, Msg : WideString) : Boolean;
+var i, Best : Integer;
+    BestScore, Score : Double;
+    Rep, BestName : WideString;
+    BestFile, Fn, Desc, Name : string;
+    Parts : TArray<string>;
+begin
+  Result := False;
+  Dest := '';
     Best := -1;
     BestScore := -1;
     Msg := '';
@@ -24456,13 +24907,16 @@ begin
       Dest := WideChangeFileExt(ProjectFile, '.vo-sdh.srt');
       if CopyFileW(PWideChar(WideString(BestFile)), PWideChar(Dest), False) then
       begin
-        SetAISdhFile(Dest);
+        Result := True;
         Msg := 'The VO SDH was found: ' + BestName + '. It is saved next to the project:' + #13#10 + Dest +
           #13#10#13#10 + Msg;
       end
       else
+      begin
         Msg := 'The VO SDH was found (' + BestName + '), but it could not be saved next to the project:' +
           #13#10 + Dest + #13#10#13#10 + Msg;
+        Dest := '';
+      end;
     end
     else if Length(Tracks) > 0 then
       Msg := 'No subtitle track of the video is the VO SDH of this episode.' + #13#10#13#10 + Msg;
@@ -24470,19 +24924,7 @@ begin
     if Pos(WideString(' (not compared with the VO: no VO loaded)'), Msg) > 0 then
       Msg := StringReplace(Msg, ' (not compared with the VO: no VO loaded)', '', [rfReplaceAll]) +
         #13#10'The tracks were not compared with the VO: no VO is loaded.';
-    FAISdhExtractMsg := Trim(Msg);
-    if AIConfirmAuto = 0 then
-      ShowAISdhReport(FAISdhExtractMsg);
-    if Best >= 0 then
-      OfferVOFromSdh;
-  finally
-    try
-      if TDirectory.Exists(OutDir) then
-        TDirectory.Delete(OutDir, True);
-    except
-    end;
-    UpdateAISdhState;
-  end;
+    Msg := Trim(Msg);
 end;
 
 // FEATURE (0.9.2): Context tab, "Show in its folder"
@@ -24638,6 +25080,8 @@ begin
   FAIChecksEntry.Title := Format('Translate the VO, subtitle %d', [Index + 1]);
   if FAIChecks.Instruction <> '' then
     FAIChecksEntry.Title := FAIChecksEntry.Title + ', instruction: ' + FAIChecks.Instruction;
+  if AIChecksUseTM then
+    FAIChecksEntry.Title := FAIChecksEntry.Title + AITMTitle;
   FAIChecksEntry.Outcome := 'running...';
   FAIChecksEntry.Project := CurrentProject.Filename;
   AIHistoryAdd(FAIChecksEntry);
@@ -24647,7 +25091,9 @@ begin
     var P : TArray<string>;
         i : Integer;
         Issue : TAICheckIssue;
-        S, Old : string;
+        S, Old, Note, LineMsg : string;
+        LinePl : TJavaScriptPlugin;
+        TypoPl : TObjectList<TJavaScriptPlugin>;
     begin
       if (not Assigned(FAIChecks)) or (not FAIChecks.Running) then
         Exit;
@@ -24672,9 +25118,21 @@ begin
       begin
         Old := StringReplace(StringReplace(OldText, #13#10, #10, [rfReplaceAll]), #10, #13#10, [rfReplaceAll]);
         P := ParseAIProposals(Answer);
+        LinePl := AILinePlugin;
+        TypoPl := nil;
+        if Assigned(LinePl) then
+          TypoPl := AITypographyPlugins;
+        try
         for i := 0 to High(P) do
         begin
           S := Trim(P[i]);
+          // FEATURE (0.9.5): " ## why": the doubt of the AI about the TM
+          Note := '';
+          if Pos('##', S) > 0 then
+          begin
+            Note := Trim(Copy(S, Pos('##', S) + 2, MaxInt));
+            S := Trim(Copy(S, 1, Pos('##', S) - 1));
+          end;
           S := StringReplace(S, ' | ', #13#10, [rfReplaceAll]);
           S := StringReplace(S, '|', #13#10, [rfReplaceAll]);
           if (S = '') or (S = Old) then
@@ -24683,12 +25141,24 @@ begin
           Issue.SubIndex := Index;
           Issue.Kind := ackTranslate;
           Issue.Problem := Format('Translation %d of the VO', [FAIChecks.Issues.Count + 1]);
+          // the doubt first: the column is narrow
+          if Note <> '' then
+            Issue.Problem := 'TM looks wrong: ' + Note +
+              Format(' (translation %d of the VO)', [FAIChecks.Issues.Count + 1]);
           Issue.Proposal := S;
           Issue.OldText := OldText;
           Issue.Duration := Dur;
           Issue.Checked := FAIChecks.Issues.Count = 0;
           Issue.State := acsProposed;
+          // FEATURE (0.9.5): what the Line check says of the proposal, first
+          LineMsg := AILineProblem(LinePl, TypoPl, Index, Issue.Proposal);
+          if LineMsg <> '' then
+            Issue.Problem := LineMsg + ' ' + Issue.Problem;
           FAIChecks.Issues.Add(Issue);
+        end;
+        finally
+          TypoPl.Free;
+          LinePl.Free;
         end;
         FAIChecks.LastStatus := Format('Done: %d proposals for subtitle %d.', [FAIChecks.Issues.Count, Index + 1]);
       end;
@@ -24863,8 +25333,9 @@ begin
     Exit('Open a project with subtitles first.');
   if Kinds = [] then
     Exit('Tick at least one line.');
-  // FEATURE (0.9.2): tu / vous: always the whole episode, with the whole
-  // episode as context, and only with a correct VO SDH (it says who speaks)
+  // FEATURE (0.9.2): tu / vous: always with the whole episode as context,
+  // and only with a correct VO SDH (it says who speaks); FIX (0.9.5): on the
+  // selection or the whole episode, as chosen (before, the whole episode)
   if ackAddress in Kinds then
   begin
     if not AISdhValid then
@@ -24875,7 +25346,6 @@ begin
         Result := Result + #13#10#13#10 + FAISdhReport;
       Exit;
     end;
-    OnlySelected := False;
   end;
   FAIChecks.Queue.Clear;
   if OnlySelected then
@@ -24887,7 +25357,7 @@ begin
       Node := vtvSubsList.GetNextSelected(Node);
     end;
     if FAIChecks.Queue.Count = 0 then
-      Exit('Select subtitles in the list first, or choose "The whole episode".');
+      Exit('Select subtitles in the list first, or choose "Check the whole episode".');
     FAIChecks.Queue.Sort;
   end
   else
@@ -24895,6 +25365,10 @@ begin
       FAIChecks.Queue.Add(i);
   if (ackTranslate in Kinds) and (FAIChecks.Queue.Count <> 1) then
     Exit('"Translate the VO" works on one subtitle at a time: select only one.');
+  // FEATURE (0.9.5): the TM of which series
+  if AIChecksUseTM and (Trim(cbTMSeries.Text) = '') then
+    Exit('Choose the series of the Translation Memory first, in the list next to "AI gets the TM of" ' +
+      '(or at the top right, next to TM), or untick it.');
   // FEATURE (0.9.2): no context sheet yet: advised first, once per project
   // and per session
   if (AIReadContext = '') and (AIConfirmAuto = 0) then
@@ -24922,7 +25396,7 @@ begin
     Exit(StartAITranslate(FAIChecks.Queue[0]));
   // FEATURE (0.9.2): the whole episode with each request: said before
   if ((ackAddress in Kinds) or AIChecksWholeEpisode) and (AIConfirmAuto = 0) then
-    if AIAskButtons('Whole episode as context', 'This request sends the whole episode to the AI with each ' +
+    if AIAskButtons('AI reads the whole episode each time', 'This request sends the whole episode to the AI with each ' +
       'of its requests: it uses a lot of tokens.' + #13#10#13#10 + 'With a subscription (Claude, ChatGPT), it ' +
       'can take a good part of your quota, depending on your plan. With an API key, every token is paid: ' +
       'mind the cost.' + #13#10#13#10 + 'Go on?', ['Go on', 'Cancel']) <> 0 then
@@ -24968,6 +25442,8 @@ begin
     FAIChecksEntry.Title := FAIChecksEntry.Title + ', whole episode as context';
   if FAIChecks.PerRequest <> AI_CHECKS_BATCH then
     FAIChecksEntry.Title := FAIChecksEntry.Title + Format(', %d per request', [FAIChecks.PerRequest]);
+  if AIChecksUseTM then
+    FAIChecksEntry.Title := FAIChecksEntry.Title + AITMTitle;
   FAIChecksEntry.Outcome := 'running...';
   FAIChecksEntry.Project := CurrentProject.Filename;
   AIHistoryAdd(FAIChecksEntry);
@@ -25329,6 +25805,12 @@ begin
     Lines.Add('- n: the number of the subtitle (#). check: one of the checks asked. problem: what is wrong, ' +
       'in one short sentence in English. proposal: the whole corrected subtitle, " | " where it goes to its ' +
       'second line, changing only what is wrong and within the norms; "" if you have none.');
+    // FEATURE (0.9.5): a proposal that fixes more than its check (a shorter
+    // wording that also gives back the meaning of the VO) says it
+    Lines.Add('- also: when the proposal also fixes something else than its check (the meaning against the VO, ' +
+      'grammar or spelling, a name, the form of address...), what and why, in a few words in English ' +
+      '("the meaning: the VO asks if the pun is intended"); otherwise leave it out. Only what the proposal ' +
+      'itself changes.');
     Lines.Add('- Only real errors, at most one issue per subtitle and check, only for the subtitles to check. ' +
       'Nothing wrong: {"issues":[]}');
     Result := Lines.Text;
@@ -25394,8 +25876,10 @@ begin
     procedure(OK : Boolean; Answer : WideString)
     var Found : TList<TAICheckIssue>;
         Issue : TAICheckIssue;
-        Err, Old : string;
+        Err, Old, LineMsg : string;
         i, k, MaxC : Integer;
+        LinePl : TJavaScriptPlugin;
+        TypoPl : TObjectList<TJavaScriptPlugin>;
     begin
       if (not Assigned(FAIChecks)) or (not FAIChecks.Running) then
         Exit;
@@ -25426,6 +25910,8 @@ begin
       if FAIQuotaUsed <> '' then
         FAIChecks.QuotaEnd := FAIQuotaUsed;
       Found := TList<TAICheckIssue>.Create;
+      LinePl := nil;
+      TypoPl := nil;
       try
         if not ParseAIChecksAnswer(Answer, FAIChecks.BatchIndexes[0] + 1,
           FAIChecks.BatchIndexes[FAIChecks.BatchIndexes.Count - 1] + 1, FAIChecks.Kinds, Found, Err) then
@@ -25438,6 +25924,9 @@ begin
           AIChecksArchive;
           Exit;
         end;
+        LinePl := AILinePlugin;
+        if Assigned(LinePl) then
+          TypoPl := AITypographyPlugins;
         for i := 0 to Found.Count - 1 do
         begin
           Issue := Found[i];
@@ -25464,10 +25953,19 @@ begin
               MaxC := 0;
             AIChecksNameTooFast(Issue, MaxC);
           end;
+          // FEATURE (0.9.5): what the proposal fixes too, first in Problem
+          if (Issue.Also <> '') and (Issue.Proposal <> '') then
+            Issue.Problem := AIChecksAlsoText(Issue.Also) + ' ' + Issue.Problem;
+          // FEATURE (0.9.5): what the Line check says of the proposal, first
+          LineMsg := AILineProblem(LinePl, TypoPl, Issue.SubIndex, Issue.Proposal);
+          if LineMsg <> '' then
+            Issue.Problem := LineMsg + ' ' + Issue.Problem;
           FAIChecks.Issues.Add(Issue);
         end;
       finally
         Found.Free;
+        TypoPl.Free;
+        LinePl.Free;
       end;
       AIChecksSetIssues(FAIChecks.Issues);
       AIChecksNextBatch;
@@ -25562,6 +26060,23 @@ begin
   Result := Limit - 0.05;
 end;
 
+// FEATURE (0.9.5): "Also fixes the meaning: ... ." from what the AI says
+function TMainForm.AIChecksAlsoText(const Also : string) : string;
+begin
+  Result := Trim(Also);
+  if StartsText('also fixes ', Result) then
+    Delete(Result, 1, 11)
+  else if StartsText('also ', Result) then
+    Delete(Result, 1, 5);
+  if StartsText('fixes ', Result) then
+    Delete(Result, 1, 6);
+  while (Result <> '') and CharInSet(Result[Length(Result)], ['.', ' ']) do
+    Delete(Result, Length(Result), 1);
+  if Result = '' then
+    Exit;
+  Result := 'Also fixes ' + Result + '.';
+end;
+
 procedure TMainForm.AIChecksNameTooFast(Issue : TAICheckIssue; MaxC : Integer);
 var Rs, CpsNow, NewRs : Double;
     Limit, Cps, Mode, Len : Integer;
@@ -25636,6 +26151,198 @@ end;
 // Apply the ticked proposals, as one Undo. A proposal whose subtitle has
 // changed since the check is skipped. Returns a message for the user, ''
 // when there is nothing to say.
+// FEATURE (0.9.5): the Typography check of the preset (typography.js, or the
+// Greek one for Greek), only when it is on and allowed for the language of
+// the project: the AI types plain spaces where the preset wants others (the
+// narrow no-break space before "?" in French...), so the texts it gives are
+// fixed by it as they are applied. nil = none.
+function TMainForm.AITypographyPlugins : TObjectList<TJavaScriptPlugin>;
+const FILES : array[0..1] of string = ('typography.js', 'greek_typo.js');
+var JSPEnum : TJavaScriptPluginEnumerator;
+    JPlugin : TJavaScriptPlugin;
+    Info : TJSPluginInfo;
+    i : Integer;
+begin
+  Result := nil;
+  JSPEnum := TJavaScriptPluginEnumerator.Create(g_PluginPath);
+  try
+    JSPEnum.OnJSPluginError := LogForm.LogMsg;
+    for i := Low(FILES) to High(FILES) do
+    begin
+      if not IsPluginAllowedForProject(g_PluginPath + FILES[i]) then
+        Continue;
+      JPlugin := JSPEnum.GetPluginByFilename(g_PluginPath + FILES[i]);
+      if not Assigned(JPlugin) then
+        Continue;
+      Info := ConfigObject.GetJSPluginInfoByName(JPlugin.Name);
+      if (not Assigned(Info)) or (not Info.Enabled) or (not JPlugin.CanFixError) then
+      begin
+        JPlugin.Free;
+        Continue;
+      end;
+      ApplyPluginParams(JPlugin);
+      if not Assigned(Result) then
+        Result := TObjectList<TJavaScriptPlugin>.Create(True);
+      Result.Add(JPlugin);
+    end;
+  finally
+    JSPEnum.Free;
+  end;
+end;
+
+// FEATURE (0.9.5): the fixes of these checks on one subtitle (its text only:
+// a fix that would move it is undone)
+procedure TMainForm.AIFixTypography(Plugins : TObjectList<TJavaScriptPlugin>; Index : Integer);
+var Range, Prev, Next : TSubtitleRange;
+    Plugin : TJavaScriptPlugin;
+    Start, Stop, Pass : Integer;
+    Before, Text : WideString;
+begin
+  if (not Assigned(Plugins)) or (Index < 0) or (Index >= WAVDisplayer.RangeList.Count) then
+    Exit;
+  Range := TSubtitleRange(WAVDisplayer.RangeList[Index]);
+  if Index > 0 then
+    Prev := TSubtitleRange(WAVDisplayer.RangeList[Index - 1])
+  else
+    Prev := nil;
+  if Index < WAVDisplayer.RangeList.Count - 1 then
+    Next := TSubtitleRange(WAVDisplayer.RangeList[Index + 1])
+  else
+    Next := nil;
+  Start := Range.StartTime;
+  Stop := Range.StopTime;
+  Text := Range.Text;
+  try
+    for Plugin in Plugins do
+      // a fix may fix one error at a time
+      for Pass := 1 to 10 do
+      begin
+        if Plugin.HasError(Range, Prev, Next) = '' then
+          Break;
+        Before := Range.Text;
+        Plugin.FixError(Range, Prev, Next);
+        if Range.Text = Before then
+          Break;
+      end;
+  except
+    on E : Exception do
+    begin
+      LogForm.LogMsg('AI: the typography / Line fix failed on subtitle ' + IntToStr(Index + 1) + ': ' + E.Message);
+      Range.Text := Text;
+    end;
+  end;
+  if (Range.StartTime <> Start) or (Range.StopTime <> Stop) then
+  begin
+    Range.StartTime := Start;
+    Range.StopTime := Stop;
+    Range.Text := Text;
+  end;
+end;
+
+// FEATURE (0.9.5): the Line check of the preset (line.js) on the proposals
+// of the AI: the AI cannot measure the width of a line in pixels (the SW4
+// presets check 454 pixels in Arial 18 bold too), and miscounts characters
+// at times. nil when the check is off or not for this language.
+function TMainForm.AILinePlugin : TJavaScriptPlugin;
+var JSPEnum : TJavaScriptPluginEnumerator;
+    Info : TJSPluginInfo;
+begin
+  Result := nil;
+  if not IsPluginAllowedForProject(g_PluginPath + 'line.js') then
+    Exit;
+  JSPEnum := TJavaScriptPluginEnumerator.Create(g_PluginPath);
+  try
+    JSPEnum.OnJSPluginError := LogForm.LogMsg;
+    Result := JSPEnum.GetPluginByFilename(g_PluginPath + 'line.js');
+    if not Assigned(Result) then
+      Exit;
+    Info := ConfigObject.GetJSPluginInfoByName(Result.Name);
+    if (not Assigned(Info)) or (not Info.Enabled) then
+    begin
+      FreeAndNil(Result);
+      Exit;
+    end;
+    ApplyPluginParams(Result);
+  finally
+    JSPEnum.Free;
+  end;
+end;
+
+// FEATURE (0.9.5): what the Line check says of a proposal, as it will be
+// applied (with the typography of the preset, then the Line fix, which
+// breaks the lines again: see ApplyAIChecks), "Line: too long second line: 48
+// characters." first in the Problem column: what that fix cannot do, the
+// text must be shorter; '' when it says nothing. Run on a copy of the
+// subtitle, as a dry run: the subtitles are never changed.
+function TMainForm.AILineProblem(LinePlugin : TJavaScriptPlugin; Typo : TObjectList<TJavaScriptPlugin>;
+  Index : Integer; const Proposal : string) : string;
+var Dup, Prev, Next : TSubtitleRange;
+    Plugin : TJavaScriptPlugin;
+    Pass : Integer;
+    Before, Msg : WideString;
+begin
+  Result := '';
+  if (not Assigned(LinePlugin)) or (Proposal = '') or (Index < 0) or
+    (Index >= WAVDisplayer.RangeList.Count) or g_JSDryRun then
+    Exit;
+  if Index > 0 then
+    Prev := TSubtitleRange(WAVDisplayer.RangeList[Index - 1])
+  else
+    Prev := nil;
+  if Index < WAVDisplayer.RangeList.Count - 1 then
+    Next := TSubtitleRange(WAVDisplayer.RangeList[Index + 1])
+  else
+    Next := nil;
+  Dup := TSubtitleRange.Create;
+  g_JSDryRunSubs := TList.Create;
+  try
+    Dup.Assign(TSubtitleRange(WAVDisplayer.RangeList[Index]));
+    Dup.Node := TSubtitleRange(WAVDisplayer.RangeList[Index]).Node;
+    Dup.Text := StringReplace(StringReplace(Proposal, #13#10, #10, [rfReplaceAll]), #10, #13#10, [rfReplaceAll]);
+    g_JSDryRunSubs.Add(Dup);
+    g_JSDryRun := True;
+    try
+      if Assigned(Typo) then
+        for Plugin in Typo do
+          for Pass := 1 to 10 do
+          begin
+            if Plugin.HasError(Dup, Prev, Next) = '' then
+              Break;
+            Before := Dup.Text;
+            Plugin.FixError(Dup, Prev, Next);
+            if Dup.Text = Before then
+              Break;
+          end;
+      for Pass := 1 to 10 do
+      begin
+        if LinePlugin.HasError(Dup, Prev, Next) = '' then
+          Break;
+        Before := Dup.Text;
+        LinePlugin.FixError(Dup, Prev, Next);
+        if Dup.Text = Before then
+          Break;
+      end;
+      Msg := LinePlugin.HasError(Dup, Prev, Next);
+      if Msg <> '' then
+        Result := 'Line: ' + Msg + '.';
+    except
+      on E : Exception do
+        LogForm.LogMsg('AI: the Line check failed on a proposal for subtitle ' + IntToStr(Index + 1) +
+          ': ' + E.Message);
+    end;
+  finally
+    g_JSDryRun := False;
+    g_JSDryRunDeleted := False;
+    FreeAndNil(g_JSDryRunSubs);
+    // the JS objects must not keep pointing to the copy
+    if Assigned(Typo) then
+      for Plugin in Typo do
+        Plugin.HasError(TSubtitleRange(WAVDisplayer.RangeList[Index]), Prev, Next);
+    LinePlugin.HasError(TSubtitleRange(WAVDisplayer.RangeList[Index]), Prev, Next);
+    Dup.Free;
+  end;
+end;
+
 function TMainForm.ApplyAIChecks(Issues : TList<TAICheckIssue>) : string;
 var MultiChangeTask : TUndoableMultiChangeTask;
     ChangeSubData : TChangeSubData;
@@ -25644,6 +26351,8 @@ var MultiChangeTask : TUndoableMultiChangeTask;
     Seen, Twice : TList<Integer>;
     Msg, Skipped : string;
     i, Applied, NSkipped : Integer;
+    Typo : TObjectList<TJavaScriptPlugin>;
+    LinePl : TJavaScriptPlugin;
 begin
   Result := '';
   if not Assigned(CurrentProject) then
@@ -25672,6 +26381,17 @@ begin
   NSkipped := 0;
   Skipped := '';
   MultiChangeTask := TUndoableMultiChangeTask.Create;
+  Typo := AITypographyPlugins;
+  // FEATURE (0.9.5): then the fix of the Line check of the preset, as Fix
+  // does: the lines broken again where the AI broke them wrong (it cannot
+  // measure pixels); last, so that it measures the text with its spaces
+  LinePl := AILinePlugin;
+  if Assigned(LinePl) then
+  begin
+    if not Assigned(Typo) then
+      Typo := TObjectList<TJavaScriptPlugin>.Create(True);
+    Typo.Add(LinePl);
+  end;
   g_WebRWSynchro.BeginWrite;
   try
     for i := 0 to Issues.Count - 1 do
@@ -25693,6 +26413,8 @@ begin
       ChangeSubData := TChangeSubData.Create(Issue.SubIndex);
       ChangeSubData.OldText := Range.Text;
       Range.Text := Issue.Proposal;
+      // FEATURE (0.9.5): with the typography of the preset (same Undo)
+      AIFixTypography(Typo, Issue.SubIndex);
       ChangeSubData.NewText := Range.Text;
       MultiChangeTask.AddData(ChangeSubData);
       Issue.State := acsApplied;
@@ -25701,6 +26423,7 @@ begin
     end;
   finally
     g_WebRWSynchro.EndWrite;
+    Typo.Free;
   end;
   if MultiChangeTask.GetCount > 0 then
   begin
@@ -25735,7 +26458,8 @@ begin
   try
     SL.Add(Format('running=%d batches=%d position=%d/%d issues=%d single=%d whole=%d tokens=%s', [Ord(FAIChecks.Running),
       FAIChecks.Batches, FAIChecks.Position, FAIChecks.Queue.Count, FAIChecks.Issues.Count, Ord(FAIChecks.Single),
-      Ord(FAIChecks.WholeEpisode), AIUsageText(FAIChecks.Usage, True)]));
+      Ord(FAIChecks.WholeEpisode), AIUsageText(FAIChecks.Usage, True)]) +
+      ' quota=' + FAIChecks.QuotaStart + ' > ' + FAIChecks.QuotaEnd);
     for i := 0 to FAIChecks.Issues.Count - 1 do
     begin
       Issue := FAIChecks.Issues[i];
@@ -25786,6 +26510,10 @@ var
   SilentDuration, MinDuration : Integer;
   Str : WideString;
 begin
+ // FIX (0.9.5): the silent zones looked for first when they were not yet
+ // (button of the quick / smart panel): before, the key did nothing (Enhanced)
+ if FZoneList.Count = 0 then
+   SpeedButtonUpQuickSilentZoneClick(nil);
  MinDuration :=udDuration.Position;
  CursorPosition := GetCursorPosition;
  for i:=0 to FZoneList.Count-1 do
@@ -25818,6 +26546,10 @@ var
   SilentDuration, MinDuration : Integer;
   Str : WideString;
 begin
+ // FIX (0.9.5): the silent zones looked for first when they were not yet
+ // (button of the quick / smart panel): before, the key did nothing (Enhanced)
+ if FZoneList.Count = 0 then
+   SpeedButtonUpQuickSilentZoneClick(nil);
  MinDuration :=udDuration.Position;
  CursorPosition := GetCursorPosition;
  for i:=FZoneList.Count-1 downto 0 do
@@ -26843,7 +27575,7 @@ var Cursor : PVirtualNode;
 
   function Capitalize(const s: String): String;
   var flag: Boolean;
-      i : Byte;
+      i : Integer;
       t : String;
   begin
     flag := true;
@@ -26858,7 +27590,9 @@ var Cursor : PVirtualNode;
     Result := t
   end; {Capitalize}
 begin
-  extinlowercaseClick(Sender);
+  // FIX (0.9.5): it first ran "lower case" as an action of its own, so one
+  // Undo only took the capitals off and left the text in lower case: the
+  // lower case is now done here, in the same Undo (VSS 2).
   MultiChangeTask := TUndoableMultiChangeTask.Create;
   Cursor := vtvSubsList.GetFirstSelected;
   while (Cursor <> nil) do
@@ -26870,7 +27604,7 @@ begin
     for i:=0 to Length(WordArray)-1 do
     begin
       if (i mod 2) = 0
-      then TaggedText := TaggedText + Capitalize(WordArray[i])
+      then TaggedText := TaggedText + Capitalize(AnsiLowerCase(WordArray[i]))
       else TaggedText := TaggedText + WordArray[i];
     end;
     if (TaggedText <> SubtitleRange.Text) then
@@ -27952,93 +28686,17 @@ end;
 
 //------------------------------------------------------------------------------
 
-procedure TMainForm.ActionSubtitleEdit(RemoveTextForHiExecute, FixCommonErrorsExecute : boolean);
- var
-  SourceFileOperationCancel : TSourceFileOperationCancel;
-  SEPathCommand : String; ConvertedSubFilePath : String;
-  SubtitlesFileFolder, SubtitlesFileName, SubtitlesFileExt : String;
-  FFindFileAttrs : Integer;
-  FSearchRec : TSearchRecW;
-  ProjectType : String;
-begin
-
-  SubtitlesFileFolder := WideExtractFileDir(CurrentProject.SubtitlesFile);
-  SubtitlesFileName := WideChangeFileExt(WideExtractFileName(CurrentProject.SubtitlesFile),'');
-  SubtitlesFileExt := WideExtractFileExt(CurrentProject.SubtitlesFile);
-
-  if Uppercase(SubtitlesFileExt) = '.SRT' then
-  begin
-    ProjectType := 'SubRip';
-  end
-  else if Uppercase(SubtitlesFileExt) = '.SSA' then
-  begin
-    ProjectType := 'SubStationAlpha';
-  end
-  else if Uppercase(SubtitlesFileExt) = '.ASS' then
-  begin
-    ProjectType := 'AdvancedSubStationAlpha';
-  end;
-
-  if (RemoveTextForHiExecute = False) And (FixCommonErrorsExecute = True) then
-  begin
-    SEPathCommand := Format('/convert "%s" %s /fixcommonerrors', [CurrentProject.SubtitlesFile, ProjectType]);
-  end
-  else if (RemoveTextForHiExecute = True) And (FixCommonErrorsExecute = False) then
-  begin
-    SEPathCommand := Format('/convert "%s" %s /removetextforhi', [CurrentProject.SubtitlesFile, ProjectType]);
-  end
-  else if (RemoveTextForHiExecute = True) And (FixCommonErrorsExecute = True) then
-  begin
-    SEPathCommand := Format('/convert "%s" %s /removetextforhi /fixcommonerrors', [CurrentProject.SubtitlesFile, ProjectType]);
-  end;
-
-  SourceFileOperationCancel := TSourceFileOperationCancel.Create(self);
-  SourceFileOperationCancel.SEPath := uppercase(ExtractFileDir(ParamStr(0))+'\SE\SubtitleEdit.exe');
-  SourceFileOperationCancel.SEPathCommand := SEPathCommand;
-  SourceFileOperationCancel.ExecuteSE();
-  SourceFileOperationCancel.Free;
-
-  FFindFileAttrs := faAnyFile;
-  FSearchRec.FindHandle := INVALID_HANDLE_VALUE;
-  if (WideFindFirst(SubtitlesFileFolder + '\' + SubtitlesFileName + '.*' + SubtitlesFileExt, FFindFileAttrs, FSearchRec) <> 0) then
-  begin
-    WideFindClose(FSearchRec);
-  end
-  else
-  begin
-    DeleteFile(CurrentProject.SubtitlesFile);
-    WideRenameFile(SubtitlesFileFolder + '\' + FSearchRec.Name, CurrentProject.SubtitlesFile);
-
-    // ----- Load subtitles
-    ShowStatusBarMessage('Loading subtitles...');
-    LoadSubtitles(CurrentProject.SubtitlesFile,CurrentProject.IsUTF8);
-  end;
-
-end;
-
-procedure TMainForm.ActionFixCommonErrorsExecute(Sender: TObject);
-begin
-  if MessageDlg('Do you want to execute this fix for the current project and reload it?', mtConfirmation,[mbYes,mbNo],0) = mrYes then
-   begin
-    ActionSubtitleEdit(False, True);
-   end;
-end;
-
-procedure TMainForm.ActionRemoveTextForHiExecute(Sender: TObject);
-begin
-  if MessageDlg('Do you want to execute this fix for the current project and reload it?', mtConfirmation,[mbYes,mbNo],0) = mrYes then
-   begin
-    ActionSubtitleEdit(True, False);
-   end;
-end;
-
-procedure TMainForm.MenuItemSEFixClick(Sender: TObject);
-begin
-  if MessageDlg('Do you want to execute these fix for the current project and reload it?', mtConfirmation,[mbYes,mbNo],0) = mrYes then
-   begin
-    ActionSubtitleEdit(True, True);
-   end;
-end;
+// FIX (0.9.5): Fix common errors (Checks menu) is removed. It ran Subtitle
+// Edit on the file (Enhanced), whose rules were not those of the language
+// (in French it took away the space before ? ! :, "...et" became "Et",
+// "vIlle" became "vllle") and which changed times without the preset.
+// Everything it fixed is in the checks of Check errors (Common errors,
+// Case, Typography, the Greek and ITASA checks), shown before Fix all.
+// Remove text for hearing impaired (Subtitle Edit, from Enhanced) and "All
+// fix options above" (Remove + Fix common errors) are removed too: Clean
+// the SDH of the VO (SdhCleanUnit, now in Edit) does it better (tested on
+// 13 official SDH: Subtitle Edit left 1 564 subtitles empty, 71 SDH marks,
+// and changed spoken text).
 
 procedure TMainForm.ActionWrapAroundSCExecute(Sender: TObject);
 var SelStart, SelStop, Idx, SC : Integer;

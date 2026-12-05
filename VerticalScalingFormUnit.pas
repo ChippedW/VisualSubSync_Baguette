@@ -28,9 +28,11 @@ type
   private
     { Private declarations }
     FWAVDisplayer : TWAVDisplayer;
+    FUpdating : Boolean;
   public
     { Public declarations }
     constructor Create(AOwner: TComponent; WAVDisplayer : TWAVDisplayer); reintroduce;
+    procedure UpdateFromDisplayer;
   end;
 
 var
@@ -56,14 +58,34 @@ end;
 
 procedure TVerticalScalingForm.ScalingTrackBarChange(Sender: TObject);
 begin
-  FWAVDisplayer.VerticalScaling := ScalingTrackBar.Position;
   GroupBox1.Caption := Format(' Scaling : %d%% ',[ScalingTrackBar.Position]);
-  MainForm.CurrentProject.IsDirty := True;
+  if FUpdating then
+    Exit;
+  if FWAVDisplayer.VerticalScaling <> ScalingTrackBar.Position then
+  begin
+    FWAVDisplayer.VerticalScaling := ScalingTrackBar.Position;
+    MainForm.CurrentProject.IsDirty := True;
+  end;
+end;
+
+// FIX (0.9.5): the window shows the zoom of the waveform, also after the
+// mouse wheel (it kept its old value) or another project; opening it no
+// longer marks the project as modified (VSS 2 did, the slider moving from
+// its default place)
+procedure TVerticalScalingForm.UpdateFromDisplayer;
+begin
+  FUpdating := True;
+  try
+    ScalingTrackBar.Position := FWAVDisplayer.VerticalScaling;
+    GroupBox1.Caption := Format(' Scaling : %d%% ',[FWAVDisplayer.VerticalScaling]);
+  finally
+    FUpdating := False;
+  end;
 end;
 
 procedure TVerticalScalingForm.FormShow(Sender: TObject);
 begin
-  ScalingTrackBar.Position := FWAVDisplayer.VerticalScaling;
+  UpdateFromDisplayer;
 end;
 
 procedure TVerticalScalingForm.FormKeyDown(Sender: TObject; var Key: Word;

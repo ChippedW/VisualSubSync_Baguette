@@ -33,8 +33,22 @@ VSSPlugin = {
     return "";
   },
 
+  // Fork: a dash on one line of two only. One speaker with a dash too many,
+  // or two speakers with a dash missing: nothing in the text says which, so
+  // it is reported, not fixed (MANUAL badge, Fix all leaves it). On one
+  // line the fix is sure: two speakers are put on two lines, one speaker
+  // loses the dash.
+  CanFixError : function(CurrentSub, PreviousSub, NextSub) {
+    return this.CheckDialog(CurrentSub) == 1;
+  },
+
   FixError : function(CurrentSub, PreviousSub, NextSub) {
     var error = this.CheckDialog(CurrentSub);
+
+    // Fork: see CanFixError
+    if (error != 1) {
+        return;
+    }
 
     switch (error) {
         case 1: // Single-line

@@ -163,6 +163,8 @@ type
     EnableToggleCreation : Boolean;
     // Fork: check the errors again after a fix (File menu, error list menu)
     RecheckAfterFix : Boolean;
+    // FEATURE (0.9.5): the size of the band above the list (Shift + wheel), in %
+    BandZoom : Integer;
     EnableMouseAntiOverlapping : Boolean;
     EnableMouseSnapping : Boolean;
     SpaceKeyModifyTiming : Boolean;
@@ -281,6 +283,11 @@ type
     AIChecksColumns : string;
     // FEATURE (0.9.4): the Shorten choice, see AIChecksShortenMode
     AIChecksShorten : Integer;
+    // FIX (0.9.5): "Subtitles per request" of the AI panel, kept (it went
+    // back to 40 at each start)
+    AIChecksPerRequest : Integer;
+    // FEATURE (0.9.5): "AI gets the TM of the series" of the AI panel, kept
+    AIChecksTM : Boolean;
     // The "AI website" tab (the AI's own site, a general chat that does
     // not see the project): hidden unless asked for.
     AIWebsiteTab : Boolean;
@@ -1343,6 +1350,7 @@ begin
   DisableSubtitleEdition := True;
   EnableToggleCreation := True;
   RecheckAfterFix := False; // off by default: VSS 2's behaviour until the user turns it on
+  BandZoom := 100;
   EnableMouseAntiOverlapping := False;
   EnableMouseSnapping := True;
   SpaceKeyModifyTiming := True;
@@ -1424,6 +1432,8 @@ begin
   AIBesideHistoryWidth := 0;
   AIChecksColumns := '';
   AIChecksShorten := 0;
+  AIChecksPerRequest := 40;
+  AIChecksTM := False;
   AIWebsiteTab := False;
   AIClaudeAPIModel := '';
   AIChatGPTAPIModel := '';
@@ -1904,6 +1914,7 @@ begin
   IniFile.WriteBool('Misc','DisableSubtitleEdition',DisableSubtitleEdition);
   IniFile.WriteBool('Misc','EnableToggleCreation',EnableToggleCreation);
   IniFile.WriteBool('Misc','RecheckAfterFix',RecheckAfterFix);
+  IniFile.WriteInteger('Misc','BandZoom',BandZoom);
   IniFile.WriteBool('Misc','SpaceKeyModifyTiming',SpaceKeyModifyTiming);
   IniFile.WriteInteger('Misc','SpaceKeyCPSTarget',SpaceKeyCPSTarget);
   WriteRsTargetKeys(IniFile,'Misc',RsTargetMode,RsTargetValue,RsTargetLevel);
@@ -1970,6 +1981,8 @@ begin
   if AIChecksColumns <> '' then
     IniFile.WriteString('AI','ChecksColumns',AIChecksColumns);
   IniFile.WriteInteger('AI','ChecksShorten',AIChecksShorten);
+  IniFile.WriteInteger('AI','ChecksPerRequest',AIChecksPerRequest);
+  IniFile.WriteBool('AI','ChecksTM',AIChecksTM);
   IniFile.WriteBool('AI','WebsiteTab',AIWebsiteTab);
   IniFile.WriteString('AI','ClaudeAPIModel',AIClaudeAPIModel);
   IniFile.WriteString('AI','ChatGPTAPIModel',AIChatGPTAPIModel);
@@ -2140,6 +2153,7 @@ begin
   DisableSubtitleEdition := IniFile.ReadBool('Misc','DisableSubtitleEdition',DisableSubtitleEdition);
   EnableToggleCreation := IniFile.ReadBool('Misc','EnableToggleCreation',EnableToggleCreation);
   RecheckAfterFix := IniFile.ReadBool('Misc','RecheckAfterFix',RecheckAfterFix);
+  BandZoom := IniFile.ReadInteger('Misc','BandZoom',BandZoom);
   SpaceKeyModifyTiming := IniFile.ReadBool('Misc','SpaceKeyModifyTiming',SpaceKeyModifyTiming);
   SpaceKeyCPSTarget := IniFile.ReadInteger('Misc','SpaceKeyCPSTarget',SpaceKeyCPSTarget);
   // Fork: lengthening target and language. A preset sets the active
@@ -2236,6 +2250,8 @@ begin
   AIBesideHistoryWidth := IniFile.ReadInteger('AI','BesideHistoryWidth',AIBesideHistoryWidth);
   AIChecksColumns := IniFile.ReadString('AI','ChecksColumns',AIChecksColumns);
   AIChecksShorten := IniFile.ReadInteger('AI','ChecksShorten',AIChecksShorten);
+  AIChecksPerRequest := IniFile.ReadInteger('AI','ChecksPerRequest',AIChecksPerRequest);
+  AIChecksTM := IniFile.ReadBool('AI','ChecksTM',AIChecksTM);
   AIWebsiteTab := IniFile.ReadBool('AI','WebsiteTab',AIWebsiteTab);
   AIClaudeAPIModel := IniFile.ReadString('AI','ClaudeAPIModel',AIClaudeAPIModel);
   AIChatGPTAPIModel := IniFile.ReadString('AI','ChatGPTAPIModel',AIChatGPTAPIModel);
@@ -4202,7 +4218,17 @@ begin
     chkOnLineSearchDict3.Height);
   chkOnLineSearchDictMerriamWebster.Caption := 'Include Merriam-Webster';
   TntGroupBoxOnlineDictSearch.Height := TntGroupBoxOnlineDictSearch.Height + RowStep;
-  lbledtLinkDictionaries.Top := lbledtLinkDictionaries.Top + RowStep;
+  // FIX (0.9.5): the field and its label were placed from fixed numbers made
+  // before the Target language box was added above, so they sat over the
+  // last checkboxes (Merriam-Webster). Now right under the online search box
+  // (both boxes are aligned on top, one after the other).
+  lbledtLinkDictionaries.Top := GroupBoxTargetLanguage.Height +
+    TntGroupBoxOnlineDictSearch.Height + lbledtLinkDictionaries.EditLabel.Height +
+    RowStep div 2;
+  // FIX (0.9.5): and hidden, it did nothing: Edit > Spell check > Get more
+  // dictionaries, the only thing that could use it, is greyed in this build
+  // (as in Enhanced), and it opened a fixed address, never this one (VSS 2).
+  lbledtLinkDictionaries.Visible := False;
   chkOnLineSearchDictMerriamWebster.Hint :=
     'English dictionary (meanings, idioms, examples). The thesaurus is one click away inside the page.';
   chkOnLineSearchDictMerriamWebster.ShowHint := True;
@@ -4233,12 +4259,23 @@ end;
 // Fork: the "AI" tab (created in code, the .dfm stays unchanged): the AI
 // used by the AI panel, and for Claude and ChatGPT with the user's own
 // subscription the program, the sign-in, the model and the effort. Sizes
-// come from the existing (DPI-scaled) controls. VSS 2's API keys stay in
-// the Dictionary tab, as in VSS 2.
+// come from the existing (DPI-scaled) controls. FEATURE (0.9.5): VSS 2's API
+// keys and "AI alternatives to suggest", in the Dictionary tab before, are
+// moved here (the same controls, so the same settings).
 procedure TPreferencesForm.CreateAIControls;
-var RowH, LabelW, X, Y, EditW, GroupW, BtnW : Integer;
+var RowH, LabelW, X, Y, EditW, GroupW, BtnW, KeyW, MX : Integer;
     Group : TGroupBox;
     L : TLabel;
+
+  // FEATURE (0.9.5): an API key edit of the Dictionary tab moved into the
+  // group (its own label hidden: AddLabel gives the new one).
+  procedure MoveKey(ALabel : TControl; AEdit : TWinControl; ATop : Integer);
+  begin
+    ALabel.Visible := False;
+    AEdit.Parent := Group;
+    AEdit.Anchors := [akLeft, akTop];
+    AEdit.SetBounds(X + LabelW, ATop, KeyW, AEdit.Height);
+  end;
 
   function AddGroup(const ACaption : string; ATop, ARows : Integer) : TGroupBox;
   begin
@@ -4349,7 +4386,7 @@ begin
 
   // The AI used
   Inc(Y, Group.Height + X);
-  Group := AddGroup('AI used by the AI panel (AI menu)', Y, 4);
+  Group := AddGroup('AI used by the AI panel (AI menu)', Y, 5);
   AddLabel('AI:', X, RowH - RowH div 4);
   cbAIProvider := AddCombo(X + LabelW, RowH - RowH div 4, EditW, csDropDownList,
     [AIListCaption(0), AIListCaption(1), AIListCaption(2), AIListCaption(3), AIListCaption(4),
@@ -4359,11 +4396,25 @@ begin
     'official program (Claude Code, Codex), at no extra cost; VSS sees no password and stores no key. ' +
     'An API key is paid separately, per use, to Anthropic, OpenAI or Google: it is not included in ' +
     'the Claude or ChatGPT subscriptions (Gemini''s API has a limited free tier). The API keys are ' +
-    'in the Dictionary tab, as in VSS 2; with a key the AI does all the same as with a subscription, ' +
+    'below; with a key the AI does all the same as with a subscription, ' +
     'except searching the web for Get context.', X, RowH * 2 - RowH div 4);
   L.WordWrap := True;
   L.AutoSize := False;
   L.SetBounds(X, RowH * 2 - RowH div 4 + 3, GroupW - 2 * X, RowH * 2);
+  // Moved from the Dictionary tab (0.9.5)
+  LabelTranslationAlternativesCount.Parent := Group;
+  LabelTranslationAlternativesCount.Caption := 'Proposals for one subtitle:';
+  LabelTranslationAlternativesCount.SetBounds(X, RowH * 4 - RowH div 4 + 3,
+    LabelTranslationAlternativesCount.Width, LabelTranslationAlternativesCount.Height);
+  LabelTranslationAlternativesCount.Anchors := [akLeft, akTop];
+  LabelTranslationAlternativesCount.AutoSize := True;
+  cbbTranslationAlternativesCount.Parent := Group;
+  cbbTranslationAlternativesCount.Anchors := [akLeft, akTop];
+  cbbTranslationAlternativesCount.SetBounds(X + LabelW + LabelW div 2, RowH * 4 - RowH div 4,
+    cbbTranslationAlternativesCount.Width, cbbTranslationAlternativesCount.Height);
+  cbbTranslationAlternativesCount.Hint := 'How many proposals the AI gives when you ask about one ' +
+    'subtitle (Translate the VO, Shorten...).';
+  cbbTranslationAlternativesCount.ShowHint := True;
 
   // Claude
   Inc(Y, Group.Height + X);
@@ -4425,23 +4476,33 @@ begin
     'An online server is paid to that service, separately.');
   edAIServerKey.PasswordChar := '*';
 
-  // With an API key: the model of each one.
+  // With an API key: the key and the model of each one. FEATURE (0.9.5):
+  // the keys were in the Dictionary tab (as in VSS 2); the same edits are
+  // moved here, so the keys already typed stay.
   Inc(Y, Group.Height + X);
-  Group := AddGroup('Claude, ChatGPT, Gemini with an API key (paid separately, per use; the keys ' +
-    'are in the Dictionary tab)', Y, 3);
-  AddLabel('Claude model:', X, RowH - RowH div 4);
-  cbAIClaudeAPIModel := AddCombo(X + LabelW, RowH - RowH div 4, EditW div 2, csDropDown,
+  Group := AddGroup('Claude, ChatGPT, Gemini with an API key (paid separately, per use: not included ' +
+    'in the Claude or ChatGPT subscriptions)', Y, 4);
+  // key: [.....................]  Model: [........] (empty: the default model)
+  KeyW := EditW;
+  AddLabel('Claude key:', X, RowH - RowH div 4);
+  AddLabel('ChatGPT key:', X, RowH * 2 - RowH div 4);
+  AddLabel('Gemini key:', X, RowH * 3 - RowH div 4);
+  MoveKey(LabelClaudeAPIKey, editClaudeAPIKey, RowH - RowH div 4);
+  MoveKey(LabelChatGPTAPIKey, editChatGPTAPIKey, RowH * 2 - RowH div 4);
+  MoveKey(LabelGeminiAPIKey, editGeminiAPIKey, RowH * 3 - RowH div 4);
+  MX := X + LabelW + KeyW + X;
+  AddLabel('Model:', MX, RowH - RowH div 4);
+  cbAIClaudeAPIModel := AddCombo(MX + LabelW div 2, RowH - RowH div 4, GroupW - MX - LabelW div 2 - X, csDropDown,
     ['', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
     'Empty: ' + AI_API_DEFAULT_MODEL[0] + '. Or any model name of the Claude API.');
-  AddLabel('ChatGPT model:', X + LabelW + EditW div 2 + X, RowH - RowH div 4);
-  cbAIChatGPTAPIModel := AddCombo(X + LabelW + EditW div 2 + X + LabelW, RowH - RowH div 4,
-    EditW div 2, csDropDown, ['', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna'],
+  AddLabel('Model:', MX, RowH * 2 - RowH div 4);
+  cbAIChatGPTAPIModel := AddCombo(MX + LabelW div 2, RowH * 2 - RowH div 4, GroupW - MX - LabelW div 2 - X,
+    csDropDown, ['', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna'],
     'Empty: ' + AI_API_DEFAULT_MODEL[1] + '. Or any model name of the OpenAI API.');
-  AddLabel('Gemini model:', X, RowH * 2 - RowH div 4);
-  cbAIGeminiAPIModel := AddCombo(X + LabelW, RowH * 2 - RowH div 4, EditW div 2, csDropDown,
-    ['', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-argon', 'gemini-4-carbon'],
+  AddLabel('Model:', MX, RowH * 3 - RowH div 4);
+  cbAIGeminiAPIModel := AddCombo(MX + LabelW div 2, RowH * 3 - RowH div 4, GroupW - MX - LabelW div 2 - X,
+    csDropDown, ['', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-argon', 'gemini-4-carbon'],
     'Empty: ' + AI_API_DEFAULT_MODEL[2] + '. Or any model name of the Gemini API.');
-  AddLabel('(empty: the default model)', X + LabelW + EditW div 2 + X, RowH * 2 - RowH div 4);
 
   // The "AI website" tab: off unless asked for.
   Inc(Y, Group.Height + X);
@@ -4455,16 +4516,6 @@ begin
     'general chat.';
   chkAIWebsiteTab.ShowHint := True;
 
-  // Dictionary tab: say it there too.
-  L := TLabel.Create(Self);
-  L.Parent := editGeminiAPIKey.Parent;
-  L.Caption := 'API keys: paid separately, per use (not included in the Claude or ChatGPT subscriptions). ' +
-    'Model, and AI with your subscription: AI tab.';
-  L.WordWrap := True;
-  L.AutoSize := False;
-  L.Font.Color := clGrayText;
-  L.SetBounds(LabelClaudeAPIKey.Left, cbbTranslationAlternativesCount.Top + cbbTranslationAlternativesCount.Height + 4,
-    editClaudeAPIKey.Left + editClaudeAPIKey.Width - LabelClaudeAPIKey.Left, RowH * 3 div 2);
   editClaudeAPIKey.Hint := 'Anthropic API key (console.anthropic.com). Paid separately, per use: ' +
     'not included in the Claude subscriptions.';
   editChatGPTAPIKey.Hint := 'OpenAI API key (platform.openai.com). Paid separately, per use: ' +

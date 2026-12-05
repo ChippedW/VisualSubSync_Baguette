@@ -353,6 +353,16 @@ end;
 // Claude Code's rate_limit_event: {"rate_limit_info":{"rateLimitType":
 // "seven_day","utilization":0.29,"unifiedWindows":{"seven_day":
 // {"utilization":0.29,...},...}}}; utilization from 0 to 1.
+// FEATURE (0.9.5): one decimal ("week: 4.6 %"), as Claude Code gives it,
+// so it can be compared with the Claude app (before: rounded, 4.5 gave 4).
+// Always a point: the windows are separated by commas.
+function ClaudeQuotaPct(U : Double) : string;
+var FS : TFormatSettings;
+begin
+  FS := TFormatSettings.Invariant;
+  Result := FormatFloat('0.0', U * 100, FS) + ' %';
+end;
+
 function ClaudeQuotaOfEvent(Ev : TJSONObject) : string;
 var Info, Wins, W : TJSONObject;
     i : Integer;
@@ -372,13 +382,13 @@ begin
         begin
           if Result <> '' then
             Result := Result + ', ';
-          Result := Result + Format('%s: %d %%', [ClaudeQuotaWindowName(Wins.Pairs[i].JsonString.Value),
-            Round(U * 100)]);
+          Result := Result + ClaudeQuotaWindowName(Wins.Pairs[i].JsonString.Value) + ': ' +
+            ClaudeQuotaPct(U);
         end;
       end;
   end
   else if Info.TryGetValue<Double>('utilization', U) and Info.TryGetValue<string>('rateLimitType', Kind) then
-    Result := Format('%s: %d %%', [ClaudeQuotaWindowName(Kind), Round(U * 100)]);
+    Result := ClaudeQuotaWindowName(Kind) + ': ' + ClaudeQuotaPct(U);
 end;
 
 // Claude Code's JSON output: "modelUsage" has one entry per model used. Get

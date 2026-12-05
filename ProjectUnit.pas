@@ -52,6 +52,9 @@ type
     // FIX (0.9.4): the VO SDH field was emptied: the AI does not take the
     // X.srt next to a VO X.nosdh.srt any more
     VOSdhOff : Boolean;
+    // FEATURE (0.9.5): the series of the Translation Memory chosen for this
+    // project (the list at the top right, or the AI panel)
+    TMSeries : WideString;
     WAVMode : TProjectWAVMode;
     IsUTF8 : Boolean;
     TextPipeSource : WideString;
@@ -213,7 +216,11 @@ type
     EditSubtitleVOSdh : TTntEdit;
     bttBrowseSubtitleVOSdh : TSpeedButton;
     VOSdhShown : WideString;   // what the field showed: saved only if changed
+    // FEATURE (0.9.5): "From the video" and "Make the VO" next to the VO SDH
+    bttVOSdhFromVideo, bttMakeVO : TButton;
     procedure bttBrowseVOSdhFileClick(Sender: TObject);
+    procedure bttVOSdhFromVideoClick(Sender: TObject);
+    procedure bttMakeVOClick(Sender: TObject);
     procedure Clear;
     procedure ConfigureInNewProjectMode;
     procedure SetVideoFileForNewProject(const Filename : WideString);
@@ -240,7 +247,8 @@ implementation
 {$R *.dfm}
 
 uses WAVExtractFormUnit, MiscToolsUnit, IniFiles, MediaInfoDll, CursorManager,ShellApi,
-     MD5,ClipBrd, Main, SourceFileOperationCancel, Types, PreferencesFormUnit, SceneCutUnit;
+     MD5,ClipBrd, Main, SourceFileOperationCancel, Types, PreferencesFormUnit, SceneCutUnit,
+     System.IOUtils;
 
 function GetFileSizeEx(hFile: THandle; var FileSize: Int64): BOOL; stdcall;
   external kernel32;
@@ -405,6 +413,7 @@ begin
     SubtitlesVO := ProjectFileIni.ReadString('VisualSubsync','SubtitlesVO','');
     SubtitlesVOSdh := ProjectFileIni.ReadString('VisualSubsync','SubtitlesVOSdh','');
     VOSdhOff := (SubtitlesVOSdh = '') and ProjectFileIni.ValueExists('VisualSubsync','SubtitlesVOSdh');
+    TMSeries := ProjectFileIni.ReadString('VisualSubsync','TMSeries','');
     TextPipeSource := ProjectFileIni.ReadString('VisualSubsync','TextPipeSource','');
     TextPipePosition := ProjectFileIni.ReadInteger('VisualSubsync','TextPipePosition',0);
 
@@ -911,6 +920,100 @@ begin
   SetOpenDialogPath(TntOpenDialogBrowseGenericFile);
   if TntOpenDialogBrowseGenericFile.Execute then
     EditSubtitleVOSdh.Text := TntOpenDialogBrowseGenericFile.FileName;
+end;
+
+// FEATURE (0.9.5): the VO SDH from the subtitle tracks of the video, as
+// "From the video" in the AI panel. Only the field changes; OK saves it.
+procedure TProjectForm.bttVOSdhFromVideoClick(Sender: TObject);
+var Video, Proj, FF, OutDir, Listing : string;
+    Tracks : TArray<string>;
+    Dest, Msg : WideString;
+    Done, Found : Boolean;
+    OldCaption : string;
+begin
+  Video := Trim(EditVideoFilename.Text);
+  Proj := Trim(EditProjectFilename.Text);
+  FF := ExtractFileDir(ParamStr(0)) + '\mkvtoolnix\ffmpeg.exe';
+  Msg := '';
+  if (Video = '') or not FileExists(Video) then
+    Msg := 'Give the video first (Video source file): the VO SDH is looked for in its subtitle tracks.'
+  else if Proj = '' then
+    Msg := 'Give the project file first: the VO SDH found is saved next to it (<project>.vo-sdh.srt).'
+  else if not FileExists(FF) then
+    Msg := 'ffmpeg.exe was not found in the "mkvtoolnix" folder of VisualSubSync.';
+  if Msg <> '' then
+  begin
+    MessageBoxW(Handle, PWideChar(Msg), PWideChar(WideString('VO SDH from the video')), MB_OK or MB_ICONWARNING);
+    Exit;
+  end;
+  OutDir := TPath.Combine(TPath.GetTempPath, Format('vss_sdh_%d', [GetTickCount64]));
+  ForceDirectories(OutDir);
+  Done := False;
+  Found := False;
+  OldCaption := bttVOSdhFromVideo.Caption;
+  bttVOSdhFromVideo.Caption := 'Looking...';
+  Enabled := False;
+  Screen.Cursor := crHourGlass;
+  try
+    TThread.CreateAnonymousThread(
+      procedure
+      begin
+        try
+          MainForm.SdhListAndExtract(FF, Video, OutDir, Listing, Tracks);
+        finally
+          Done := True;
+        end;
+      end).Start;
+    while not Done do
+    begin
+      Application.ProcessMessages;
+      Sleep(20);
+    end;
+    Found := MainForm.SdhPickBest(Proj, Listing, Tracks, OutDir, Dest, Msg);
+  finally
+    try
+      if TDirectory.Exists(OutDir) then
+        TDirectory.Delete(OutDir, True);
+    except
+    end;
+    Screen.Cursor := crDefault;
+    Enabled := True;
+    bttVOSdhFromVideo.Caption := OldCaption;
+  end;
+  if Found then
+  begin
+    EditSubtitleVOSdh.Text := Dest;
+    Msg := Msg + #13#10#13#10 + 'It is in the VO SDH field: it is used when you click OK.';
+  end;
+  MainForm.ShowAISdhReport(Msg);
+  if Found and ((Trim(EditSubtitleVO.Text) = '') or not WideFileExists(EditSubtitleVO.Text)) then
+    if MessageBoxW(Handle, PWideChar(WideString('The project has no VO.' + #13#10#13#10 +
+      'Make the VO from this VO SDH now?')), PWideChar(WideString('VO SDH from the video')),
+      MB_YESNO or MB_ICONQUESTION) = IDYES then
+      bttMakeVOClick(nil);
+end;
+
+// FEATURE (0.9.5): the VO made from the VO SDH of the field (the same as
+// Checks > Clean the SDH of the VO); it goes in the VO field, OK uses it.
+procedure TProjectForm.bttMakeVOClick(Sender: TObject);
+var OutName, Msg : WideString;
+begin
+  if Trim(EditSubtitleVOSdh.Text) = '' then
+  begin
+    MessageBoxW(Handle, PWideChar(WideString('Give the VO SDH first: "..." next to the field, or "From the video".')),
+      PWideChar(WideString('Make the VO')), MB_OK or MB_ICONINFORMATION);
+    Exit;
+  end;
+  if (Trim(EditSubtitleVO.Text) <> '') and WideFileExists(EditSubtitleVO.Text) then
+    if MessageBoxW(Handle, PWideChar(WideString('The project already has a VO:' + #13#10 + EditSubtitleVO.Text +
+      #13#10#13#10 + 'Replace it with the VO made from the VO SDH?')), PWideChar(WideString('Make the VO')),
+      MB_YESNO or MB_ICONQUESTION) <> IDYES then
+      Exit;
+  if not MainForm.MakeVOFromSdhFile(Handle, Trim(EditSubtitleVOSdh.Text), OutName, Msg) then
+    Exit;
+  EditSubtitleVO.Text := OutName;
+  MessageBoxW(Handle, PWideChar(Msg + #13#10#13#10 + 'It is in the VO field: it is used when you click OK.'),
+    PWideChar(WideString('Make the VO')), MB_OK or MB_ICONINFORMATION);
 end;
 
 procedure TProjectForm.bttBrowseVOFileClick(Sender: TObject);
@@ -2333,6 +2436,31 @@ begin
     bttBrowseSubtitleVO.Width, bttBrowseSubtitleVO.Height);
   bttBrowseSubtitleVOSdh.Caption := '...';
   bttBrowseSubtitleVOSdh.OnClick := bttBrowseVOSdhFileClick;
+  // FEATURE (0.9.5): [field][From the video][Make the VO][...]
+  bttMakeVO := TButton.Create(Self);
+  bttMakeVO.Parent := gbVOSdh;
+  bttMakeVO.Caption := 'Make the VO';
+  bttMakeVO.Width := Canvas.TextWidth(bttMakeVO.Caption) + 24;
+  bttMakeVO.Height := EditSubtitleVOSdh.Height + 2;
+  bttMakeVO.Top := EditSubtitleVOSdh.Top - 1;
+  bttMakeVO.Left := bttBrowseSubtitleVOSdh.Left - bttMakeVO.Width - 6;
+  bttMakeVO.Hint := 'Makes the VO from this VO SDH, without its SDH (speaker names, sounds, songs): ' +
+    '<VO SDH>.nosdh.srt,'#13#10'put in the VO field above. The VO SDH stays as it is, for the AI. ' +
+    'The same as Checks > Clean the SDH of the VO.';
+  bttMakeVO.ShowHint := True;
+  bttMakeVO.OnClick := bttMakeVOClick;
+  bttVOSdhFromVideo := TButton.Create(Self);
+  bttVOSdhFromVideo.Parent := gbVOSdh;
+  bttVOSdhFromVideo.Caption := 'From the video';
+  bttVOSdhFromVideo.Width := Canvas.TextWidth(bttVOSdhFromVideo.Caption) + 24;
+  bttVOSdhFromVideo.Height := bttMakeVO.Height;
+  bttVOSdhFromVideo.Top := bttMakeVO.Top;
+  bttVOSdhFromVideo.Left := bttMakeVO.Left - bttVOSdhFromVideo.Width - 4;
+  bttVOSdhFromVideo.Hint := 'Looks for the VO SDH in the subtitle tracks of the video, as "From the video" ' +
+    'in the AI panel;'#13#10'the track found is saved next to the project (<project>.vo-sdh.srt) and put in the field.';
+  bttVOSdhFromVideo.ShowHint := True;
+  bttVOSdhFromVideo.OnClick := bttVOSdhFromVideoClick;
+  EditSubtitleVOSdh.Width := bttVOSdhFromVideo.Left - 6 - EditSubtitleVOSdh.Left;
   gbVOSdh.TabOrder := gbVO.TabOrder + 1;
   D := gbVOSdh.Height + 4;
   gbProjectFile.Top := gbProjectFile.Top + D;

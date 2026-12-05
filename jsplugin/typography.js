@@ -169,11 +169,11 @@ VSSPlugin = {
                 replaceby: "" },
 
             {   re: /^\r\n|\r\n$/g,
-                msg: "Sauf de ligne superflu",
+                msg: "Saut de ligne superflu",
                 replaceby: "" },
 
             {   re: /(\r\n){2,}/g,
-                msg: "Sauf de ligne superflu",
+                msg: "Saut de ligne superflu",
                 replaceby: "\r\n" },
 
             {   re: /[ \u00a0\u2028\u2029\u202f]{2,}/mg,

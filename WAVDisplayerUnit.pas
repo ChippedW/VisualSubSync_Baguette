@@ -242,6 +242,7 @@ type
     FOnCustomDrawRange: TCustomDrawRange;
     FOnRangeStartDblClick : TRangeTimeStampDblClickEvent;
     FOnRangeStopDblClick : TRangeTimeStampDblClickEvent;
+    FOnVerticalScalingWheel : TNotifyEvent;
 
     FRenderer : TRenderer;
     FUpdateCursorTimer : TTimer;
@@ -390,6 +391,7 @@ type
     procedure SetAutoScrollInternal(const Value : Boolean);
     procedure RestoreAutoScroll;
     procedure SetVerticalScaling(Value : Integer);
+    procedure ChangeVerticalScaling(Value : Integer; FromWheel : Boolean);
     function CheckSubtitleForDynamicSelection(Range : TRange;
       CursorPosMs, RangeSelWindow : Integer; X,Y : Integer; ARangeList : TRangeList) : Boolean;
 
@@ -521,6 +523,8 @@ type
     property OnCustomDrawRange : TCustomDrawRange read FOnCustomDrawRange write FOnCustomDrawRange;
     property OnRangeStartDblClick : TRangeTimeStampDblClickEvent read FOnRangeStartDblClick write FOnRangeStartDblClick;
     property OnRangeStopDblClick : TRangeTimeStampDblClickEvent read FOnRangeStopDblClick write FOnRangeStopDblClick;
+    // FIX (0.9.5): the vertical zoom changed with the mouse wheel
+    property OnVerticalScalingWheel : TNotifyEvent read FOnVerticalScalingWheel write FOnVerticalScalingWheel;
 
     property Align;
     property Anchors;
@@ -4713,8 +4717,13 @@ begin
   end
   else if ((FWheelVZoom = mwmNone) and NoKeyModifierIn(Shift)) or (Ord(FWheelVZoom) in bShift) then
   begin
-    if InRange(FVerticalScaling, 0, 395) then
-      Inc(FVerticalScaling, 5);
+    // FIX (0.9.5): VSS 2 stopped at 400 % (and then the wheel did nothing
+    // in either way above it, after the Vertical scaling window); 5 % a
+    // notch, 25 % from 200 %
+    if FVerticalScaling < 200 then
+      ChangeVerticalScaling(FVerticalScaling + 5, True)
+    else
+      ChangeVerticalScaling(FVerticalScaling + 25, True);
   end
   else if ((FWheelTimeScroll = mwmNone) and NoKeyModifierIn(Shift)) or (Ord(FWheelTimeScroll) in bShift) then
   begin
@@ -4765,8 +4774,11 @@ begin
   end
   else if ((FWheelVZoom = mwmNone) and NoKeyModifierIn(Shift)) or (Ord(FWheelVZoom) in bShift) then
   begin
-    if InRange(FVerticalScaling, 5, 400) then
-      Dec(FVerticalScaling, 5);
+    // FIX (0.9.5): VSS 2 went down to 0 % (a flat line); see above
+    if FVerticalScaling > 200 then
+      ChangeVerticalScaling(FVerticalScaling - 25, True)
+    else
+      ChangeVerticalScaling(FVerticalScaling - 5, True);
   end
   else if ((FWheelTimeScroll = mwmNone) and NoKeyModifierIn(Shift)) or (Ord(FWheelTimeScroll) in bShift) then
   begin
@@ -5301,12 +5313,30 @@ end;
 
 //------------------------------------------------------------------------------
 
-procedure TWAVDisplayer.SetVerticalScaling(Value : Integer);
+// FIX (0.9.5): the vertical zoom (View > Vertical scaling, Shift + wheel)
+// changed nothing on screen in the fork: the waveform was drawn again at
+// the new size, then covered by the strip kept by the scene change cache
+// (InvalidateOverlayCaches), taken at the old size, as the position and
+// the page did not change. 50 to 800 % as the Vertical scaling window
+// (VSS 2: the wheel went down to 0 %, a flat line, and up to 400 % only).
+procedure TWAVDisplayer.ChangeVerticalScaling(Value : Integer; FromWheel : Boolean);
 begin
-  Constrain(Value, 1, 800);
+  Constrain(Value, 50, 800);
   if (Value <> FVerticalScaling) then
   begin
     FVerticalScaling := Value;
+    InvalidateOverlayCaches;
+    if FromWheel and Assigned(FOnVerticalScalingWheel) then
+      FOnVerticalScalingWheel(Self);
+  end;
+end;
+
+procedure TWAVDisplayer.SetVerticalScaling(Value : Integer);
+begin
+  Constrain(Value, 50, 800);
+  if (Value <> FVerticalScaling) then
+  begin
+    ChangeVerticalScaling(Value, False);
     UpdateView([uvfPageSize]); // redraw all
   end;
 end;
@@ -5584,6 +5614,10 @@ begin
 
  FPeakTabBackup := nil;
 
+ // FIX (0.9.5): the shifted waveform was not seen (VSS 2): the strip
+ // kept by the scene change cache covered it, as the position and the page
+ // did not change (see ChangeVerticalScaling)
+ InvalidateOverlayCaches;
  UPDateView([uvfPageSize]);
 
 end;

@@ -1350,7 +1350,7 @@ object MainForm: TMainForm
                 Top = 1
                 Width = 32
                 Height = 58
-                Hint = 'Show/Hide deysnch tool window'
+                Hint = 'Show/Hide desynch tool window'
                 Action = ActionResynchShowHide
                 Glyph.Data = {
                   36040000424D3604000000000000360000002800000010000000100000000100
@@ -1993,7 +1993,7 @@ object MainForm: TMainForm
         end
         object tntmntmResynchShowHide: TTntMenuItem
           Action = ActionResynchShowHide
-          Caption = 'Show/Hide deysnch tool window'
+          Caption = 'Show/Hide desynch tool window'
         end
       end
       object MenuItemFpsAdaptation: TTntMenuItem
@@ -2227,6 +2227,7 @@ object MainForm: TMainForm
       end
       object Rate1: TTntMenuItem
         Caption = 'Playback Rate'
+        OnClick = Rate1Click
         object Setplaybackrateat1001: TTntMenuItem
           Action = ActionSetPlaybackRate100
         end
@@ -2264,20 +2265,6 @@ object MainForm: TMainForm
       object MenuItemErrorCheckingPreferences: TTntMenuItem
         Action = ActionErrorPreferences
         Caption = 'Preferences...'
-      end
-      object N33: TTntMenuItem
-        Caption = '-'
-      end
-      object MenuItemRemoveTextForHi: TTntMenuItem
-        Action = ActionRemoveTextForHi
-      end
-      object MenuItemFixCommonErrors: TTntMenuItem
-        Action = ActionFixCommonErrors
-      end
-      object MenuItemSEFix: TTntMenuItem
-        Caption = 'All fix options above'
-        ImageIndex = 22
-        OnClick = MenuItemSEFixClick
       end
     end
     object MenuItemTools: TTntMenuItem
@@ -2463,20 +2450,6 @@ object MainForm: TMainForm
       Hint = 'Check errors'
       ImageIndex = 19
       OnExecute = ActionCheckErrorsExecute
-    end
-    object ActionFixCommonErrors: TTntAction
-      Tag = 1
-      Caption = 'Fix common errors'
-      Hint = 'Fix common errors'
-      ImageIndex = 22
-      OnExecute = ActionFixCommonErrorsExecute
-    end
-    object ActionRemoveTextForHi: TTntAction
-      Tag = 1
-      Caption = 'Remove text for hearing impareid'
-      Hint = 'Remove text for hearing impareid'
-      ImageIndex = 22
-      OnExecute = ActionRemoveTextForHiExecute
     end
     object ActionDelay: TTntAction
       Tag = 1
@@ -3178,6 +3151,7 @@ object MainForm: TMainForm
     end
     object ActionResynchShowHide: TTntAction
       Category = 'Subtitles'
+      Caption = 'Show/Hide desynch tool window'
       ImageIndex = 22
       OnExecute = ActionResynchShowHideExecute
     end

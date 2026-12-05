@@ -4,7 +4,7 @@
 //  Clean the SDH of the VO: removes what is written
 //  for the deaf and hard of hearing before translating:
 //    - sound descriptions in brackets, even over several lines;
-//    - speaker names: [Tony] ..., TONY: ..., a name alone on its line;
+//    - speaker names: [John] ..., JOHN: ..., a name alone on its line;
 //    - descriptions in parentheses, upper or lower case: (SIGHS), (laughs);
 //    - song lyrics (lines with a music note), unless KeepSongs;
 //    - BBC style (detected): sound effects in capitals without brackets;
@@ -156,10 +156,20 @@ begin
     not Rx(S, '^[A-Z]{1,3}[.!?,]*$');
 end;
 
+// A music described between music notes, not a song: "<note> tense music
+// <note>", "<note> "Title" by X playing <note>".
+function IsMusicDescription(const X : string) : Boolean;
+begin
+  Result := Rx(StripTags(X), '^\s*-?\s*[' + MUSIC1 + MUSIC2 + ']+\s*[' + LOW_ALL + QUOTES + '][^' + MUSIC1 + MUSIC2 +
+    ']*\b(music|song|playing|plays|continues|fades|humming|hums|whistling|vocalizing|instrumental)\b[^' +
+    MUSIC1 + MUSIC2 + UP_ALL + ']*[' + MUSIC1 + MUSIC2 + ']*\s*$');
+end;
+
 function CleanSdhText(const Lines : TArray<string>; KeepSongs, CapsSound : Boolean) : TArray<string>;
-var T, X, Joined : string;
+var T, X, Joined, PosTag : string;
     L, TL, OutL : TArray<string>;
     i, DashesBefore, Opens, Closes, DashCount : Integer;
+    NoSpaceDash : Boolean;
 begin
   // 0. a second turn that starts in the middle of a line
   // ("should this moment arise. - (MUSIC PLAYING)", "Is it-- - (BEEPING)")
@@ -173,13 +183,20 @@ begin
   for i := 0 to High(TL) do
     if Rx(TL[i], '^(\{[^}]*\})?(<i>)?\s*-') then
       Inc(DashesBefore);
+  // the dash style of the subtitle ("-text" or "- text") and its position
+  // ({\an8}: at the top), kept when the line that had them is removed
+  NoSpaceDash := Rx(T, '(^|\n)(\{[^}]*\})?(<i>)?-[^\s-]') and not Rx(T, '(^|\n)(\{[^}]*\})?(<i>)?-\s');
+  PosTag := '';
+  if Rx(T, '\{\\an\d\}') then
+    PosTag := TRegEx.Match(T, '\{\\an\d\}').Value;
 
   // 1. brackets (also over several lines), and a bracket never closed
   T := RxSub(T, '\[[^\]]*\]', '');
   T := RxSub(T, '\[[^\]\n]*$', '', [roMultiLine]);
   // 2. descriptions in parentheses: (SIGHS) (laughs) (in Spanish)
-  T := RxSub(T, '\((?:[A-Z][A-Z0-9 ,.''\n-]*|[a-z][a-z ,''-]{0,40})\)', '');
-  T := RxSub(T, '\([A-Z][A-Z0-9 ,.''-]*$', '', [roMultiLine]);
+  // (a song title in quotes too: ("BLUE JEANS" BY X PLAYING))
+  T := RxSub(T, '\((?:[' + QUOTES + ']?[A-Z][A-Z0-9 ,.''\x{2019}' + QUOTES + '\n-]*|[a-z][a-z ,''-]{0,40})\)', '');
+  T := RxSub(T, '\([' + QUOTES + ']?[A-Z][A-Z0-9 ,.''\x{2019}' + QUOTES + '-]*$', '', [roMultiLine]);
   // 3. speaker names in capitals followed by ":"
   T := RxSub(T, '(^|\n|<i>|- ?)\s*[' + UP + '][' + UP + '0-9 .''&' + QUOTES + '-]{1,40}(?:\s*\([^)]*\))?:\s+', '\1');
   // 3b. a name alone on its line above the text ("SERENA (OVER CELL PHONE)")
@@ -202,7 +219,17 @@ begin
         AddLine(L, TL[i]);
     TL := L;
   end;
-  // 4. songs and jingles
+  // 4. songs and jingles. Songs kept: a music described between music notes
+  // (in lower case: "tense music", or a title: '"Title" by X playing') is
+  // not a song.
+  // (on one line, or a whole subtitle: "<note> "Title" / by X playing <note>")
+  if IsMusicDescription(JoinLines(TL, ' ')) then
+    TL := nil;
+  L := nil;
+  for i := 0 to High(TL) do
+    if not IsMusicDescription(TL[i]) then
+      AddLine(L, TL[i]);
+  TL := L;
   if not KeepSongs then
   begin
     L := nil;
@@ -218,7 +245,8 @@ begin
     X := Trim(RxSub(X, '\s{2,}', ' '));
     X := RxSub(X, '(<i>|<b>|\{[^}]*\})\s+', '\1');
     X := RxSub(X, '(<i>|\{[^}]*\})-\s*', '\1- ');
-    if StripChars(Trim(StripTags(X)), ' -') <> '' then
+    // (music notes alone are not a song: what a removed description leaves)
+    if StripChars(Trim(StripTags(X)), ' -' + MUSIC1 + MUSIC2) <> '' then
       AddLine(OutL, X);
   end;
   // 5. italics cut by a removed line
@@ -239,6 +267,11 @@ begin
   if (DashCount = 1) and (DashesBefore >= 2) and (Length(OutL) <= 2) then
     for i := 0 to High(OutL) do
       OutL[i] := RxSub(OutL[i], '^(\{[^}]*\})?(<i>)?-\s*', '\1\2');
+  if NoSpaceDash then
+    for i := 0 to High(OutL) do
+      OutL[i] := RxSub(OutL[i], '^(\{[^}]*\})?(<i>)?-\s+', '\1\2-');
+  if (PosTag <> '') and (Length(OutL) > 0) and (Pos(PosTag, JoinLines(OutL, #10)) = 0) then
+    OutL[0] := PosTag + OutL[0];
   Result := OutL;
 end;
 

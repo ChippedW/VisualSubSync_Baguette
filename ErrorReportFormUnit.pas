@@ -600,6 +600,7 @@ begin
   pmiSelectAllXXX.Enabled := (vtvErrorList.FocusedNode <> nil);
   pmiSelectAllYYY.Enabled := (vtvErrorList.FocusedNode <> nil);
   pmiRecheckAfterFix.Checked := MainForm.ConfigObject.RecheckAfterFix;
+  pmiRecheckAfterFix.Caption := MainForm.RecheckAfterFixCaption;
 end;
 
 //------------------------------------------------------------------------------
@@ -681,11 +682,24 @@ end;
 
 //------------------------------------------------------------------------------
 
+// FIX (0.9.5): with no error chosen in the list yet (right after Check
+// errors), Next error and Previous error did nothing (VSS 2): they now go to
+// the first error, or the last one.
 procedure TErrorReportForm.GoToNextError;
 var NextNode : PVirtualNode;
 
 begin
-  if Assigned(vtvErrorList.FocusedNode) then
+  if not Assigned(vtvErrorList.FocusedNode) then
+  begin
+    NextNode := vtvErrorList.GetFirst;
+    if Assigned(NextNode) then
+    begin
+      vtvErrorList.ClearSelection;
+      vtvErrorList.Selected[NextNode] := True;
+      vtvErrorList.FocusedNode := NextNode;
+    end;
+  end
+  else
   begin
     NextNode := vtvErrorList.GetNext(vtvErrorList.FocusedNode);
     if Assigned(NextNode) then
@@ -703,7 +717,17 @@ procedure TErrorReportForm.GoToPreviousError;
 var PreviousNode : PVirtualNode;
 
 begin
-  if Assigned(vtvErrorList.FocusedNode) then
+  if not Assigned(vtvErrorList.FocusedNode) then
+  begin
+    PreviousNode := vtvErrorList.GetLast;
+    if Assigned(PreviousNode) then
+    begin
+      vtvErrorList.ClearSelection;
+      vtvErrorList.Selected[PreviousNode] := True;
+      vtvErrorList.FocusedNode := PreviousNode;
+    end;
+  end
+  else
   begin
     PreviousNode := vtvErrorList.GetPrevious(vtvErrorList.FocusedNode);
     if Assigned(PreviousNode) then
