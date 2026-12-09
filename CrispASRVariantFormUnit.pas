@@ -2,16 +2,19 @@ unit CrispASRVariantFormUnit;
 
 // FEATURE: "Which CrispASR to download?" (Antonis+Trias, 13/11/2026).
 // One window with the five builds instead of Subtitle Edit's chain of
-// questions; CPU - Standard is the default. Explanations in grey,
-// "(recommended)" in blue, and - only when needed - a note in orange:
-// the processor has no AVX2 (Standard may not start), or Vulkan was not
-// found. Colours are lighter on a dark theme.
+// questions. Explanations in grey, "(recommended for this PC)" in blue,
+// and - only when needed - a note in orange. Colours are lighter on a dark
+// theme.
+// 0.9.6: the same check of the PC as "Transcribe the audio" (one CrispASR
+// for both): the build recommended for this PC is selected first (unless
+// one is installed), a build this PC cannot run is greyed out and the note
+// says why.
 
 interface
 
 uses
   Winapi.Windows, System.SysUtils, System.Classes, Vcl.Graphics, Vcl.Controls,
-  Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, Vcl.ExtCtrls;
+  Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls, Vcl.ExtCtrls, TranscribeUnit;
 
 type
   TCrispASRVariantForm = class(TForm)
@@ -33,12 +36,17 @@ type
     procedure FormCreate(Sender: TObject);
     procedure VariantClick(Sender: TObject);
   private
+    FPc : TTrPcInfo;
+    FInstalled : string;
     procedure ApplyColors;
+    procedure Prepare(const Installed : string);
+    function RadioOf(const Variant : string) : TRadioButton;
     procedure UpdateWarning;
     function SelectedVariant : string;
     procedure SelectVariant(const Variant : string);
   public
-    // Variant in: the build to select first; out: the chosen one.
+    // Variant in: the installed build ('' if none), selected first when
+    // this PC can run it, else the recommended one; out: the chosen one.
     class function Execute(var Variant : string) : Boolean;
   end;
 
@@ -80,7 +88,7 @@ var F : TCrispASRVariantForm;
 begin
   F := TCrispASRVariantForm.Create(Application);
   try
-    F.SelectVariant(Variant);
+    F.Prepare(Variant);
     F.UpdateWarning;
     Result := F.ShowModal = mrOk;
     if Result then
@@ -121,6 +129,59 @@ begin
   SetLabelColor(lblWarning, Orange);
 end;
 
+function TCrispASRVariantForm.RadioOf(const Variant : string) : TRadioButton;
+begin
+  if SameText(Variant, 'cpu-legacy') then Result := rbCpuLegacy
+  else if SameText(Variant, 'vulkan') then Result := rbVulkan
+  else if SameText(Variant, 'cuda') then Result := rbCuda12
+  else if SameText(Variant, 'cuda13') then Result := rbCuda13
+  else Result := rbCpu;
+end;
+
+procedure TCrispASRVariantForm.Prepare(const Installed : string);
+
+  function Info(V : TTrVariant; const Text : string) : string;
+  begin
+    Result := Text + ' Download: ' + TrFormatSize(TrVariantZipSize(V)) + '.';
+  end;
+
+var V : TTrVariant;
+    Best : string;
+    R : TRadioButton;
+    T, W : string;
+begin
+  Screen.Cursor := crHourGlass;
+  try
+    FPc := TrCheckPc('');
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  FInstalled := Installed;
+  lblCpuInfo.Caption := Info(tvCpu, 'Processors with AVX2 (most PCs since 2013-2015). No ' +
+    'special drivers needed.');
+  lblCpuLegacyInfo.Caption := Info(tvCpuLegacy, 'For older processors without AVX2. Slower.');
+  lblVulkanInfo.Caption := Info(tvVulkan, 'A graphics card of any brand (AMD, Intel, NVIDIA) ' +
+    'with 4 GB of its own memory and an up-to-date driver. If it fails, VSS uses the processor.');
+  lblCuda12Info.Caption := Info(tvCuda, 'NVIDIA card of the GeForce GTX 10 series (2016) or ' +
+    'newer, 4 GB of video memory, a driver for CUDA 12. If it fails, VSS uses the processor.');
+  lblCuda13Info.Caption := Info(tvCuda13, 'NVIDIA card of the GeForce RTX 20 series (2018) or ' +
+    'newer, a driver for CUDA 13 (version 580 or newer). If it fails, VSS uses the processor.');
+  for V := tvCpu to tvCuda13 do
+  begin
+    R := RadioOf(TrVariantId(V));
+    R.Enabled := TrVariantPossible(FPc, V, T, W) or SameText(TrVariantId(V), Installed);
+  end;
+  Best := TrVariantId(TrBestVariant(FPc));
+  R := RadioOf(Best);
+  lblCpuRecommended.Caption := '(recommended for this PC)';
+  lblCpuRecommended.Top := R.Top + 2;
+  if (Installed <> '') and RadioOf(Installed).Enabled and
+     TrVariantPossible(FPc, TrVariantFromId(Installed), T, W) then
+    SelectVariant(Installed)
+  else
+    SelectVariant(Best);
+end;
+
 function TCrispASRVariantForm.SelectedVariant : string;
 begin
   if rbCpuLegacy.Checked then Result := 'cpu-legacy'
@@ -140,18 +201,16 @@ begin
 end;
 
 procedure TCrispASRVariantForm.UpdateWarning;
-var S : string;
+var S, T, W : string;
 begin
   S := '';
-  if rbCpu.Checked and (CrispCpuAvx2State = avx2No) then
-    S := #9888 + ' Your processor does not seem to support AVX2, so the ' +
-      'Standard version may not start. CPU - Legacy is recommended.'
-  else if rbVulkan.Checked and not CrispVulkanInstalled then
-    S := #9888 + ' Vulkan was not found on this computer. Update your ' +
-      'graphics driver (or install the Vulkan runtime from vulkan.lunarg.com) ' +
-      'before choosing this version.';
+  if not TrVariantPossible(FPc, TrVariantFromId(SelectedVariant), T, W) then
+    S := #9888 + ' This PC: ' + T
+  else if W <> '' then
+    S := #9888 + ' ' + W;
   lblWarning.Caption := S;
   lblWarning.Visible := S <> '';
+  btnDownload.Enabled := TrVariantPossible(FPc, TrVariantFromId(SelectedVariant), T, W);
 end;
 
 procedure TCrispASRVariantForm.VariantClick(Sender: TObject);

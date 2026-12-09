@@ -49,12 +49,11 @@ type
   public
     { Public declarations }
     ExitForced : Boolean;
-    FFMpegPath, MkvMergePath, SEPath : String;
-    FFMpegPathCommand, MkvMergePathCommand, SEPathCommand : String;
+    FFMpegPath, MkvMergePath : String;
+    FFMpegPathCommand, MkvMergePathCommand : String;
     GeneratePeek, PeekFileGenerated : Boolean;
     OutputFile : String;
     DurationMs : LongWord;
-    Procedure ExecuteSE();
   end;
 
 implementation
@@ -259,87 +258,6 @@ begin
               if FFMpegOutputProgressBar.Position > 0 then FFMpegOutputProgressBar.Visible := True;
               FFMpegOutputMessage.Caption := string(AnsiBuffer);
             end;
-          Application.ProcessMessages;
-        end;
-        if (WaitRes = WAIT_OBJECT_0) Or FlagCancelExecute then
-        begin
-          FFMpegOutputProgressBar.Visible := False;
-          break;
-        end;
-      end;
-    finally
-      TerminateProcess(pi.hProcess,0);
-      TerminateProcess(pi.hThread,0);
-      CloseHandle(pi.hProcess);
-      CloseHandle(pi.hThread);
-    end;
-  finally
-    CloseHandle(hReadStdout);
-    CloseHandle(hWriteStdout);
-  end;
-  ExitForced := False;
-  if FlagCancelExecute then
-  begin
-    ExitForced := True;
-  end;
-  Close;
-end;
-
-Procedure TSourceFileOperationCancel.ExecuteSE();
-
-const
-  InheritHandleSecurityAttributes: TSecurityAttributes =
-    (nLength: SizeOf(TSecurityAttributes); bInheritHandle: True);
-
-var
-  hReadStdout, hWriteStdout: THandle;
-  si: TStartupInfo;
-  pi: TProcessInformation;
-  WaitRes, BytesRead: DWORD;
-  FileSize: Int64;
-  AnsiBuffer: array [0 .. 1024 - 1] of AnsiChar;
-  ExitForced : Boolean;
-  Progress : Integer;
-  ProgressOutput : String;
-
-begin
-  FlagCancelExecute := False;
-  ExitForced := False;
-
-  Win32Check(CreatePipe(hReadStdout, hWriteStdout,
-    @InheritHandleSecurityAttributes, 0));
-  try
-    //si := Default (TStartupInfo);
-    FillChar(si, SizeOf(TStartupInfo), 0);
-    si.lpTitle := PChar('SubtitleEdit');
-    si.cb := SizeOf(TStartupInfo);
-    si.dwFlags := STARTF_USESTDHANDLES;
-    si.hStdOutput := hWriteStdout;
-    si.hStdError := hWriteStdout;
-    // FIX: the program path is quoted. Unquoted, a path with spaces (the
-    // Program Files folder...) was cut at the first space when a file of that
-    // name existed ("C:\Program" for "C:\Program Files\..."): that file was run
-    // instead, or the launch failed with "%1 is not a valid Win32 application".
-    Win32Check(CreateProcess(nil, PChar('"' + SEPath + '" ' + SEPathCommand), nil, nil,
-      True, CREATE_NO_WINDOW, nil, nil, si, pi));
-    try
-      while True do
-      begin
-        WaitRes := WaitForSingleObject(pi.hProcess, 100);
-        Win32Check(WaitRes <> WAIT_FAILED);
-        while True do
-        begin
-          Win32Check(GetFileSizeEx(hReadStdout, FileSize));
-          if FileSize = 0 then
-          begin
-            break;
-          end;
-          Win32Check(ReadFile(hReadStdout, AnsiBuffer, SizeOf(AnsiBuffer) - 1,
-            BytesRead, nil));
-          if BytesRead = 0 then
-          begin
-            break;
-          end;
           Application.ProcessMessages;
         end;
         if (WaitRes = WAIT_OBJECT_0) Or FlagCancelExecute then

@@ -12,11 +12,11 @@ Each line of the original version (VO) is shown next to the subtitle you are tra
 - **AI help**, in the AI panel, next to the subtitles or in its own window, with your own **Claude** or **ChatGPT** subscription, a **local AI** running on your PC (Ollama, LM Studio...) or an API key: one **Translate / check** tab to translate, shorten, proofread, check the names and terms, tu / vous and the wordplay, on one subtitle (several proposals to choose from), a selection or the whole episode. The AI follows the rules of your preset and can first read the whole episode to learn the story, the characters and who says tu or vous to whom; the VO with its SDH tells it who speaks. Answers are proposals: nothing changes until you apply one, and a proposal only changes the text, never the timing (start, end) or the number of subtitles. The History gives the tokens of each request.
 - **Timing to the sound**: the sound of the video is drawn as a curve (the waveform). You create a subtitle by selecting the speech, move its start and end with the mouse or the keyboard, play the selection, and the scene changes show as lines on the curve. The video plays in sync, in its own window or locked next to the subtitle list.
 - **Scene changes**: detected from the whole video (with ffmpeg, or to the frame with flashes and light changes left out), and **Find scene change in selection** looks for one missing inside a subtitle. Starts and ends snap to them, and the checks know which subtitles cross a shot change.
-- **Speech recognition** (CrispASR): text and timings from the audio when there is no VO.
+- **A VO from the audio**: with no VO, a speech recognition model running on your PC (Cohere Transcribe 2.0, 14 languages, on the processor or a graphics card: NVIDIA, AMD or Intel) writes one from the audio of the video, text and timings, to read again. Downloaded from VSS when you first use it.
 - **Quality checks and fixes**: more than twenty checks (reading speed, characters per second, line length, minimum and maximum duration, overlaps and minimum gap, scene changes, French typography and style, tu / vous...), most with a fix. Fix all corrects a whole file in one go, and the error list says for each error whether Fix all corrects it (**AUTO**) or leaves it to you (**MANUAL**).
 - **Presets** for the norms you work with: the SW presets (UK / US, English / French), an ITASA preset (Italian) and a Greek preset are built in, and you can make your own in the preset manager.
 - **Text tools**: spell check (also as you type), find and replace, typography for each language, styles, karaoke, split and merge.
-- **Formats**: works on SRT, SSA / ASS and WebVTT files. Save As writes SRT, SSA, ASS, WebVTT, Netflix Timed Text (DFXP), YouTube (SBV), CUE, CSV or plain text. The audio can be exported to WAV.
+- **Formats**: works on SRT, SSA / ASS files; a WebVTT, YouTube (SBV) or Netflix Timed Text (DFXP / TTML) file is converted to SRT. Save As writes SRT, SSA, ASS, WebVTT, Netflix Timed Text (DFXP), YouTube (SBV), CUE, CSV or plain text. The audio can be exported to WAV.
 - **Extensible**: the checks and tools are JavaScript plugins that you can change or add to.
 
 ## Download and install
@@ -65,6 +65,9 @@ Tested before the release:
 
 #### New in this fork
 
+- **Transcribe the audio into a VO** (0.9.6): for a video with no VO, Cohere Transcribe 2.0 writes the VO from its audio, on your PC, in one of its 14 languages, and it becomes the VO of the project. From the AI panel, the Edit menu or Project Properties.
+  - The engine (CPU, or GPU on an NVIDIA card: much faster) and the model (2.31 GB) are downloaded from VSS, after it says what your PC can run; they can be switched or deleted there, and uninstalling removes them.
+  - About 15 seconds for a 45-minute episode on a recent NVIDIA card, about 6 minutes on the processor. Fewer than 3 words out of 100 wrong on English episodes: a draft to read again.
 - **Scene changes to the frame, built in (scenecut)**, to choose in Preferences → WAV display. The ffmpeg method (from Enhanced, kept in VSS 2) stays the default: it is faster, but less precise.
   - Flashes, explosions and light changes are rejected, and nothing extra needs to be installed.
   - On a 43-minute test video, scenecut found the same 858 cuts as a reference OpenCV implementation, with far fewer false detections than the ffmpeg method.
@@ -222,7 +225,7 @@ Everything above is new for you.
 
 Your checks, presets, columns and tools are all still there. What is new for you:
 
-- **The VSS 2 base**: Unicode throughout, themes and a modern interface for Windows 10 / 11, the AI panel, the translation memory, CrispASR speech recognition, Split subtitle, the VO tools ("No VO", Align VO to the cursor, Shift all VO) and the other additions listed for Enhanced below.
+- **The VSS 2 base**: Unicode throughout, themes and a modern interface for Windows 10 / 11, the AI panel, the translation memory, local translation with CrispASR, Split subtitle, the VO tools ("No VO", Align VO to the cursor, Shift all VO) and the other additions listed for Enhanced below.
 - **What Enhanced added and VSS 2 kept**, such as scene change detection with ffmpeg over the whole video. Spirit used the video's keyframes, or ran its separate generate_scenechange_file tool (AviSynth + MVTools2).
 - **Greek and Italian**: their checks, their presets and their dictionaries.
 - **Everything under "New in this fork"** and the **Improvements** above.
@@ -235,7 +238,7 @@ You get everything above, plus everything VSS 2 added to Enhanced:
 - Unicode throughout, themes, and a modern interface for Windows 10 / 11.
 - **The AI panel**: a suggested translation of the VO, one subtitle at a time, with a Claude, ChatGPT or Gemini API key.
 - **Translation memory**: series, terminology, acronyms, nomenclature, toponyms, history, import / export.
-- **CrispASR**: speech recognition and translation of the audio.
+- **CrispASR**: local translation of a subtitle (MADLAD-400 model) and, since 0.9.6, the transcription of the audio into a VO, with the same engine.
 - **Split subtitle** (into N files) and "Split at cursor".
 - The video window locked next to the columns.
 - "No VO (sign/caption)", Align VO to the cursor, and Shift all VO.
@@ -260,4 +263,4 @@ Delphi 13 (RAD Studio 13), with `build.ps1`. See `Readme_Sources.txt` for the co
 
 ## License and credits
 
-GPL v2 (see `Copying.txt`). VisualSubSync by Christophe Paris ([original project](https://sourceforge.net/projects/visualsubsync/)), Enhanced by Red5goahead ([VisualSubSync-Enhanced](https://github.com/Red5goahead/VisualSubSync-Enhanced)), VSS 2 by fansubbers.gr, Spirit edition and its plugins by Spirit, with thyresias and Nathbot for some of them. Third-party components and their licenses: `ATTRIBUTIONS.txt`.
+GPL v2 (see `Copying.txt`). VisualSubSync by Christophe Paris ([original project](https://sourceforge.net/projects/visualsubsync/)), Enhanced by Red5goahead ([VisualSubSync-Enhanced](https://github.com/Red5goahead/VisualSubSync-Enhanced)), VSS 2 by fansubbers.gr, Spirit edition and its plugins by Spirit, with thyresias and Nathbot for some of them. The transcription uses CrispASR (MIT) and the Cohere Transcribe 2.0 model (Apache-2.0), downloaded when it is first used. Third-party components and their licenses: `ATTRIBUTIONS.txt`.

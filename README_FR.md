@@ -12,11 +12,11 @@ Chaque réplique de la version originale (VO) s'affiche à côté du sous-titre 
 - **Aide de l'IA**, dans le panneau IA (à côté des sous-titres ou dans sa propre fenêtre), avec un abonnement personnel **Claude** ou **ChatGPT**, une **IA locale** qui tourne sur le PC (Ollama, LM Studio…) ou une clé API : un onglet **Translate / check** pour traduire, raccourcir, relire, vérifier les noms et les termes, le tu / vous et les jeux de mots, sur un sous-titre (avec plusieurs propositions au choix), une sélection ou tout l'épisode. L'IA suit les règles du preset et peut d'abord lire tout l'épisode pour connaître l'histoire, les personnages et qui tutoie ou vouvoie qui ; la VO avec son SDH lui indique qui parle. Les réponses sont des propositions : rien ne change tant qu'aucune n'est appliquée, et une proposition ne modifie que le texte, jamais le timing (début, fin) ni le nombre de sous-titres. L'historique indique le nombre de tokens de chaque demande.
 - **Calage sur le son** : le son de la vidéo est affiché sous forme de courbe (la forme d'onde). On crée un sous-titre en sélectionnant la réplique, on déplace son début et sa fin à la souris ou au clavier, on écoute la sélection, et les changements de plan apparaissent sous forme de lignes sur la courbe. La vidéo est lue en même temps, dans sa propre fenêtre ou verrouillée à côté de la liste des sous-titres.
 - **Changements de plan** : détectés sur toute la vidéo (avec ffmpeg, ou à l'image près en ignorant les flashs et les changements de lumière), et **Find scene change in selection** retrouve celui qui manque dans un sous-titre. Les débuts et les fins s'y aimantent, et les vérifications repèrent les sous-titres qui chevauchent un changement de plan.
-- **Reconnaissance vocale** (CrispASR) : en l'absence de VO, le texte et les temps sont tirés directement de l'audio.
+- **Une VO tirée de l'audio** : en l'absence de VO, un modèle de reconnaissance vocale lancé sur le PC (Cohere Transcribe 2.0, 14 langues, sur le processeur ou une carte graphique : NVIDIA, AMD ou Intel) l'écrit à partir de l'audio de la vidéo, texte et temps, à relire. Téléchargé depuis VSS à la première utilisation.
 - **Vérifications et corrections** : plus de vingt vérifications (vitesse de lecture, caractères par seconde, longueur des lignes, durée minimale et maximale, chevauchements et blanc minimum, changements de plan, typographie et style français, tu / vous…), la plupart avec leur correction. Fix all corrige tout un fichier d'un coup, et la liste d'erreurs indique pour chaque erreur si Fix all la corrige (**AUTO**) ou la laisse à corriger à la main (**MANUAL**).
 - **Presets** selon les normes à respecter : les presets SW (UK / US, anglais / français), un preset ITASA (italien) et un preset grec sont intégrés, et le gestionnaire de presets permet de créer ses propres presets.
 - **Outils de texte** : correcteur orthographique (y compris pendant la frappe), recherche et remplacement, typographie propre à chaque langue, styles, karaoké, découpage et fusion.
-- **Formats** : ouvre les fichiers SRT, SSA / ASS et WebVTT. « Save As » enregistre en SRT, SSA, ASS, WebVTT, Netflix Timed Text (DFXP), YouTube (SBV), CUE, CSV ou texte brut. L'audio s'exporte en WAV.
+- **Formats** : ouvre les fichiers SRT, SSA / ASS ; un fichier WebVTT, YouTube (SBV) ou Netflix Timed Text (DFXP / TTML) est converti en SRT. « Save As » enregistre en SRT, SSA, ASS, WebVTT, Netflix Timed Text (DFXP), YouTube (SBV), CUE, CSV ou texte brut. L'audio s'exporte en WAV.
 - **Extensible** : les vérifications et les outils sont des plugins JavaScript qu'on peut modifier ou compléter.
 
 ## Télécharger et installer
@@ -68,6 +68,9 @@ Testé avant la publication :
 
 #### Nouveau dans ce fork
 
+- **Transcrire l'audio en VO** (0.9.6) : pour une vidéo sans VO, Cohere Transcribe 2.0 écrit la VO à partir de son audio, sur le PC, dans l'une de ses 14 langues, et elle devient la VO du projet. Depuis le panneau IA, le menu Edit ou Project Properties.
+  - Le moteur (CPU, ou GPU sur une carte NVIDIA : bien plus rapide) et le modèle (2,31 Go) se téléchargent depuis VSS, après qu'il a indiqué ce que le PC peut faire tourner ; on peut les changer ou les effacer au même endroit, et la désinstallation les supprime.
+  - Environ 15 secondes pour un épisode de 45 minutes sur une carte NVIDIA récente, environ 6 minutes sur le processeur. Moins de 3 mots faux sur 100 sur des épisodes en anglais : un brouillon à relire.
 - **scenecut : la détection des changements de plan à l'image près**, intégrée au programme (à choisir dans Préférences → WAV display). La méthode ffmpeg (venue d'Enhanced et reprise par VSS 2) reste la méthode par défaut : plus rapide, mais moins précise.
   - Les flashs, les explosions et les changements de lumière sont ignorés, et il n'y a rien d'autre à installer.
   - Sur une vidéo de test de 43 minutes, scenecut a trouvé les mêmes 858 coupes qu'une implémentation OpenCV de référence, avec beaucoup moins de fausses détections que la méthode ffmpeg.
@@ -225,7 +228,7 @@ Tout ce qui précède est nouveau.
 
 Les vérifications, presets, colonnes et outils de Spirit sont tous toujours présents. Ce qui est nouveau :
 
-- **La base de VSS 2** : Unicode partout, des thèmes et une interface moderne pour Windows 10 / 11, le panneau IA, la mémoire de traduction, la reconnaissance vocale CrispASR, Split subtitle, les outils de VO (« No VO », aligner la VO sur le curseur, décaler toute la VO) et les autres ajouts listés pour Enhanced ci-dessous.
+- **La base de VSS 2** : Unicode partout, des thèmes et une interface moderne pour Windows 10 / 11, le panneau IA, la mémoire de traduction, la traduction locale avec CrispASR, Split subtitle, les outils de VO (« No VO », aligner la VO sur le curseur, décaler toute la VO) et les autres ajouts listés pour Enhanced ci-dessous.
 - **Ce qu'Enhanced avait ajouté et que VSS 2 a gardé**, par exemple la détection des changements de plan avec ffmpeg sur toute la vidéo. Spirit, lui, prenait les images clés de la vidéo, ou lançait son outil séparé generate_scenechange_file (AviSynth + MVTools2).
 - **Le grec et l'italien** : leurs vérifications, leurs presets et leurs dictionnaires.
 - **Tout ce qui est sous « Nouveau dans ce fork »** et les **Améliorations** ci-dessus.
@@ -238,7 +241,7 @@ Tout ce qui précède, plus tout ce que VSS 2 a ajouté à Enhanced :
 - Unicode partout, des thèmes, et une interface moderne pour Windows 10 / 11.
 - **Le panneau IA** : une traduction suggérée de la VO, un sous-titre à la fois, avec une clé API Claude, ChatGPT ou Gemini.
 - **La mémoire de traduction** : séries, terminologie, acronymes, nomenclature, toponymes, historique, import / export.
-- **CrispASR** : reconnaissance vocale et traduction de l'audio.
+- **CrispASR** : traduction locale d'un sous-titre (modèle MADLAD-400) et, depuis la 0.9.6, la transcription de l'audio en VO, avec le même moteur.
 - **Split subtitle** (en N fichiers) et « Split at cursor ».
 - La fenêtre vidéo verrouillée à côté des colonnes.
 - « No VO (sign/caption) », aligner la VO sur le curseur, et décaler toute la VO.
@@ -263,4 +266,4 @@ Delphi 13 (RAD Studio 13), avec `build.ps1`. Les composants utilisés sont dans 
 
 ## Licence et crédits
 
-GPL v2 (voir `Copying.txt`). VisualSubSync par Christophe Paris ([projet d'origine](https://sourceforge.net/projects/visualsubsync/)), Enhanced par Red5goahead ([VisualSubSync-Enhanced](https://github.com/Red5goahead/VisualSubSync-Enhanced)), VSS 2 par fansubbers.gr, l'édition Spirit et ses plugins par Spirit, avec thyresias et Nathbot pour certains. Composants tiers et leurs licences : `ATTRIBUTIONS.txt`.
+GPL v2 (voir `Copying.txt`). VisualSubSync par Christophe Paris ([projet d'origine](https://sourceforge.net/projects/visualsubsync/)), Enhanced par Red5goahead ([VisualSubSync-Enhanced](https://github.com/Red5goahead/VisualSubSync-Enhanced)), VSS 2 par fansubbers.gr, l'édition Spirit et ses plugins par Spirit, avec thyresias et Nathbot pour certains. La transcription utilise CrispASR (MIT) et le modèle Cohere Transcribe 2.0 (Apache-2.0), téléchargés à la première utilisation. Composants tiers et leurs licences : `ATTRIBUTIONS.txt`.

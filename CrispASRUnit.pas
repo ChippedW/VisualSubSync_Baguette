@@ -74,6 +74,13 @@ procedure CrispSaveFolder(const IniFilename, Folder, Version, Backends : string)
 // known yet (e.g. a folder found next to VSS), runs --version once and
 // saves folder, version and backends in the ini.
 function CrispEnsureVersionInfo(const IniFilename, AppDataSubFolder : string) : TCrispFolderInfo;
+// 0.9.6: the folder of VSS's one CrispASR, for the translation and the
+// transcription alike: the folder of the ini when it is set, else the one
+// of VSS's two places that has crispasr.exe (next to VSS, then the local
+// application data), else where VSS installs it (CrispDefaultInstallFolder).
+function CrispEngineFolder(const IniFilename, AppDataSubFolder : string) : string;
+// One of VSS's two own places (not e.g. Subtitle Edit's folder).
+function CrispIsOwnFolder(const Folder, AppDataSubFolder : string) : Boolean;
 
 // Version ----------------------------------------------------------------
 // Runs "crispasr.exe --version". Version = e.g. 0.8.50, Backends = the
@@ -110,7 +117,7 @@ var
 implementation
 
 uses
-  System.IniFiles, Winapi.ShlObj;
+  System.IniFiles, Winapi.ShlObj, CrispASRDownloadUnit;
 
 const
   MADLAD_LANGUAGES : array[0..418] of string = (
@@ -315,10 +322,17 @@ begin
 end;
 
 function CrispEnsureVersionInfo(const IniFilename, AppDataSubFolder : string) : TCrispFolderInfo;
-var Version, Backends : string;
+var Version, Backends, Sv : string;
 begin
   Result := CrispGetFolderInfo(IniFilename, AppDataSubFolder);
-  if Result.EngineFound and (Result.Version = '') and (Result.Backends = '') then
+  // 0.9.6: the version saved in the settings is asked again when the build
+  // in the folder says another one (.installed.sha256: changed by another
+  // copy of VSS, or by hand).
+  Sv := '';
+  if Result.EngineFound then
+    Sv := CrispReadSidecarVersion(Result.Folder);
+  if Result.EngineFound and (((Result.Version = '') and (Result.Backends = '')) or
+     ((Sv <> '') and not SameText(Sv, Result.Version))) then
   begin
     if CrispQueryVersion(Result.Folder, Version, Backends) then
     begin
@@ -327,6 +341,29 @@ begin
       Result.Backends := Backends;
     end;
   end;
+end;
+
+function CrispEngineFolder(const IniFilename, AppDataSubFolder : string) : string;
+var V, B, F : string;
+begin
+  F := ExcludeTrailingPathDelimiter(Trim(ReadIniFolder(IniFilename, V, B)));
+  if F <> '' then
+    Exit(F);
+  F := ExtractFilePath(ParamStr(0)) + 'CrispASR';
+  if FileExists(CrispExePath(F)) then
+    Exit(F);
+  F := CrispLocalAppDataFolder(AppDataSubFolder);
+  if (F <> '') and FileExists(CrispExePath(F)) then
+    Exit(F);
+  Result := ExcludeTrailingPathDelimiter(CrispDefaultInstallFolder(AppDataSubFolder));
+end;
+
+function CrispIsOwnFolder(const Folder, AppDataSubFolder : string) : Boolean;
+var F : string;
+begin
+  F := ExcludeTrailingPathDelimiter(Folder);
+  Result := SameText(F, ExcludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)) + 'CrispASR')) or
+    SameText(F, ExcludeTrailingPathDelimiter(CrispLocalAppDataFolder(AppDataSubFolder)));
 end;
 
 //------------------------------------------------------------------------------

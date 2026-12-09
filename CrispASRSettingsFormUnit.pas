@@ -264,7 +264,7 @@ begin
   end;
   case TCrispASRDownloadForm.Run('MADLAD model - ' + CRISPASR_MODEL_NAME +
     ' (' + CRISPASR_MODEL_SIZE_TEXT + ')', CRISPASR_MODEL_URL,
-    CrispModelPath(Folder), '', Err) of
+    CrispModelPath(Folder), CRISPASR_MODEL_SHA256, Err) of
     cdoOK:
       Result := True;
     cdoFailed:
@@ -296,7 +296,10 @@ begin
       MB_YESNO or MB_ICONQUESTION or MB_DEFBUTTON2) <> IDYES then
       Exit;
 
-  Variant := CrispDefaultVariant(FIniFilename, Folder);
+  // The installed build, else the one recommended for this PC (0.9.6).
+  Variant := '';
+  if FileExists(CrispExePath(Folder)) then
+    Variant := CrispReadSidecarVariant(Folder);
   if not TCrispASRVariantForm.Execute(Variant) then
     Exit;
   if not ConfirmFolder(Folder) then
@@ -318,11 +321,11 @@ begin
 
   Screen.Cursor := crHourGlass;
   try
-    Ok := CrispExtractEngine(ZipFile, Folder, Err);
+    // 0.9.6: the files of the build there before are deleted first
+    Ok := CrispInstallEngine(Folder, ZipFile, Variant, Err);
     DeleteFile(ZipFile);
     if Ok then
     begin
-      CrispWriteSidecar(Folder, Variant);
       if not CrispQueryVersion(Folder, Version, Backends) then
       begin
         Version := '';

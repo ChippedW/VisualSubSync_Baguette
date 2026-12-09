@@ -4,6 +4,39 @@ Toutes les versions de VisualSubSync_Baguette, de la plus récente à la plus an
 
 English version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.9.6 bêta]
+
+Pour mettre à jour : lancer le nouvel installeur par-dessus la 0.9.5 (les réglages sont gardés), ou copier le contenu du nouveau zip portable par-dessus le dossier existant.
+
+### Nouveautés
+
+- **Transcrire l'audio en VO**, pour une vidéo sans VO : un modèle de reconnaissance vocale, lancé sur le PC, écrit la VO à partir de l'audio de la vidéo, et elle devient la VO du projet (`<vidéo>.<langue>.transcribed.srt`, à côté de la vidéo). Le modèle est **Cohere Transcribe 2.0** (2B, licence Apache-2.0), lancé par CrispASR 0.8.57. Il connaît 14 langues, choisies dans une liste avant de commencer : allemand, anglais, arabe, chinois, coréen, espagnol, français, grec, italien, japonais, néerlandais, polonais, portugais, vietnamien. Sur une dizaine d'épisodes en anglais, moins de 3 mots sur 100 étaient faux : c'est un brouillon à relire, pas une VO officielle.
+  - Où : *Transcribe* sur la ligne VO du panneau IA (tant que le projet n'a pas de VO), *Edit → Transcribe the audio into a VO...*, et *Transcribe* dans le cadre VO de File → Project Properties.
+  - **Téléchargé depuis VSS, rien à installer à la main** : *Engine and model...* indique ce que le PC a (processeur, AVX2, mémoire, place libre, cartes graphiques, pilote NVIDIA) et laquelle des 5 versions du moteur peut y tourner, puis télécharge la version choisie et le modèle (2,31 Go), chacun vérifié (taille et SHA-256) avant d'être utilisé. Les 5 versions : **CUDA 12** (une carte NVIDIA, GeForce GTX 10 ou plus récente, 839 Mo), **CUDA 13** (une carte NVIDIA, GeForce RTX 20 ou plus récente, et un pilote récent, 615 Mo), **Vulkan** (une carte graphique de n'importe quelle marque, AMD et Intel aussi, avec 4 Go de mémoire à elle, 38 Mo), **CPU** (un processeur avec AVX2, 9,9 Mo) et **CPU - Legacy** (un processeur plus ancien, sans AVX2, 9,3 Mo). La meilleure pour le PC est choisie et marquée *recommended* ; une version qui ne peut pas y tourner est grisée, avec la raison (pas de carte, carte trop ancienne ou avec trop peu de mémoire, pilote trop ancien, pas d'AVX2). *Transcribe* reste grisé tant que le moteur et le modèle ne sont pas là. La vérification ne fait que lire (Windows, et nvidia-smi pour NVIDIA) : rien n'est installé dans Windows. La version peut être changée plus tard, et le moteur et le modèle peuvent être effacés dans la même fenêtre.
+  - **On voit où ça en est** : une barre, les minutes d'audio faites et le temps restant (*31 min of 45 min of audio transcribed (69 %) - about 2 min left*). Pour cela, VSS coupe l'audio en morceaux d'environ 2 minutes, chacun au moment le plus calme tout près (jamais dans un mot), et le moteur les fait l'un après l'autre en une seule fois. Mesuré sur 3 épisodes d'environ 45 minutes contre leur VO officielle : autant de mots justes qu'en un seul morceau (7,26 % des mots diffèrent, 7,20 % en un seul morceau), et les sous-titres commencent aux mêmes endroits.
+  - Mesuré sur un épisode de 45 minutes, du clic à la VO : CUDA 12 ou 13 (RTX 4090) environ 20 secondes et 3,4 Go de mémoire vidéo ; Vulkan sur la même carte environ 1 minute ; CPU (8 threads) environ 6 minutes et 4,4 Go de mémoire ; CPU - Legacy (sans AVX2) environ 1 h 15.
+  - **Un téléchargement qui échoue le dit** : *Download failed*, puis pourquoi en mots simples (pas de connexion internet, site introuvable ou injoignable, connexion coupée, fichier refusé par le site, fichier qui n'est pas celui attendu, pas assez de place) et quoi faire. Rien n'est laissé à moitié installé : ce qui était là avant reste tel quel.
+  - Le modèle n'est chargé que pendant la transcription : il tourne dans un programme à part, qui se ferme quand la VO est écrite, quand on clique sur *Cancel* ou quand VSS se ferme. Si le GPU échoue, VSS refait la transcription sur le processeur et le signale.
+  - **Un seul CrispASR pour la transcription et la traduction** : *Translate with CrispASR...* (MADLAD, clic droit dans le texte) utilise le même moteur, dans le même dossier (`CrispASR`, là où il était déjà) : une version téléchargée dans une fenêtre sert aux deux, et le modèle MADLAD déjà téléchargé reste.
+
+### Améliorations
+
+- **Subtitle Edit n'est plus nécessaire : VSS lit et écrit lui-même le WebVTT, le format YouTube (SBV) et le Netflix Timed Text (DFXP).** Le « Save As » dans ces trois formats, un `.vtt`, `.sbv`, `.dfxp` ou `.ttml` choisi dans New project, et un `.vtt` ouvert depuis l'Explorateur n'utilisent plus Subtitle Edit, qui n'est plus installé (ni le .NET Framework 4 qu'il demandait).
+  - Les fichiers sont meilleurs que ceux de Subtitle Edit. Sur 9 fichiers de sous-titres (4 297 sous-titres), ses fichiers WebVTT avaient 552 endroits pas valides (`&`, `<` et `-->` pas échappés, `<font>` laissé) ; ceux de VSS n'en ont aucun. Son DFXP écrivait le souligné comme du texte et échouait sur un fichier ; ceux de VSS sont tous valides.
+  - Les fichiers d'autres programmes sont mieux lus : en WebVTT, les couleurs, les noms des personnages, les temps de karaoké et `&amp;` ne restent plus dans le texte, et un sous-titre en haut de l'écran reste en haut ; en DFXP / TTML, les styles, les positions et les temps en images ou en ticks sont gardés, et deux mots ne sont plus collés.
+  - Ce qu'un format ne peut pas garder est laissé de côté : le SBV n'a pas de position, le DFXP seulement haut ou bas, et une couleur que le WebVTT ne nomme pas (orange...) est enlevée, le texte gardé.
+
+- **Translate with CrispASR : CrispASR 0.8.57** (au lieu de 0.8.50), avec les mêmes traductions (15 lignes sur 15 identiques, sur les 5 versions). Sa fenêtre *Download...* indique quelles versions peuvent tourner sur le PC, en recommande une et grise les autres, avec la raison. Le modèle MADLAD est maintenant vérifié (SHA-256) une fois téléchargé, et changer de version efface d'abord les fichiers de l'ancienne (un fichier de l'ancienne version pouvait être chargé par la nouvelle). Un moteur 0.8.50 installé par la 0.9.5 traduit toujours ; la transcription demande de le mettre à jour (*Update*).
+
+### Autres
+
+- *Cancel* pendant un téléchargement (transcription, et *Translate with CrispASR...*) arrête maintenant tout de suite quand la connexion n'envoie plus rien : avant, il pouvait attendre une minute.
+- **La désinstallation supprime ce que VSS a téléchargé** : les moteurs et modèles de CrispASR, pour la transcription et la traduction (le dossier `CrispASR` des données utilisateur, et celui à côté du programme). Les réglages, presets, dictionnaires et la mémoire de traduction sont gardés, comme avant.
+
+### Corrections de bugs
+
+- **New project, un WebVTT ou un DFXP choisi comme fichier de sous-titres** : quand un fichier portant le nom déjà dans la case existait, le projet gardait les anciens sous-titres sans rien dire ; avec la case vide, rien n'était choisi. Le SRT est maintenant créé à côté du fichier choisi, un SRT existant n'est remplacé que si on le confirme, et il est choisi. Avec *All files* affiché, un `.vtt` était pris pour un SRT : il est maintenant converti lui aussi.
+
 ## [0.9.5 bêta]
 
 Pour mettre à jour : lancer le nouvel installeur par-dessus la 0.9.4 (les réglages sont gardés), ou copier le contenu du nouveau zip portable par-dessus le dossier existant.

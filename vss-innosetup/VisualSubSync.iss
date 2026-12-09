@@ -14,7 +14,7 @@
 ; An installed copy keeps its settings, presets of the user and data in
 ; %LOCALAPPDATA%\VisualSubSync_Baguette (the program sees unins000.exe next to it).
 ; Nothing is written next to the program and nothing of the user is removed
-; on uninstall.
+; on uninstall: only what VSS downloaded itself (see [UninstallDelete]).
 
 #define MyAppName "VisualSubSync_Baguette"
 ; The project builds bin\VisualSubSync.exe; it is installed under the
@@ -30,8 +30,8 @@
 #define MyAppVersion GetVersionNumbersString(AddBackslash(SourcePath) + Fork + "\bin\" + MySrcExeName)
 ; Shown to the user and in the setup file name: "0.9.1 beta" / "0.9.1-beta"
 ; (keep it the same as AppVersionText in GlobalUnit.pas).
-#define MyAppDisplayVersion "0.9.5 beta"
-#define MyAppFileVersion "0.9.5-beta"
+#define MyAppDisplayVersion "0.9.6 beta"
+#define MyAppFileVersion "0.9.6-beta"
 
 [Setup]
 AppId={{9BD93271-07D6-46CE-9670-7CE35B9820ED}
@@ -92,6 +92,20 @@ Type: files; Name: "{app}\jsplugin\common\*.js"
 Type: files; Name: "{app}\jsplugin\general\*.js"
 ; Not needed any more: SQLite is built into the exe
 Type: files; Name: "{app}\sqlite3.dll"
+; Not needed any more: VSS reads and writes WebVTT, SBV and DFXP itself.
+; Only the two files an older version installed (its folder only if empty).
+Type: files; Name: "{app}\SE\SubtitleEdit.exe"
+Type: files; Name: "{app}\SE\Settings.xml"
+Type: dirifempty; Name: "{app}\SE"
+
+[UninstallDelete]
+; What VSS downloads itself, never the user's files or settings: CrispASR
+; (one engine for "Translate with CrispASR" and "Transcribe the audio") with
+; its models (MADLAD, Cohere Transcribe 2.0) when it is in one of VSS's own
+; places (a CrispASR folder chosen elsewhere, e.g. Subtitle Edit's, is not
+; touched).
+Type: filesandordirs; Name: "{localappdata}\VisualSubSync_Baguette\CrispASR"
+Type: filesandordirs; Name: "{app}\CrispASR"
 
 [Files]
 ; The program (the fork)
@@ -106,12 +120,11 @@ Source: "{#Fork}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Fork}\Readme_Sources.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Fork}\CHANGES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Fork}\SPIRIT_FEATURES.md"; DestDir: "{app}"; Flags: ignoreversion
-; Runtime files of VSS 2 (DLLs, codecs, ffmpeg / mkvtoolnix, Subtitle Edit, web pages, dictionaries)
+; Runtime files of VSS 2 (DLLs, codecs, ffmpeg / mkvtoolnix, web pages, dictionaries)
 Source: "{#Runtime}\*.dll"; DestDir: "{app}"; Excludes: "sqlite3.dll"; Flags: ignoreversion
 Source: "{#Runtime}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Runtime}\codecLav\*"; DestDir: "{app}\codecLav"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Runtime}\mkvtoolnix\*"; DestDir: "{app}\mkvtoolnix"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Runtime}\SE\*"; DestDir: "{app}\SE"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Runtime}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Runtime}\dict\*"; DestDir: "{app}\dict"; Flags: ignoreversion
 

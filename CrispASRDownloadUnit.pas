@@ -1,31 +1,36 @@
 unit CrispASRDownloadUnit;
 
 // FEATURE: CrispASR download (Antonis+Trias, 13/11/2026) -- step 2 of
-// "Translate with CrispASR...". Pinned to CrispASR v0.8.50, the version
-// Subtitle Edit downloads (CrispAsrDownloadService.cs); the SHA-256 of each
-// zip is the v0.8.50 one from Subtitle Edit's DownloadHashManager.cs.
+// "Translate with CrispASR...".
 //
-// The .installed.sha256 file written next to crispasr.exe is the same as
-// Subtitle Edit's: first line the build key (e.g. CrispAsr.Windows.Cpu),
-// second line the SHA-256 of the zip -- so Subtitle Edit also recognises a
-// CrispASR that VSS installed, and VSS knows which build is in a folder
-// that Subtitle Edit installed.
+// 0.9.6: ONE CrispASR for "Translate with CrispASR" (MADLAD) and "Transcribe
+// the audio" (Cohere Transcribe 2.0, which needs 0.8.57 or newer): pinned to
+// CrispASR v0.8.57, its five Windows builds, the SHA-256 of each zip from
+// the GitHub release (asset digests). Before 0.9.6: v0.8.50, the version
+// Subtitle Edit downloads; a 0.8.50 build is still recognised by its hash
+// (the translation runs on it, the transcription asks for the update).
 //
-// The MADLAD model has no published hash: its size is checked against the
-// size the server announces, so a cut-off download is never kept.
+// The .installed.sha256 file written next to crispasr.exe has Subtitle
+// Edit's format: first line the build key (e.g. CrispAsr.Windows.Cpu),
+// second line the SHA-256 of the zip -- VSS knows which build (and, by the
+// hash, which version) is in a folder, also one Subtitle Edit installed.
+//
+// The MADLAD model: its SHA-256 is the one Hugging Face gives for the file
+// (X-Linked-ETag), checked after the download (0.9.6; before: its size only).
 
 interface
 
 uses
-  Winapi.Windows, System.SysUtils, System.Classes, System.SyncObjs;
+  Winapi.Windows, System.SysUtils, System.Classes, System.SyncObjs, System.Net.HttpClient;
 
 const
-  CRISPASR_PINNED_VERSION = '0.8.50';
+  CRISPASR_PINNED_VERSION = '0.8.57';
   CRISPASR_RELEASE_URL =
-    'https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.50/';
+    'https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.57/';
   CRISPASR_MODEL_URL =
     'https://huggingface.co/cstr/madlad400-3b-mt-GGUF/resolve/main/madlad400-3b-mt-q4_k.gguf';
   CRISPASR_MODEL_SIZE_TEXT = '2.04 GB';
+  CRISPASR_MODEL_SHA256 = '2c855ceb7cda790aa217bc760a73d07b5aa156b33dbd6a96a7b15a3501bf41c2';
   CRISPASR_SIDECAR_NAME = '.installed.sha256';
 
   // Variants (as in Subtitle Edit): cpu, cpu-legacy, vulkan, cuda (CUDA 12), cuda13
@@ -43,6 +48,10 @@ type
     FCancelRequested : Boolean;
     FSpaceChecked : Boolean;
     FNoSpace : Boolean;
+    // 0.9.6: the request, so that Cancel can close it at once (a connection
+    // that sends nothing more never calls ReceiveData: Cancel waited for
+    // the 60 s time out of Windows)
+    FRequest : IHTTPRequest;
     procedure ReceiveData(const Sender : TObject; AContentLength : Int64;
       AReadCount : Int64; var AAbort : Boolean);
   protected
@@ -64,6 +73,8 @@ function CrispVariantIsValid(const Variant : string) : Boolean;
 function CrispVariantZipName(const Variant : string) : string;
 function CrispVariantUrl(const Variant : string) : string;
 function CrispVariantSha256(const Variant : string) : string;
+// The size of the zip in bytes (GitHub release).
+function CrispVariantZipSize(const Variant : string) : Int64;
 // Subtitle Edit's build key, e.g. CrispAsr.Windows.Cpu
 function CrispVariantKey(const Variant : string) : string;
 function CrispVariantFromKey(const Key : string) : string;
@@ -72,7 +83,19 @@ function CrispVariantDisplayName(const Variant : string) : string;
 
 // The build in a folder: from the .installed.sha256 file ('' = unknown).
 function CrispReadSidecarVariant(const Folder : string) : string;
+// The version of the build in a folder, from the hash in .installed.sha256:
+// CRISPASR_PINNED_VERSION, '0.8.50', or '' (no file, or a zip VSS does not
+// know, e.g. from a newer Subtitle Edit: crispasr --version then tells).
+function CrispReadSidecarVersion(const Folder : string) : string;
 procedure CrispWriteSidecar(const Folder, Variant : string);
+// Installs a downloaded zip in Folder: the files of the engine there before
+// (any build) are deleted first -- a DLL of another build left behind could
+// be loaded by the new one --, then the zip is unpacked and .installed.sha256
+// written. The models folder is never touched.
+function CrispInstallEngine(const Folder, ZipFile, Variant : string; out ErrorText : string) : Boolean;
+// Deletes the files of the engine in Folder (crispasr*.exe, the DLLs, its
+// licence files, .installed.sha256), nothing else: the models stay.
+function CrispDeleteEngineFiles(const Folder : string; out ErrorText : string) : Boolean;
 // The build to offer by default: the ini, then the folder's sidecar, then cpu.
 function CrispDefaultVariant(const IniFilename, Folder : string) : string;
 procedure CrispSaveVariant(const IniFilename, Variant : string);
@@ -99,15 +122,26 @@ implementation
 
 uses
   System.IniFiles, System.Hash, System.IOUtils, System.Types, System.Zip,
-  System.Net.HttpClient, System.Net.URLClient, CrispASRUnit;
+  System.StrUtils, System.Net.URLClient, CrispASRUnit;
 
 const
+  // v0.8.57 (GitHub release asset digests, checked again on the downloads)
   VARIANT_SHA256 : array[0..4] of string = (
-    '03565a3c60249ead81b6934f719af3ef09f48d28121d4231490db1c43522c53e',  // cpu
-    '4f5d6ef087a6bd6ba5d88fcecb4485320a88c7b762aee1a4b856350484f39ba7',  // cpu-legacy
-    'ac6fbfd527d782d7b999a135721dd131d76b18016283256c842b8f12411b1978',  // vulkan
-    'a65777ec0149114f54546a3b6b146059b744ae7b9024b35e30e29fcff8729da0',  // cuda (12)
-    'f26ded177372f584f87f2644340d94ece7346ce7b7b8bc4c068a09333bd6b120'); // cuda13
+    '08beddf6eb2fed9e4c099211945e0ddb591c16b8825edee46b664a2b2d04807e',  // cpu
+    '58bc5caa5c41ebb96d5ef6ec34777b071882e203669b501acc0d445ea3f12e01',  // cpu-legacy
+    '71170db79c9d0e42f1d652a98eabca19198e5eaceb517201437c9d28a38db568',  // vulkan
+    '4b05f79318c5938f476ff850b4493b21ea30dd1200d9fc4ff2c0a857d004df6a',  // cuda (12)
+    '9f9f15195794cb9b284bac6d5d0ea7b3e10bcd0d3a8d01d477de0c34625e844c'); // cuda13
+  VARIANT_ZIP_SIZE : array[0..4] of Int64 = (
+    9898428, 9311363, 38090665, 838953975, 615068799);
+  // v0.8.50 (Subtitle Edit's DownloadHashManager.cs): what VSS 0.9.0-0.9.5
+  // installed, recognised to tell its version.
+  VARIANT_SHA256_0850 : array[0..4] of string = (
+    '03565a3c60249ead81b6934f719af3ef09f48d28121d4231490db1c43522c53e',
+    '4f5d6ef087a6bd6ba5d88fcecb4485320a88c7b762aee1a4b856350484f39ba7',
+    'ac6fbfd527d782d7b999a135721dd131d76b18016283256c842b8f12411b1978',
+    'a65777ec0149114f54546a3b6b146059b744ae7b9024b35e30e29fcff8729da0',
+    'f26ded177372f584f87f2644340d94ece7346ce7b7b8bc4c068a09333bd6b120');
   VARIANT_KEYS : array[0..4] of string = (
     'CrispAsr.Windows.Cpu', 'CrispAsr.Windows.CpuLegacy',
     'CrispAsr.Windows.Vulkan', 'CrispAsr.Windows.Cuda',
@@ -145,6 +179,13 @@ var i : Integer;
 begin
   i := VariantIndex(Variant);
   if i >= 0 then Result := VARIANT_SHA256[i] else Result := '';
+end;
+
+function CrispVariantZipSize(const Variant : string) : Int64;
+var i : Integer;
+begin
+  i := VariantIndex(Variant);
+  if i >= 0 then Result := VARIANT_ZIP_SIZE[i] else Result := 0;
 end;
 
 function CrispVariantKey(const Variant : string) : string;
@@ -191,6 +232,38 @@ begin
     except
       Result := '';
     end;
+  finally
+    L.Free;
+  end;
+end;
+
+function CrispReadSidecarVersion(const Folder : string) : string;
+var L : TStringList;
+    FileName, Sha : string;
+    i : Integer;
+begin
+  Result := '';
+  if Folder = '' then
+    Exit;
+  FileName := IncludeTrailingPathDelimiter(Folder) + CRISPASR_SIDECAR_NAME;
+  if not FileExists(FileName) then
+    Exit;
+  L := TStringList.Create;
+  try
+    try
+      L.LoadFromFile(FileName);
+    except
+      Exit;
+    end;
+    if L.Count < 2 then
+      Exit;
+    Sha := LowerCase(Trim(L[1]));
+    for i := Low(VARIANT_SHA256) to High(VARIANT_SHA256) do
+      if Sha = VARIANT_SHA256[i] then
+        Exit(CRISPASR_PINNED_VERSION);
+    for i := Low(VARIANT_SHA256_0850) to High(VARIANT_SHA256_0850) do
+      if Sha = VARIANT_SHA256_0850[i] then
+        Exit('0.8.50');
   finally
     L.Free;
   end;
@@ -413,6 +486,54 @@ begin
   end;
 end;
 
+function IsEngineFile(const Name : string) : Boolean;
+var Ext : string;
+begin
+  Ext := LowerCase(ExtractFileExt(Name));
+  Result := (Ext = '.dll') or
+    ((Ext = '.exe') and StartsText('crispasr', Name)) or
+    StartsText('LICENSE', Name) or StartsText('THIRD_PARTY_NOTICES', Name) or
+    SameText(Name, CRISPASR_SIDECAR_NAME) or
+    SameText(Name, 'vss-engine.txt'); // test builds of 0.9.6
+end;
+
+function CrispDeleteEngineFiles(const Folder : string; out ErrorText : string) : Boolean;
+var F : string;
+begin
+  Result := True;
+  ErrorText := '';
+  if (Folder = '') or not DirectoryExists(Folder) then
+    Exit;
+  for F in TDirectory.GetFiles(Folder) do
+    if IsEngineFile(ExtractFileName(F)) and not DeleteFile(F) then
+    begin
+      ErrorText := 'Could not delete ' + F + ' (is it in use?).';
+      Result := False;
+    end;
+end;
+
+function CrispInstallEngine(const Folder, ZipFile, Variant : string; out ErrorText : string) : Boolean;
+begin
+  Result := False;
+  ErrorText := '';
+  if not ForceDirectories(Folder) then
+  begin
+    ErrorText := 'Could not create the folder ' + Folder + '.';
+    Exit;
+  end;
+  if not CrispDeleteEngineFiles(Folder, ErrorText) then
+    Exit;
+  if not CrispExtractEngine(ZipFile, Folder, ErrorText) then
+    Exit;
+  if not FileExists(IncludeTrailingPathDelimiter(Folder) + CRISPASR_EXE_NAME) then
+  begin
+    ErrorText := CRISPASR_EXE_NAME + ' was not found in the downloaded archive.';
+    Exit;
+  end;
+  CrispWriteSidecar(Folder, Variant);
+  Result := True;
+end;
+
 //------------------------------------------------------------------------------
 // Download thread
 
@@ -475,6 +596,13 @@ end;
 procedure TCrispDownloadThread.Cancel;
 begin
   FCancelRequested := True;
+  FLock.Enter;
+  try
+    if FRequest <> nil then
+      FRequest.Cancel; // closes the connection: the waiting read ends now
+  finally
+    FLock.Leave;
+  end;
 end;
 
 procedure TCrispDownloadThread.ReceiveData(const Sender : TObject;
@@ -522,14 +650,28 @@ begin
       Http.OnReceiveData := ReceiveData;
       FS := TFileStream.Create(Part, fmCreate);
       try
+        FLock.Enter;
         try
-          Resp := Http.Get(FURL, FS);
+          FRequest := Http.GetRequest('GET', FURL);
+        finally
+          FLock.Leave;
+        end;
+        try
+          if FCancelRequested then
+            Abort;
+          Resp := Http.Execute(FRequest, FS);
         except
           // an abort (Cancel / no room) may raise; handled below
           if not (FCancelRequested or FNoSpace) then
             raise;
         end;
       finally
+        FLock.Enter;
+        try
+          FRequest := nil;
+        finally
+          FLock.Leave;
+        end;
         FS.Free;
       end;
     finally

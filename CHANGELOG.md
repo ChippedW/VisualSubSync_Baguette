@@ -4,6 +4,39 @@ Every version of VisualSubSync_Baguette, newest first. Each version lists its ch
 
 Version française : [CHANGELOG_FR.md](CHANGELOG_FR.md).
 
+## [0.9.6 beta]
+
+To update: run the new installer over 0.9.5 (your settings are kept), or copy the content of the new portable zip over your folder.
+
+### New features
+
+- **Transcribe the audio into a VO**, for a video with no VO: a speech recognition model, run on this PC, writes the VO from the audio of the video, and it becomes the VO of the project (`<video>.<language>.transcribed.srt`, next to the video). The model is **Cohere Transcribe 2.0** (2B, Apache-2.0 licence), run by CrispASR 0.8.57. It knows 14 languages, chosen in a list before it starts: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, Vietnamese. On about ten English episodes, fewer than 3 words out of 100 were wrong: it is a draft to read again, not an official VO.
+  - Where: *Transcribe* on the VO line of the AI panel (while the project has no VO), *Edit → Transcribe the audio into a VO...*, and *Transcribe* in the VO box of File → Project Properties.
+  - **Downloaded from VSS, nothing to install by hand**: *Engine and model...* says what this PC has (processor, AVX2, memory, free space, graphics cards, NVIDIA driver) and which of the 5 builds of the engine can work on it, then downloads the build chosen and the model (2.31 GB), each one checked (size and SHA-256) before it is used. The 5 builds: **CUDA 12** (an NVIDIA card, GeForce GTX 10 or newer, 839 MB), **CUDA 13** (an NVIDIA card, GeForce RTX 20 or newer, and a recent driver, 615 MB), **Vulkan** (a graphics card of any brand, AMD and Intel too, with 4 GB of its own memory, 38 MB), **CPU** (a processor with AVX2, 9.9 MB) and **CPU - Legacy** (an older processor, without AVX2, 9.3 MB). The best one for this PC is chosen and marked *recommended*; a build that cannot work on it is greyed, with why (no card, card too old or with too little memory, driver too old, no AVX2). *Transcribe* stays greyed until the engine and the model are there. The check only reads (Windows, and nvidia-smi for NVIDIA): nothing is installed in Windows. The build can be switched later, and the engine and the model can be deleted in the same window.
+  - **Shows how far it is**: a bar, the minutes of audio done and the time left (*31 min of 45 min of audio transcribed (69 %) - about 2 min left*). For that, VSS cuts the audio into pieces of about 2 minutes, each cut at the quietest moment nearby (never in a word), and the engine does them one after the other in a single run. Measured on 3 episodes of about 45 minutes against their official VO: as many words right as in one piece (7.26 % of the words differ, 7.20 % in one piece), and the subtitles start at the same places.
+  - Measured on a 45-minute episode, from the click to the VO: CUDA 12 or 13 (RTX 4090) about 20 seconds and 3.4 GB of video memory; Vulkan on the same card about 1 minute; CPU (8 threads) about 6 minutes and 4.4 GB of memory; CPU - Legacy (no AVX2) about 1 h 15 min.
+  - **A download that fails says so**: *Download failed*, then why in plain words (no internet connection, site not found or not reached, connection cut, file refused by the site, file not the expected one, not enough space) and what to do. Nothing is left half installed: what was there before stays as it was.
+  - The model is loaded only while it transcribes: it runs in a program of its own that ends when the VO is written, when *Cancel* is clicked, or when VSS closes. If the GPU fails, VSS transcribes again on the processor and says so.
+  - **One CrispASR for the transcription and the translation**: *Translate with CrispASR...* (MADLAD, right-click in the text) uses the same engine, in the same folder (`CrispASR`, where it already was): a build downloaded in one window is used by both, and the MADLAD model already downloaded stays.
+
+### Improvements
+
+- **Subtitle Edit is no longer needed: VSS reads and writes WebVTT, YouTube (SBV) and Netflix Timed Text (DFXP) itself.** Save As in these three formats, a `.vtt`, `.sbv`, `.dfxp` or `.ttml` chosen in New project, and a `.vtt` opened from the Explorer no longer use Subtitle Edit, which is no longer installed (nor the .NET Framework 4 it needed).
+  - The files are better than Subtitle Edit's. On 9 subtitle files (4 297 subtitles), its WebVTT files had 552 places that are not valid WebVTT (`&`, `<` and `-->` not escaped, `<font>` left in); VSS's have none. Its DFXP wrote underlining as text and failed on one file; VSS's are all valid.
+  - Files from other programs are read better: in WebVTT, colours, speaker names, karaoke times and `&amp;` no longer stay in the text, and a subtitle at the top of the screen stays at the top; in DFXP / TTML, the styles, the positions and the times in frames or ticks are kept, and two words no longer get stuck together.
+  - What a format cannot hold is left out: SBV has no position, DFXP only top or bottom, and a colour WebVTT has no name for (orange...) is dropped, the text kept.
+
+- **Translate with CrispASR: CrispASR 0.8.57** (was 0.8.50), with the same translations (15 lines out of 15 the same, on the 5 builds). Its *Download...* window says which builds can work on this PC, recommends one and greys the others, with why. The MADLAD model is now checked (SHA-256) once downloaded, and changing the build deletes the files of the old one first (a file of the old build could be loaded by the new one). An engine 0.8.50 installed by 0.9.5 still translates; the transcription asks to update it (*Update*).
+
+### Other
+
+- *Cancel* during a download (transcription, and *Translate with CrispASR...*) now stops at once when the connection no longer sends anything: before, it could wait a minute.
+- **Uninstalling removes what VSS downloaded**: the engines and models of CrispASR, for the transcription and the translation (the `CrispASR` folder of the user data, and the one next to the program). The settings, presets, dictionaries and translation memory are kept, as before.
+
+### Bug fixes
+
+- **New project, a WebVTT or DFXP chosen as the subtitle file**: when a file with the name already in the box existed, the project silently kept the old subtitles; with the box empty, nothing was chosen. The SRT is now made next to the file chosen, an existing one is replaced only if you say so, and it is chosen. With *All files* shown, a `.vtt` was taken as a SRT: it is now converted too.
+
 ## [0.9.5 beta]
 
 To update: run the new installer over 0.9.4 (your settings are kept), or copy the content of the new portable zip over your folder.

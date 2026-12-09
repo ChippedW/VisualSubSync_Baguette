@@ -939,6 +939,8 @@ type
     // Fork: Checks menu items created in code (see CreateChecksMenuItems).
     MenuItemChecksDetectSC : TTntMenuItem;
     MenuItemCleanSdhVO : TTntMenuItem;
+    // FEATURE (0.9.6): Edit > Transcribe the audio into a VO...
+    MenuItemTranscribe : TTntMenuItem;
     // Fork: AI tab additions, created in code (see CreateAIControls).
     ComboBoxAITask : TComboBox;
     PanelAIProposals : TPanel;
@@ -983,6 +985,9 @@ type
     ButtonAISdhLoad, ButtonAISdhExtract : TTntButton;
     // FEATURE (0.9.5): "Make the VO" on the VO SDH line (no VO yet)
     ButtonAIMakeVO : TTntButton;
+    // FEATURE (0.9.6): "Transcribe" on the VO line (no VO yet)
+    ButtonAITranscribe : TTntButton;
+    FTranscribing : Boolean;
     FAISdhCheckedFile : WideString;
     // FIX (0.9.4): the subtitle file is Greek ANSI (found from its bytes):
     // saved in Greek (1253) whatever the language of the project
@@ -1659,6 +1664,10 @@ type
     function AIMakeVOBlock : WideString;
     procedure UpdateAIVOState;
     procedure ButtonAIMakeVOClick(Sender : TObject);
+    // FEATURE (0.9.6): the VO transcribed from the audio of the video (see
+    // TranscribeUnit)
+    function AITranscribeBlock : WideString;
+    procedure ActionTranscribeClick(Sender : TObject);
     // FEATURE (0.9.5): the VO made from a VO SDH file, and the VO SDH found in
     // the video, also from Project Properties (no project change here).
     function MakeVOFromSdhFile(Wnd : HWND; const Src : WideString; out OutName, Msg : WideString) : Boolean;
@@ -1794,11 +1803,7 @@ type
     procedure ReportUpdateCheck(const Tag, Err : string; Silent : Boolean);
     function GetUTF8Default : boolean;
 
-    procedure ConvertSubToNetFlixFormat(Filename, NewFileName : WideString);
-    procedure ConvertFromSupportedFormat(Filename, NewFileName, Ext : WideString);
-    procedure ConvertSubToYouTubeSbv(Filename, NewFileName : WideString);
-    procedure ConvertSubTowebVTT(Filename, NewFileName : WideString);
-    procedure ExportWithSubtitleEdit(const NewFileName : WideString; FilterIndex : Integer);
+    procedure ExportOtherFormat(const NewFileName : WideString; FilterIndex : Integer);
     procedure SaveSubtitlesInFormat(const NewFileName : WideString; FilterIndex : Integer);
 
   end;
@@ -1931,7 +1936,7 @@ uses Math, StrUtils, FindFormUnit, AboutFormUnit,
   Registry, SourceFileOperationCancel,
   CrispASRUnit, CrispASRTranslateFormUnit, CrispASRSettingsFormUnit,
   SdhCleanUnit, PresetManagerUnit, System.IOUtils, DebugLogUnit,
-  CurrentSettingsFormUnit;
+  CurrentSettingsFormUnit, TranscribeUnit, TranscribeFormUnit, SubFormatsUnit;
 
 {$R *.dfm}
 
@@ -6617,6 +6622,11 @@ begin
   MenuItemCleanSdhVO.Caption := 'Clean the SDH of the VO...';
   MenuItemCleanSdhVO.OnClick := ActionCleanSdhVOClick;
   MenuItemEdit.Insert(MenuItemEdit.IndexOf(SubMenuItemSpellcheck) + 1, MenuItemCleanSdhVO);
+  // FEATURE (0.9.6): under it, the VO transcribed from the audio
+  MenuItemTranscribe := TTntMenuItem.Create(Self);
+  MenuItemTranscribe.Caption := 'Transcribe the audio into a VO...';
+  MenuItemTranscribe.OnClick := ActionTranscribeClick;
+  MenuItemEdit.Insert(MenuItemEdit.IndexOf(MenuItemCleanSdhVO) + 1, MenuItemTranscribe);
   // FEATURE: File > Current settings... (see GetCurrentSettings), under the
   // presets.
   MenuItemCurrentSettings := TTntMenuItem.Create(Self);
@@ -16952,6 +16962,7 @@ procedure TMainForm.ProcessParams;
 var Ext : WideString;
     ProjectFileIni : TIniFile;
     ArgFilename, TmpFilename, NewProjectName, SrtFilename : WideString;
+    ConvError : string;
     I : Integer;
 const VideoExt : array[0..3] of string = ('.avi', '.mkv', '.mp4', '.mka');
 begin
@@ -16980,7 +16991,7 @@ begin
     Ext := WideLowerCase(WideExtractFileExt(ArgFilename));
 
     // FEATURE (fork): a WebVTT file (e.g. opened from the Explorer). As in
-    // New project, it is converted to SRT by Subtitle Edit, next to it, and
+    // New project, it is converted to SRT (SubFormatsUnit), next to it, and
     // the project is made from the SRT. An existing project of the same
     // name is opened instead, and an existing SRT is never replaced.
     if (Ext = '.vtt') then
@@ -16999,16 +17010,10 @@ begin
           [WideExtractFileName(SrtFilename)]), mtInformation, [mbOK], 0);
         Exit;
       end;
-      if not NetFramework4Installed() then
+      if not SubFmtConvertFile(ArgFilename, SrtFilename, ConvError) then
       begin
-        MessageDlg('Opening a WebVTT file requires the .NET Framework 4 to be installed in the system', mtWarning, [mbOk], 0);
-        Exit;
-      end;
-      ConvertFromSupportedFormat(ArgFilename, SrtFilename, 'SRT');
-      if not WideFileExists(SrtFilename) then
-      begin
-        MessageDlg(Format('%s could not be converted to SRT.',
-          [WideExtractFileName(ArgFilename)]), mtWarning, [mbOK], 0);
+        MessageDlg(WideExtractFileName(ArgFilename) + ' could not be converted to SRT: ' +
+          ConvError, mtWarning, [mbOK], 0);
         Exit;
       end;
       ArgFilename := SrtFilename;
@@ -22316,12 +22321,25 @@ begin
   ButtonAIMakeVO.ShowHint := True;
   ButtonAIMakeVO.Visible := False;
   ButtonAIMakeVO.OnClick := ButtonAIMakeVOClick;
+  // FEATURE (0.9.6): "Transcribe", left of "Make the VO"
+  ButtonAITranscribe := TTntButton.Create(Self);
+  ButtonAITranscribe.Name := 'ButtonAITranscribe';
+  ButtonAITranscribe.Parent := PanelAIHeader;
+  ButtonAITranscribe.Caption := 'Transcribe';
+  ButtonAITranscribe.SetBounds(ButtonAIMakeVO.Left - RowH * 5 - 4, RowH * 2 + 12, RowH * 5, RowH);
+  ButtonAITranscribe.Anchors := [akTop, akRight];
+  ButtonAITranscribe.Hint := 'Makes the VO from the audio of the video, as Edit > Transcribe the audio ' +
+    'into a VO.'#13#10'Done on this PC by a speech recognition model (Cohere Transcribe 2.0, 14 ' +
+    'languages), not by the AI of this panel; nothing is sent on the internet.';
+  ButtonAITranscribe.ShowHint := True;
+  ButtonAITranscribe.Visible := False;
+  ButtonAITranscribe.OnClick := ActionTranscribeClick;
   LabelAIVOState := TLabel.Create(Self);
   LabelAIVOState.Parent := PanelAIHeader;
   LabelAIVOState.AutoSize := False;
   LabelAIVOState.Layout := tlCenter;
   LabelAIVOState.EllipsisPosition := epEndEllipsis;
-  LabelAIVOState.SetBounds(6, RowH * 2 + 12, ButtonAIMakeVO.Left - 10, RowH);
+  LabelAIVOState.SetBounds(6, RowH * 2 + 12, ButtonAITranscribe.Left - 10, RowH);
   LabelAIVOState.Anchors := [akLeft, akTop, akRight];
   LabelAIVOState.Font.Style := [fsBold];
   LabelAIVOState.StyleElements := [seClient, seBorder];
@@ -24659,12 +24677,18 @@ begin
     else
       LabelAIVOState.Font.Color := $000060D0;
     LabelAIVOState.Hint := 'Without the VO, the AI cannot translate it, check the meaning or the wordplay.' +
-      #13#10'Give it in File > Project Properties ("Reference VO"), or make it from the VO SDH: "Make the VO".';
+      #13#10'Give it in File > Project Properties ("Reference VO"), make it from the VO SDH: "Make the VO",' +
+      #13#10'or from the audio of the video: "Transcribe".';
     if Why <> '' then
       LabelAIVOState.Hint := LabelAIVOState.Hint + #13#10#13#10 + '"Make the VO" is not possible now: ' + Why;
   end;
   ButtonAIMakeVO.Visible := HasProject and not HasVO;
   ButtonAIMakeVO.Enabled := Why = '';
+  if Assigned(ButtonAITranscribe) then
+  begin
+    ButtonAITranscribe.Visible := HasProject and not HasVO;
+    ButtonAITranscribe.Enabled := AITranscribeBlock = '';
+  end;
 end;
 
 procedure TMainForm.ButtonAIMakeVOClick(Sender : TObject);
@@ -24688,6 +24712,61 @@ begin
     FMakingVO := False;
     UpdateAIVOState;
   end;
+end;
+
+// FEATURE (0.9.6): why "Transcribe" cannot run now ('' = it can).
+function TMainForm.AITranscribeBlock : WideString;
+begin
+  Result := '';
+  if (not Assigned(CurrentProject)) or (CurrentProject.Filename = '') then
+    Exit('Open a project first.');
+  if (CurrentProject.VideoSource = '') or not WideFileExists(CurrentProject.VideoSource) then
+    Exit('The project has no video (File > Project Properties).');
+  if FTranscribing then
+    Exit('The audio is being transcribed.');
+  if FMakingVO then
+    Exit('The VO is being made.');
+  if (Assigned(FAIChecks) and FAIChecks.Running) or FAIBusy or FAIContextRunning then
+    Exit('Wait until the AI has finished (or "Stop now"): the VO goes with its requests.');
+end;
+
+// FEATURE (0.9.6): Edit > Transcribe the audio into a VO..., and
+// "Transcribe" in the AI panel: the VO made from the audio of the video,
+// written next to it, becomes the project's VO (TranscribeFormUnit asks the
+// language and the track).
+procedure TMainForm.ActionTranscribeClick(Sender : TObject);
+var Why : WideString;
+    OutFile, Msg : string;
+begin
+  Why := AITranscribeBlock;
+  if Why <> '' then
+  begin
+    UpdateAIVOState;
+    MessageBoxW(Handle, PWideChar(Why), PWideChar(WideString('Transcribe the audio')),
+      MB_OK or MB_ICONINFORMATION);
+    Exit;
+  end;
+  if AIProjectHasVO then
+    if MessageBoxW(Handle, PWideChar(WideString('The project already has a VO:' + #13#10 +
+      CurrentProject.SubtitlesVO + #13#10#13#10 + 'Make another one from the audio and use it ' +
+      'instead? (The file of the current VO is kept.)')), PWideChar(WideString('Transcribe the audio')),
+      MB_YESNO or MB_ICONQUESTION or MB_DEFBUTTON2) <> IDYES then
+      Exit;
+  FTranscribing := True;
+  UpdateAIVOState;
+  try
+    if not TranscribeVideoToVO(GetIniFilename, CurrentProject.VideoSource, OutFile, Msg) then
+      Exit;
+    CurrentProject.SubtitlesVO := OutFile;
+    SaveProject(CurrentProject, True);
+    LoadVO(CurrentProject.SubtitlesVO);
+    UpdateAISdhState;
+  finally
+    FTranscribing := False;
+    UpdateAIVOState;
+  end;
+  MessageBoxW(Handle, PWideChar(WideString(Msg + #13#10#13#10 + 'It is now the VO of the project.')),
+    PWideChar(WideString('Transcribe the audio')), MB_OK or MB_ICONINFORMATION);
 end;
 
 procedure TMainForm.SetAISdhFile(const F : WideString);
@@ -28507,151 +28586,6 @@ begin
  CurrentProject.IsDirty := True;
 end;
 
-procedure TMainForm.ConvertSubToNetFlixFormat(Filename, NewFileName : WideString);
-var
-  SourceFileOperationCancel : TSourceFileOperationCancel;
-  SEPathCommand : String; ConvertedSubFilePath : String;
-begin
-
-  if not NetFramework4Installed() then
-  begin
-    MessageDlg('Selected format requires the .NET Framework 4 to be installed in the system', mtWarning,[mbOk],0);
-    exit;
-  end;
-
-  SEPathCommand := format('/convert "%s" netflixtimedtext /overwrite', [FileName]);
-
-  SourceFileOperationCancel := TSourceFileOperationCancel.Create(self);
-  SourceFileOperationCancel.SEPath := uppercase(ExtractFileDir(ParamStr(0))+'\SE\SubtitleEdit.exe');
-  SourceFileOperationCancel.SEPathCommand := SEPathCommand;
-  SourceFileOperationCancel.ExecuteSE();
-  SourceFileOperationCancel.Free;
-
-  ConvertedSubFilePath := ExtractFileDir(Filename)+'\'+ChangeFileExt(ExtractFileName(Filename),'')+'.DFXP';
-
-  If FileExists(ConvertedSubFilePath) = true then
-  begin
-    if not SameText(ConvertedSubFilePath, NewFileName) then
-    begin
-      // FIX: the rename failed when the file chosen in Save As already
-      // existed (the dialog had already asked to replace it).
-      if WideFileExists(NewFileName) then
-        System.SysUtils.DeleteFile(NewFileName);
-      WideRenameFile(ConvertedSubFilePath, NewFileName);
-    end;
-  end;
-
-end;
-
-procedure TMainForm.ConvertFromSupportedFormat(Filename, NewFileName, Ext : WideString);
-var
-  SourceFileOperationCancel : TSourceFileOperationCancel;
-  SEPathCommand : String; ConvertedSubFilePath : String;
-begin
-
-  if Uppercase(Ext) = 'SRT' then
-  begin
-    SEPathCommand := format('/convert "%s" SubRip /overwrite', [FileName]);
-    ConvertedSubFilePath := ExtractFileDir(Filename)+'\'+ChangeFileExt(ExtractFileName(Filename),'')+'.SRT';
-  end
-  else if Uppercase(Ext) = 'SSA' then
-  begin
-    SEPathCommand := format('/convert "%s" SubStationAlpha /overwrite', [FileName]);
-    ConvertedSubFilePath := ExtractFileDir(Filename)+'\'+ChangeFileExt(ExtractFileName(Filename),'')+'.SSA';
-  end
-  else if Uppercase(Ext) = 'ASS' then
-  begin
-    SEPathCommand := format('/convert "%s" AdvancedSubStationAlpha /overwrite', [FileName]);
-    ConvertedSubFilePath := ExtractFileDir(Filename)+'\'+ChangeFileExt(ExtractFileName(Filename),'')+'.ASS';
-  end;
-
-  SourceFileOperationCancel := TSourceFileOperationCancel.Create(self);
-  SourceFileOperationCancel.SEPath := uppercase(ExtractFileDir(ParamStr(0))+'\SE\SubtitleEdit.exe');
-  SourceFileOperationCancel.SEPathCommand := SEPathCommand;
-  SourceFileOperationCancel.ExecuteSE();
-  SourceFileOperationCancel.Free;
-
-  If FileExists(ConvertedSubFilePath) = true then
-  begin
-    if ConvertedSubFilePath <> NewFileName then
-    begin
-      WideRenameFile(ConvertedSubFilePath, NewFileName);
-    end;
-  end;
-end;
-
-procedure TMainForm.ConvertSubToYouTubeSbv(Filename, NewFileName : WideString);
-var
-  SourceFileOperationCancel : TSourceFileOperationCancel;
-  SEPathCommand : String; ConvertedSubFilePath : String;
-begin
-
-  if not NetFramework4Installed() then
-  begin
-    MessageDlg('Selected format requires the .NET Framework 4 to be installed in the system', mtWarning,[mbOk],0);
-    exit;
-  end;
-
-  SEPathCommand := format('/convert "%s" YouTubesbv /overwrite', [FileName]);
-
-  SourceFileOperationCancel := TSourceFileOperationCancel.Create(self);
-  SourceFileOperationCancel.SEPath := uppercase(ExtractFileDir(ParamStr(0))+'\SE\SubtitleEdit.exe');
-  SourceFileOperationCancel.SEPathCommand := SEPathCommand;
-  SourceFileOperationCancel.ExecuteSE();
-  SourceFileOperationCancel.Free;
-
-  ConvertedSubFilePath := ExtractFileDir(Filename)+'\'+ChangeFileExt(ExtractFileName(Filename),'')+'.SBV';
-
-  If FileExists(ConvertedSubFilePath) = true then
-  begin
-    if not SameText(ConvertedSubFilePath, NewFileName) then
-    begin
-      // FIX: the rename failed when the file chosen in Save As already
-      // existed (the dialog had already asked to replace it).
-      if WideFileExists(NewFileName) then
-        System.SysUtils.DeleteFile(NewFileName);
-      WideRenameFile(ConvertedSubFilePath, NewFileName);
-    end;
-  end;
-
-end;
-
-procedure TMainForm.ConvertSubTowebVTT(Filename, NewFileName : WideString);
-var
-  SourceFileOperationCancel : TSourceFileOperationCancel;
-  SEPathCommand : String; ConvertedSubFilePath : String;
-begin
-
-  if not NetFramework4Installed() then
-  begin
-    MessageDlg('Selected format requires the .NET Framework 4 to be installed in the system', mtWarning,[mbOk],0);
-    exit;
-  end;
-
-  SEPathCommand := format('/convert "%s" WebVTT /overwrite', [FileName]);
-
-  SourceFileOperationCancel := TSourceFileOperationCancel.Create(self);
-  SourceFileOperationCancel.SEPath := uppercase(ExtractFileDir(ParamStr(0))+'\SE\SubtitleEdit.exe');
-  SourceFileOperationCancel.SEPathCommand := SEPathCommand;
-  SourceFileOperationCancel.ExecuteSE();
-  SourceFileOperationCancel.Free;
-
-  ConvertedSubFilePath := ExtractFileDir(Filename)+'\'+ChangeFileExt(ExtractFileName(Filename),'')+'.VTT';
-
-  If FileExists(ConvertedSubFilePath) = true then
-  begin
-    if not SameText(ConvertedSubFilePath, NewFileName) then
-    begin
-      // FIX: the rename failed when the file chosen in Save As already
-      // existed (the dialog had already asked to replace it).
-      if WideFileExists(NewFileName) then
-        System.SysUtils.DeleteFile(NewFileName);
-      WideRenameFile(ConvertedSubFilePath, NewFileName);
-    end;
-  end;
-
-end;
-
 // Fork: what Save As writes once its dialog is closed, by the type chosen
 // in it (1 = SRT ... 10 = WebVTT, the order of its filter list).
 procedure TMainForm.SaveSubtitlesInFormat(const NewFileName : WideString; FilterIndex : Integer);
@@ -28659,7 +28593,7 @@ var Translator : TTranslator;
 begin
   if (FilterIndex >= 8) then
   begin
-    ExportWithSubtitleEdit(NewFileName, FilterIndex);
+    ExportOtherFormat(NewFileName, FilterIndex);
     Exit;
   end;
   Translator := nil;
@@ -28674,38 +28608,51 @@ begin
   end;
 end;
 
-// FIX: DFXP, SBV and WebVTT (Save As types 8, 9 and 10) are written by
-// SubtitleEdit from a SRT file. It converted the file on disk (the subtitles
+// FIX: DFXP, SBV and WebVTT (Save As types 8, 9 and 10) were written by
+// Subtitle Edit from a SRT file. It converted the file on disk (the subtitles
 // as last saved: the changes not saved yet were missing) and wrote its result
 // next to it with /overwrite, so a file of that name already there was
 // replaced. It now converts the subtitles as they are in the list, from a SRT
 // written in a folder of its own in %TEMP%.
-procedure TMainForm.ExportWithSubtitleEdit(const NewFileName : WideString; FilterIndex : Integer);
-var ExportTmpDir, ExportTmpSrt : WideString;
+// FEATURE (fork): VSS writes these formats itself (SubFormatsUnit), so
+// Subtitle Edit and the .NET Framework 4 are no longer needed. The file is
+// replaced only once it is written whole.
+procedure TMainForm.ExportOtherFormat(const NewFileName : WideString; FilterIndex : Integer);
+var ExportTmpDir, ExportTmpSrt, Ext : WideString;
+    ConvError : string;
+    Ok : Boolean;
 begin
+  case FilterIndex of
+    8 : Ext := '.dfxp';
+    9 : Ext := '.sbv';
+  else
+    Ext := '.vtt';
+  end;
   ExportTmpDir := IncludeTrailingPathDelimiter(TPath.GetTempPath) +
     'VSS_Baguette_export_' + IntToStr(GetCurrentProcessId) + '_' + IntToStr(GetTickCount);
   ForceDirectories(ExportTmpDir);
-  ExportTmpSrt := IncludeTrailingPathDelimiter(ExportTmpDir) +
-    WideChangeFileExt(WideExtractFileName(NewFileName), '.srt');
+  ExportTmpSrt := IncludeTrailingPathDelimiter(ExportTmpDir) + 'export.srt';
   try
     // BackupOnly: no backup copy, and the project keeps its modified state.
     SaveSubtitles(ExportTmpSrt, CurrentProject.SubtitlesFile, True, True, nil, False);
-    if (FilterIndex = 8) then
-      ConvertSubToNetFlixFormat(ExportTmpSrt, NewFileName)
-    else if (FilterIndex = 9) then
-      ConvertSubToYouTubeSbv(ExportTmpSrt, NewFileName)
-    else if (FilterIndex = 10) then
-      ConvertSubToWebVTT(ExportTmpSrt, NewFileName);
+    // The format is the one chosen in the dialog, whatever the extension
+    // typed: written under a name of that format, then renamed.
+    Ok := SubFmtConvertFile(ExportTmpSrt, ExportTmpSrt + Ext, ConvError);
+    if Ok and not MoveFileExW(PWideChar(ExportTmpSrt + Ext), PWideChar(NewFileName),
+      MOVEFILE_REPLACE_EXISTING or MOVEFILE_COPY_ALLOWED) then
+    begin
+      Ok := False;
+      ConvError := SysErrorMessage(GetLastError);
+    end;
   finally
     try
       TDirectory.Delete(ExportTmpDir, True);
     except
     end;
   end;
-  if not WideFileExists(NewFileName) then
+  if not Ok then
     MessageBoxW(Handle, PWideChar(WideString('Cannot write the file "' +
-      NewFileName + '" (the conversion by SubtitleEdit failed).')),
+      NewFileName + '": ' + ConvError)),
       PWideChar(WideString('Error')), MB_OK or MB_ICONERROR);
 end;
 

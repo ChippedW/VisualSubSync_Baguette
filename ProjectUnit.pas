@@ -218,6 +218,9 @@ type
     VOSdhShown : WideString;   // what the field showed: saved only if changed
     // FEATURE (0.9.5): "From the video" and "Make the VO" next to the VO SDH
     bttVOSdhFromVideo, bttMakeVO : TButton;
+    // FEATURE (0.9.6): "Transcribe" next to the VO: the VO from the audio
+    bttTranscribeVO : TButton;
+    procedure bttTranscribeVOClick(Sender: TObject);
     procedure bttBrowseVOSdhFileClick(Sender: TObject);
     procedure bttVOSdhFromVideoClick(Sender: TObject);
     procedure bttMakeVOClick(Sender: TObject);
@@ -247,8 +250,8 @@ implementation
 {$R *.dfm}
 
 uses WAVExtractFormUnit, MiscToolsUnit, IniFiles, MediaInfoDll, CursorManager,ShellApi,
-     MD5,ClipBrd, Main, SourceFileOperationCancel, Types, PreferencesFormUnit, SceneCutUnit,
-     System.IOUtils;
+     MD5,ClipBrd, Main, SourceFileOperationCancel, SubFormatsUnit, Types, PreferencesFormUnit, SceneCutUnit,
+     System.IOUtils, TranscribeFormUnit;
 
 function GetFileSizeEx(hFile: THandle; var FileSize: Int64): BOOL; stdcall;
   external kernel32;
@@ -846,12 +849,41 @@ end;
 //------------------------------------------------------------------------------
 
 procedure TProjectForm.bttBrowseSubtitleFileClick(Sender: TObject);
-var Ext : WideString; 
+var Ext : WideString;
+
+  // FEATURE (fork): a DFXP / TTML, SBV or WebVTT file is converted to SRT
+  // by VSS itself (SubFormatsUnit; it was Subtitle Edit, which needed the
+  // .NET Framework 4), next to it, and that SRT is the subtitle file of the
+  // project. FIX: Subtitle Edit's result was renamed to the name already in
+  // the box: when a file of that name existed, the rename failed and the
+  // project silently kept the old file; with the box empty, nothing was
+  // chosen at all. Now an existing SRT is replaced only if the user says so.
+  function ConvertToSrt(const FileName : WideString) : Boolean;
+  var SrtName : WideString;
+      Err : string;
+  begin
+    Result := False;
+    SrtName := WideChangeFileExt(FileName, '.srt');
+    if WideFileExists(SrtName) and
+      (MessageDlg(WideExtractFileName(SrtName) + ' already exists.' + #13#10 +
+        'Replace it with the subtitles of ' + WideExtractFileName(FileName) + '?',
+        mtConfirmation, [mbYes, mbNo], 0) <> mrYes) then
+      Exit;
+    if not SubFmtConvertFile(FileName, SrtName, Err) then
+    begin
+      MessageDlg(WideExtractFileName(FileName) + ' could not be converted to SRT: ' + Err,
+        mtWarning, [mbOK], 0);
+      Exit;
+    end;
+    EditSubtitleFilename.Text := SrtName;
+    Result := True;
+  end;
+
 begin
   TntOpenDialogBrowseGenericFile.FileName := EditSubtitleFilename.Text;
   TntOpenDialogBrowseGenericFile.Filter := 'SRT files (*.srt)|*.SRT' + '|' +
     'SSA/ASS files (*.ssa,*.ass)|*.SSA;*.ASS' + '|' +
-    'NetflixTimedText (*.dfxp)|*.DFXP' + '|' +
+    'DFXP / TTML (*.dfxp,*.ttml)|*.DFXP;*.TTML' + '|' +
     'YouTubeSbv (*.sbv)|*.SBV' + '|' +
     'WebVTT (*.vtt)|*.VTT' + '|' +
     'All files (*.*)|*.*';
@@ -868,19 +900,12 @@ begin
   if TntOpenDialogBrowseGenericFile.Execute then
   begin
 
-    if (TntOpenDialogBrowseGenericFile.FilterIndex = 3) OR
-       (TntOpenDialogBrowseGenericFile.FilterIndex = 4) OR
-       (TntOpenDialogBrowseGenericFile.FilterIndex = 5) then
+    // By the extension of the file, whatever type is shown in the dialog
+    // (with "All files", a .vtt was taken as a SRT).
+    if SubFmtCanRead(TntOpenDialogBrowseGenericFile.FileName) then
     begin
-
-      if not NetFramework4Installed() then
-      begin
-        MessageDlg('Selected format requires the .NET Framework 4 to be installed in the system', mtWarning,[mbOk],0);
-        exit;
-      end;
-
-      MainForm.ConvertFromSupportedFormat(TntOpenDialogBrowseGenericFile.FileName,
-        EditSubtitleFilename.Text, cbSubtitleFormat.Text);
+      if not ConvertToSrt(TntOpenDialogBrowseGenericFile.FileName) then
+        Exit;
     end
     else
     begin
@@ -1014,6 +1039,30 @@ begin
   EditSubtitleVO.Text := OutName;
   MessageBoxW(Handle, PWideChar(Msg + #13#10#13#10 + 'It is in the VO field: it is used when you click OK.'),
     PWideChar(WideString('Make the VO')), MB_OK or MB_ICONINFORMATION);
+end;
+
+// FEATURE (0.9.6): the VO transcribed from the audio of the video of the
+// field (the same as Edit > Transcribe the audio into a VO); it goes in the
+// VO field, OK uses it.
+procedure TProjectForm.bttTranscribeVOClick(Sender: TObject);
+var OutFile, Msg : string;
+begin
+  if (Trim(EditVideoFilename.Text) = '') or not WideFileExists(Trim(EditVideoFilename.Text)) then
+  begin
+    MessageBoxW(Handle, PWideChar(WideString('Give the video first (the "Video" field).')),
+      PWideChar(WideString('Transcribe the audio')), MB_OK or MB_ICONINFORMATION);
+    Exit;
+  end;
+  if (Trim(EditSubtitleVO.Text) <> '') and WideFileExists(EditSubtitleVO.Text) then
+    if MessageBoxW(Handle, PWideChar(WideString('The project already has a VO:' + #13#10 + EditSubtitleVO.Text +
+      #13#10#13#10 + 'Replace it with a VO transcribed from the audio? (The file of the current VO is ' +
+      'kept.)')), PWideChar(WideString('Transcribe the audio')), MB_YESNO or MB_ICONQUESTION) <> IDYES then
+      Exit;
+  if not TranscribeVideoToVO(GetIniFilename, Trim(EditVideoFilename.Text), OutFile, Msg) then
+    Exit;
+  EditSubtitleVO.Text := OutFile;
+  MessageBoxW(Handle, PWideChar(WideString(Msg + #13#10#13#10 + 'It is in the VO field: it is used when you click OK.')),
+    PWideChar(WideString('Transcribe the audio')), MB_OK or MB_ICONINFORMATION);
 end;
 
 procedure TProjectForm.bttBrowseVOFileClick(Sender: TObject);
@@ -2461,6 +2510,21 @@ begin
   bttVOSdhFromVideo.ShowHint := True;
   bttVOSdhFromVideo.OnClick := bttVOSdhFromVideoClick;
   EditSubtitleVOSdh.Width := bttVOSdhFromVideo.Left - 6 - EditSubtitleVOSdh.Left;
+  // FEATURE (0.9.6): [VO field][Transcribe][...]: the VO made from the audio
+  // of the video
+  bttTranscribeVO := TButton.Create(Self);
+  bttTranscribeVO.Parent := gbVO;
+  bttTranscribeVO.Caption := 'Transcribe';
+  bttTranscribeVO.Width := Canvas.TextWidth(bttTranscribeVO.Caption) + 24;
+  bttTranscribeVO.Height := EditSubtitleVO.Height + 2;
+  bttTranscribeVO.Top := EditSubtitleVO.Top - 1;
+  bttTranscribeVO.Left := bttBrowseSubtitleVO.Left - bttTranscribeVO.Width - 6;
+  bttTranscribeVO.Hint := 'Makes the VO from the audio of the video: <video>.<language>.transcribed.srt, ' +
+    'put in the VO field.'#13#10'Done on this PC by a speech recognition model (Cohere Transcribe 2.0, ' +
+    '14 languages), not by the AI; nothing is sent on the internet.';
+  bttTranscribeVO.ShowHint := True;
+  bttTranscribeVO.OnClick := bttTranscribeVOClick;
+  EditSubtitleVO.Width := bttTranscribeVO.Left - 6 - EditSubtitleVO.Left;
   gbVOSdh.TabOrder := gbVO.TabOrder + 1;
   D := gbVOSdh.Height + 4;
   gbProjectFile.Top := gbProjectFile.Top + D;
