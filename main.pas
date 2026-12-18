@@ -943,6 +943,7 @@ type
     // FEATURE (0.9.6): Edit > Transcribe the audio into a VO...
     MenuItemTranscribe : TTntMenuItem;
     MenuItemCheckDialogs : TTntMenuItem; // 1.0.0
+    MenuItemSubsFromVO : TTntMenuItem; // 1.0.1
     // Fork: AI tab additions, created in code (see CreateAIControls).
     ComboBoxAITask : TComboBox;
     PanelAIProposals : TPanel;
@@ -1722,6 +1723,9 @@ type
     function AddSubsFromVO(Translator : TTranslator) : Integer;
     procedure OfferSubsFromVO;
     procedure SubsFromVOTimer(Sender : TObject);
+    function CanMakeSubsFromVO : Boolean;
+    procedure AskSubsFromVO;
+    procedure ActionSubsFromVOClick(Sender : TObject);
     function PreviewSubtitleFile : WideString;
     function ShowsVOOnEmptyLines : Boolean;
     function WritePreviewSubtitles : WideString;
@@ -6738,6 +6742,12 @@ begin
   MenuItemEdit.Insert(MenuItemEdit.IndexOf(MenuItemTranscribe) + 1, MenuItemCheckDialogs);
   // only for a VO transcribed with Find who speaks (see MenuItemEditOpen)
   MenuItemCheckDialogs.Visible := False;
+  // FEATURE (1.0.1): under them, the question asked after a transcription
+  // (Subtitles from the VO), whenever it is wanted
+  MenuItemSubsFromVO := TTntMenuItem.Create(Self);
+  MenuItemSubsFromVO.Caption := 'Make the subtitles from the VO...';
+  MenuItemSubsFromVO.OnClick := ActionSubsFromVOClick;
+  MenuItemEdit.Insert(MenuItemEdit.IndexOf(MenuItemCheckDialogs) + 1, MenuItemSubsFromVO);
   MenuItemEdit.OnClick := MenuItemEditOpen;
   // FEATURE: File > Current settings... (see GetCurrentSettings), under the
   // presets.
@@ -8867,6 +8877,9 @@ begin
 
         ProjectHasChanged := True;
         SubtitleFileHasChanged := True;
+        // FIX (1.0.1): new subtitles, still empty, with a VO: the same
+        // question as for a new VO (it checks that they are empty)
+        OfferSubsFromVO;
       end;
 
       if (CurrentProject.SubtitlesVO <> ProjectForm.EditSubtitleVO.Text) then
@@ -20131,22 +20144,41 @@ begin
 end;
 
 procedure TMainForm.SubsFromVOTimer(Sender : TObject);
+begin
+  if not IsWindowEnabled(Handle) then
+    Exit; // a window is open in front: later
+  FSubsFromVOTimer.Enabled := False;
+  if CanMakeSubsFromVO then
+    AskSubsFromVO;
+end;
+
+// 1.0.1: a VO, and subtitles still empty (the question never adds subtitles
+// to those already there)
+function TMainForm.CanMakeSubsFromVO : Boolean;
+begin
+  Result := AIProjectHasVO and (CurrentProject.SubtitlesFile <> '') and
+    (WAVDisplayer.RangeList.Count = 0);
+end;
+
+// 1.0.1: Edit > Make the subtitles from the VO...: the same question
+procedure TMainForm.ActionSubsFromVOClick(Sender : TObject);
+begin
+  if CanMakeSubsFromVO then
+    AskSubsFromVO;
+end;
+
+procedure TMainForm.AskSubsFromVO;
 var Msg : WideString;
     Items : TArray<TTrDialogItem>;
     ToCheck : Integer;
     Translator : TTranslator;
 begin
-  if not IsWindowEnabled(Handle) then
-    Exit; // a window is open in front: later
-  FSubsFromVOTimer.Enabled := False;
-  if (not AIProjectHasVO) or (CurrentProject.SubtitlesFile = '') or
-     (WAVDisplayer.RangeList.Count > 0) then
-    Exit;
   Msg := Format('The project has no subtitles yet, and its VO has %d. Make the subtitles from the VO, ' +
     'one for each, with the same times?' + #13#10#13#10 +
     'Empty lines: to translate, by hand or with the AI.' + #13#10 +
     'Text of the VO: to write over it, or for subtitles in the language of the VO.' + #13#10#13#10 +
-    'The VO is not changed. Later: File > Translate..., "Missing only".',
+    'The VO is not changed. Later: Edit > Make the subtitles from the VO..., or File > ' +
+    'Translate..., "Missing only".',
     [WAVDisplayer.RangeListVO.Count]);
   ToCheck := 0;
   if TrReadDialogs(TrDialogsFile(CurrentProject.SubtitlesVO), Items) then
@@ -25170,6 +25202,8 @@ end;
 procedure TMainForm.MenuItemEditOpen(Sender : TObject);
 begin
   MenuItemCheckDialogs.Visible := VOHasDialogsToCheck;
+  // 1.0.1: greyed when the subtitles are not empty: never over them
+  MenuItemSubsFromVO.Enabled := CanMakeSubsFromVO;
 end;
 
 // 1.0.0: goes to the subtitle that covers most of this time (selected in the

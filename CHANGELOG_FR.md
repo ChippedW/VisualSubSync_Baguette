@@ -4,6 +4,21 @@ Toutes les versions de VisualSubSync_Baguette, de la plus récente à la plus an
 
 English version: [CHANGELOG.md](CHANGELOG.md).
 
+## [1.0.1 bêta]
+
+Pour mettre à jour : lancer le nouvel installeur par-dessus la 1.0.0 (les réglages sont gardés), ou copier le contenu du nouveau zip portable par-dessus le dossier existant.
+
+### Nouveautés
+
+- **Transcrire une vidéo où l'on parle plusieurs langues** : la liste des langues commence maintenant par *Automatic (several languages)*. Chaque phrase est alors écrite dans la langue parlée. Avec une seule langue choisie, les passages dans une autre langue sortaient mélangés ou à moitié traduits. Sur un film en français avec une demi-heure en italien, environ un tiers des répliques italiennes sortaient mélangées avec le français choisi ; en automatique, presque toutes sortent justes, et le français ne change pas. La VO s'appelle `<vidéo>.mul.transcribed.srt` (« mul » est le code des fichiers à plusieurs langues). Pour une vidéo dans une seule langue, il faut choisir cette langue, comme le rappelle la fenêtre : en automatique, un passage difficile, comme des cris, peut sortir dans une autre langue. Pour la même raison, l'automatique n'est pas retenu : la transcription suivante repart sur la dernière langue choisie.
+- **Edit → Make the subtitles from the VO...** : la question qui propose de créer les sous-titres à partir de la VO (*Empty lines*, *Text of the VO* ou *No*) peut maintenant se poser quand on veut. Avant, elle ne venait qu'à certains moments, comme après une transcription. La commande est grisée quand le projet n'a pas de VO, ou quand il a déjà des sous-titres, pour ne jamais en créer par-dessus.
+
+### Corrections de bugs
+
+- **Un nouveau fichier de sous-titres vide, choisi dans Project Properties**, ne faisait pas venir la question *Subtitles from the VO*, alors que le projet avait une VO. Elle vient maintenant.
+- **Un fichier `<vidéo>.srt` déjà à côté de la vidéo** : à la création d'un projet, VSS met ce nom dans la case du fichier de sous-titres. Le projet prenait alors ce fichier, par exemple des sous-titres forcés, et enregistrait le travail dedans sans prévenir. Une ligne sous la case le signale maintenant, avec le conseil de taper un autre nom pour de nouveaux sous-titres.
+- **Case du fichier de sous-titres vide** : le message disait seulement *The subtitle file name is missing or is invalid*. Il dit maintenant qu'un projet a besoin d'un fichier de sous-titres, et comment en créer un nouveau.
+
 ## [1.0.0 bêta]
 
 Pour mettre à jour : lancer le nouvel installeur par-dessus la 0.9.6 (les réglages sont gardés), ou copier le contenu du nouveau zip portable par-dessus le dossier existant.

@@ -4,6 +4,21 @@ Every version of VisualSubSync_Baguette, newest first. Each version lists its ch
 
 Version française : [CHANGELOG_FR.md](CHANGELOG_FR.md).
 
+## [1.0.1 beta]
+
+To update: run the new installer over 1.0.0 (your settings are kept), or copy the content of the new portable zip over your folder.
+
+### New features
+
+- **Transcribing a video in several languages**: the list of languages now starts with *Automatic (several languages)*. Each sentence is then written in the language spoken. With one language chosen, passages in another language came out mixed or half translated. Over a French film with half an hour in Italian, about a third of the Italian lines came out mixed with the French chosen; in Automatic, nearly all of them come out right, and the French does not change. The VO is named `<video>.mul.transcribed.srt` ("mul" is the code for files in several languages). For a video in one language, choose that language, as the window says: in Automatic, a hard passage, such as shouting, can come out in another language. For the same reason, Automatic is not kept: the next transcription starts again on the last language chosen.
+- **Edit → Make the subtitles from the VO...**: the question that offers to make the subtitles from the VO (*Empty lines*, *Text of the VO* or *No*) can now be asked whenever you want. Before, it came only at some moments, such as after a transcription. The command is greyed when the project has no VO, or already has subtitles, so it never makes any over them.
+
+### Bug fixes
+
+- **A new, empty subtitle file chosen in Project Properties** did not bring the *Subtitles from the VO* question, though the project had a VO. It comes now.
+- **A `<video>.srt` file already next to the video**: when a project is created, VSS puts this name in the subtitle file box. The project then took that file, forced subtitles for instance, and saved the work into it without a word. A line under the box now says so, with the advice to type another name for new subtitles.
+- **Empty subtitle file box**: the message only said *The subtitle file name is missing or is invalid*. It now says that a project needs a subtitle file, and how to make a new one.
+
 ## [1.0.0 beta]
 
 To update: run the new installer over 0.9.6 (your settings are kept), or copy the content of the new portable zip over your folder.

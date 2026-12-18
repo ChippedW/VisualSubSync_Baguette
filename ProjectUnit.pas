@@ -224,6 +224,11 @@ type
     // change file of the video, ready or not
     lblSceneChangeState : TLabel;
     SceneStateVideo : string; // the video its text is about
+    // FEATURE (1.0.1): under the subtitle file, when a file of that name is
+    // already there (see EditSubtitleFilenameChange)
+    lblSubtitleExists : TLabel;
+    ProjectSubtitles : WideString; // the project's own file ('' when new)
+    procedure EditSubtitleFilenameChange(Sender: TObject);
     procedure ShowSceneChangeState;
     procedure EditVideoFilenameExit(Sender: TObject);
     procedure bttTranscribeVOClick(Sender: TObject);
@@ -548,10 +553,21 @@ begin
   end;  
 
   // We need a least subtitle filename
+  // FIX (1.0.1): the message says what to do (VSS 2: "missing or invalid")
+  if Trim(EditSubtitleFilename.Text) = '' then
+  begin
+    MessageBoxW(Handle, PWideChar(WideString('The project needs a subtitle file: the one your ' +
+      'subtitles are saved into. Type the name of a new file (it is made empty), or choose a ' +
+      'file with "...".')),
+      PWideChar(WideString('Subtitle file')), MB_OK or MB_ICONWARNING);
+    EditSubtitleFilename.SetFocus;
+    Exit;
+  end;
   if not CheckFileCanBeCreated(EditSubtitleFilename.Text) then
   begin
-    MessageBoxW(Handle, PWideChar(WideString('The subtitle file name is missing or is invalid.')),
-      PWideChar(WideString('Error')), MB_OK or MB_ICONERROR);
+    MessageBoxW(Handle, PWideChar(WideString('The subtitle file cannot be made: check its name ' +
+      'and its folder.')),
+      PWideChar(WideString('Subtitle file')), MB_OK or MB_ICONERROR);
     EditSubtitleFilename.SetFocus;
     Exit;
   end;
@@ -1325,7 +1341,9 @@ begin
   VideoSourceOperationExecute.Enabled:=False;
   VideoSourceOperationSceneChange.Enabled:=False;
   PopulateTargetLanguageCombo('');
+  ProjectSubtitles := '';
   Self.Clear;
+  EditSubtitleFilenameChange(nil);
 end;
 
 //------------------------------------------------------------------------------
@@ -1340,7 +1358,9 @@ begin
     EditWAVFilename.Text := LEAVE_EMPTY
   else
     EditWAVFilename.Text := Project.WAVFile;
+  ProjectSubtitles := Project.SubtitlesFile;
   EditSubtitleFilename.Text := Project.SubtitlesFile;
+  EditSubtitleFilenameChange(nil);
   EditSubtitleVO.Text := Project.SubtitlesVo;
   // the VO SDH the AI uses: the project's, or the one found next to a
   // cleaned VO (x.nosdh.srt -> x.srt), as in the AI panel
@@ -1383,6 +1403,21 @@ begin
 end;
 
 //------------------------------------------------------------------------------
+
+// FEATURE (1.0.1): VSS fills the subtitle file with <video>.srt; when a
+// file of that name is already there (forced subtitles, those of someone
+// else...), the project loads it and saves into it, without a word before.
+// Said under the box now. Not for the project's own file.
+procedure TProjectForm.EditSubtitleFilenameChange(Sender: TObject);
+var F : WideString;
+begin
+  F := Trim(EditSubtitleFilename.Text);
+  if (F <> '') and not SameText(F, ProjectSubtitles) and WideFileExists(F) then
+    lblSubtitleExists.Caption := 'This file already exists: your subtitles will be saved into it. ' +
+      'For new ones, type a new name.'
+  else
+    lblSubtitleExists.Caption := '';
+end;
 
 procedure TProjectForm.bttOkClick(Sender: TObject);
 begin
@@ -2578,7 +2613,7 @@ begin
 end;
 
 procedure TProjectForm.FormCreate(Sender: TObject);
-var D : Integer;
+var D, i : Integer;
 begin
   // FEATURE (0.9.4): "VO SDH" under "Reference VO": the project file and the
   // buttons go down by one box
@@ -2653,6 +2688,21 @@ begin
   bttCreateNewProject.Top := bttCreateNewProject.Top + D;
   bttCancel.Top := bttCancel.Top + D;
   ClientHeight := ClientHeight + D;
+  // FEATURE (1.0.1): one line more in the subtitle file box, for
+  // lblSubtitleExists: the boxes and buttons under it go down
+  D := 15;
+  for i := 0 to ControlCount - 1 do
+    if Controls[i].Top >= gbSubtitleFile.Top + gbSubtitleFile.Height then
+      Controls[i].Top := Controls[i].Top + D;
+  gbSubtitleFile.Height := gbSubtitleFile.Height + D;
+  ClientHeight := ClientHeight + D;
+  lblSubtitleExists := TLabel.Create(Self);
+  lblSubtitleExists.Parent := gbSubtitleFile;
+  lblSubtitleExists.Left := EditSubtitleFilename.Left;
+  lblSubtitleExists.Top := chkSaveAsUTF8.Top + chkSaveAsUTF8.Height + 1;
+  lblSubtitleExists.Font.Color := clMaroon;
+  lblSubtitleExists.Caption := '';
+  EditSubtitleFilename.OnChange := EditSubtitleFilenameChange;
 
   if Screen.WorkAreaHeight < ProjectForm.Height then
   begin

@@ -65,7 +65,7 @@ Tested before the release:
 
 #### New in this fork
 
-- **Transcribe the audio into a VO** (0.9.6): for a video with no VO, Cohere Transcribe 2.0 writes the VO from its audio, on your PC, in one of its 14 languages, and it becomes the VO of the project. From the AI panel, the Edit menu or Project Properties.
+- **Transcribe the audio into a VO** (0.9.6): for a video with no VO, Cohere Transcribe 2.0 writes the VO from its audio, on your PC, in one of its 14 languages or several at once (1.0.1), and it becomes the VO of the project. From the AI panel, the Edit menu or Project Properties.
   - **Find who speaks** (1.0.0, a box to tick): VSS tells the voices apart and puts two short replies of two people in one subtitle with dashes; *Edit → Check the dialogues of the VO...* lists the ones to check.
   - **Subtitles from the VO** (1.0.0): a project with a VO and no subtitles can get them from it in one click, empty lines to translate or the text of the VO.
   - The engine (on the processor, or on a graphics card with 4 GB of memory: much faster) and the model (2.31 GB) are downloaded from VSS, after it says what your PC can run; they can be switched or deleted there, and uninstalling removes them.

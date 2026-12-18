@@ -93,6 +93,10 @@ type
   end;
 
 const
+  // 1.0.1: "Automatic": the engine writes each sentence in the language spoken.
+  TR_LANG_AUTO = 'auto';
+  TR_LANG_AUTO_NAME = 'Automatic (several languages)';
+
   // The 14 languages of Cohere Transcribe 2.0 (model card).
   TR_LANGUAGES : array[0..13] of TTrLanguage = (
     (Code: 'ar'; Name: 'Arabic'; Tags: 'ara'),

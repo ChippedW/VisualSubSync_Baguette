@@ -319,8 +319,9 @@ begin
     end;
     S := S + TR_LANGUAGES[i].Name;
   end;
-  S := S + '. In English: fewer than 3 words out of 100 wrong; songs and ' +
-    'passages in another language come out wrong. The VO it makes is a draft to read again.';
+  S := S + '. In English: fewer than 3 words out of 100 wrong; songs come out wrong, and so do ' +
+    'passages in another language than the one chosen (Automatic is for a video in several ' +
+    'languages). The VO it makes is a draft to read again.';
   L := AddLabel(Self, Px(12), Y, FW, S);
   Inc(Y, L.Height + Px(8));
 
@@ -1051,17 +1052,27 @@ begin
   lblPresetCap.Enabled := cbPreset.Enabled;
 end;
 
+// 1.0.1: "Automatic" (first in the list): the engine writes each sentence
+// in the language spoken (-l auto). Over a film in French with a part in
+// Italian, the Italian came out right where French chosen gave a mix of both,
+// and the French stayed the same; pieces shorter than 120 s did worse.
 function TTrStartForm.LangCode : string;
 begin
-  if cbLang.ItemIndex >= 0 then
-    Result := TR_LANGUAGES[cbLang.ItemIndex].Code
+  if cbLang.ItemIndex = 0 then
+    Result := TR_LANG_AUTO
+  else if cbLang.ItemIndex > 0 then
+    Result := TR_LANGUAGES[cbLang.ItemIndex - 1].Code
   else
     Result := 'en';
 end;
 
+// "mul": the code of the files and players for several languages
 function TTrStartForm.OutFile : string;
 begin
-  Result := ChangeFileExt(FVideo, '') + '.' + LangCode + '.transcribed.srt';
+  if LangCode = TR_LANG_AUTO then
+    Result := ChangeFileExt(FVideo, '') + '.mul.transcribed.srt'
+  else
+    Result := ChangeFileExt(FVideo, '') + '.' + LangCode + '.transcribed.srt';
 end;
 
 procedure TTrStartForm.BuildControls;
@@ -1078,8 +1089,9 @@ begin
   cbLang := TComboBox.Create(Self);
   cbLang.Parent := Self;
   cbLang.Style := csDropDownList;
-  cbLang.DropDownCount := 14;
+  cbLang.DropDownCount := 15;
   cbLang.SetBounds(Px(12) + LW, Y, Px(220), Px(23));
+  cbLang.Items.Add(TR_LANG_AUTO_NAME);
   for i := Low(TR_LANGUAGES) to High(TR_LANGUAGES) do
     cbLang.Items.Add(TR_LANGUAGES[i].Name);
   Last := 'en';
@@ -1089,13 +1101,17 @@ begin
   finally
     Ini.Free;
   end;
-  cbLang.ItemIndex := Max(0, TrLanguageIndex(Last));
-  if TrLanguageIndex(Last) < 0 then
-    cbLang.ItemIndex := TrLanguageIndex('en');
+  // Automatic is never the one kept (see TranscribeVideoToVO)
+  if TrLanguageIndex(Last) >= 0 then
+    cbLang.ItemIndex := TrLanguageIndex(Last) + 1
+  else
+    cbLang.ItemIndex := TrLanguageIndex('en') + 1;
   cbLang.OnChange := LangChange;
   Inc(Y, Px(28));
-  L := AddLabel(Self, Px(12) + LW, Y, FW - LW, 'The model knows these 14 languages only. Mixed ' +
-    'passages in another language come out wrong.');
+  L := AddLabel(Self, Px(12) + LW, Y, FW - LW, 'The model knows these 14 languages only. For ' +
+    'a video in several of them, choose Automatic: each sentence comes out in the language spoken. ' +
+    'For a video in one language, choose that language: in Automatic, a hard passage, such as ' +
+    'shouting, can come out in another language.');
   SetLabelColor(L, GreyColor);
   Inc(Y, L.Height + Px(8));
   L := AddLabel(Self, Px(12), Y + Px(3), LW, 'Audio track:');
@@ -1509,7 +1525,10 @@ begin
   end;
   Ini := TIniFile.Create(IniFilename);
   try
-    Ini.WriteString(TR_INI_SECTION, TR_INI_LANGUAGE, Lang);
+    // 1.0.1: Automatic is chosen for one video at a time: the next
+    // transcription starts again on the last language chosen
+    if Lang <> TR_LANG_AUTO then
+      Ini.WriteString(TR_INI_SECTION, TR_INI_LANGUAGE, Lang);
     Ini.WriteBool(TR_INI_SECTION, TR_INI_VOICES, VoicesWanted);
   except
   end;
@@ -1571,7 +1590,8 @@ begin
           IfThen(T.SureCount = 1, 'is', 'are'), T.DialogueCount - T.SureCount]);
     end;
     Msg := Msg + sLineBreak + sLineBreak + 'It is a draft: read it again. Names can be misspelled, ' +
-      'songs are transcribed, passages in another language come out wrong, and short ' +
+      'songs are transcribed, ' + IfThen(Lang = TR_LANG_AUTO, 'a passage can come out in the wrong language',
+      'passages in another language come out wrong') + ', and short ' +
       'exclamations can be missing.' + sLineBreak + sLineBreak + 'The VO is:' + sLineBreak + OutFile;
     Result := True;
   finally
