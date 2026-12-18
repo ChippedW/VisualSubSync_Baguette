@@ -220,6 +220,12 @@ type
     bttVOSdhFromVideo, bttMakeVO : TButton;
     // FEATURE (0.9.6): "Transcribe" next to the VO: the VO from the audio
     bttTranscribeVO : TButton;
+    // FEATURE (1.0.0): next to "Extract precise scene change": the scene
+    // change file of the video, ready or not
+    lblSceneChangeState : TLabel;
+    SceneStateVideo : string; // the video its text is about
+    procedure ShowSceneChangeState;
+    procedure EditVideoFilenameExit(Sender: TObject);
     procedure bttTranscribeVOClick(Sender: TObject);
     procedure bttBrowseVOSdhFileClick(Sender: TObject);
     procedure bttVOSdhFromVideoClick(Sender: TObject);
@@ -245,12 +251,17 @@ var
 const
   LEAVE_EMPTY : WideString = 'Leave empty for extraction';
 
+// Fork: duration (ms) and frame rate of the video, from MediaInfo (0 when
+// unknown).
+procedure GetVideoDurationAndRate(const VideoFilename : WideString; out DurationMs : Integer;
+  out FrameRate : Double);
+
 implementation
 
 {$R *.dfm}
 
 uses WAVExtractFormUnit, MiscToolsUnit, IniFiles, MediaInfoDll, CursorManager,ShellApi,
-     MD5,ClipBrd, Main, SourceFileOperationCancel, SubFormatsUnit, Types, PreferencesFormUnit, SceneCutUnit,
+     MD5,ClipBrd, Main, SourceFileOperationCancel, SubFormatsUnit, Types, PreferencesFormUnit, SceneCutUnit, SceneChangeUnit, Math, NetVideoUnit, VideoWaitUnit,
      System.IOUtils, TranscribeFormUnit;
 
 function GetFileSizeEx(hFile: THandle; var FileSize: Int64): BOOL; stdcall;
@@ -401,12 +412,12 @@ end;
 
 procedure TVSSProject.LoadFromINIFile(ProjectFilename : WideString);
 var
-  ProjectFileIni : TIniFile;
+  ProjectFileIni : TProjectIni;
 begin
     // FIX: full path with "\" (see WideMakeRelativePath): a project opened
     // as "C:/folder/x.vssprj" saved its files with wrong relative paths.
     ProjectFilename := ExpandFileName(StringReplace(ProjectFilename, '/', '\', [rfReplaceAll]));
-    ProjectFileIni := TIniFile.Create(ProjectFilename);
+    ProjectFileIni := TProjectIni.CreateFor(ProjectFilename);
     Filename := ProjectFilename;
     VideoSource := ProjectFileIni.ReadString('VisualSubsync','VideoSource','');
     WAVFile := ProjectFileIni.ReadString('VisualSubsync','WAVFile','');
@@ -486,12 +497,11 @@ end;
 
 procedure TVSSProject.SaveSkippedSubOnErrorCheck(id: String);
 var
-  ProjectFileIni : TIniFile; PrgSkippedOnErrorCheck, LastSkippedOnErrorCheck : Integer;
+  ProjectFileIni : TProjectIni; PrgSkippedOnErrorCheck, LastSkippedOnErrorCheck : Integer;
   Found : Boolean;
 begin
- // FIX: Unicode project file, see EnsureUnicodeIniFile (MiscToolsUnit)
- EnsureUnicodeIniFile(Filename);
- ProjectFileIni := TIniFile.Create(Filename);
+ ProjectFileIni := TProjectIni.CreateFor(Filename);
+ try
 
  LastSkippedOnErrorCheck := ProjectFileIni.ReadInteger('VisualSubsync','LastSkippedOnErrorCheck',0);
 
@@ -509,9 +519,12 @@ begin
   begin
     ProjectFileIni.WriteString('VisualSubsync','SkippedSub' + Format('%.3d',[LastSkippedOnErrorCheck+1]),id);
     ProjectFileIni.WriteInteger('VisualSubsync','LastSkippedOnErrorCheck',LastSkippedOnErrorCheck+1);
+    ProjectFileIni.Save;
   end;
 
- ProjectFileIni.Free;
+ finally
+   ProjectFileIni.Free;
+ end;
 end;
 
 //==============================================================================
@@ -699,7 +712,7 @@ begin
     if (MediaInfoDLL_Load('MediaInfo.dll') = True) Then
      begin
        MediaInfoHandle := MediaInfo_New();
-       MediaInfo_Open(MediaInfoHandle, PWideChar(EditVideoFilename.Text));
+       OpenMediaInfo(MediaInfoHandle, EditVideoFilename.Text);
        AudioStreamCount := MediaInfo_Get(MediaInfoHandle, Stream_Audio, 0, 'StreamCount', Info_Text, Info_Name);
        if AudioStreamCount <> '' then
         iAudioStreamCount := StrToInt(AudioStreamCount);
@@ -787,7 +800,7 @@ begin
         if (MediaInfoDLL_Load('MediaInfo.dll') = True) Then
          begin
            MediaInfoHandle := MediaInfo_New();
-           MediaInfo_Open(MediaInfoHandle, PWideChar(EditVideoFilename.Text));
+           OpenMediaInfo(MediaInfoHandle, EditVideoFilename.Text);
            TextStreamCount := MediaInfo_Get(MediaInfoHandle, Stream_Text, 0, 'StreamCount', Info_Text, Info_Name);
            if (TextStreamCount <> '') And (StrToInt(TextStreamCount) > 0) Then
             begin
@@ -830,6 +843,96 @@ begin
    end;
 
   bttExtractWAVFromVideo.Enabled := WideFileExists(EditVideoFilename.Text);
+  ShowSceneChangeState;
+end;
+
+//------------------------------------------------------------------------------
+
+// FEATURE (1.0.0): after "Extract precise scene change", nothing in the window
+// said that the file was there once the message was closed. Reads
+// <video>.scenechange, the file LoadVideoSceneChange (main.pas) loads. The name
+// is all that ties it to the video: also says when it cannot be of this one
+// (scene changes after the end of the video, or none in its second half).
+procedure TProjectForm.ShowSceneChangeState;
+var Video, FileName : WideString;
+    SCArray : TIntegerDynArray;
+    Info : TVideoInfo;
+    Same, Cancelled : Boolean;
+    IntervalMs, DurationMs, LastMs, i : Integer;
+    Made : TDateTime;
+
+  function Clock(Ms : Integer) : string;
+  begin
+    Result := Format('%d:%.2d:%.2d', [Ms div 3600000, Ms div 60000 mod 60, Ms div 1000 mod 60]);
+  end;
+
+begin
+  lblSceneChangeState.Caption := '';
+  lblSceneChangeState.Hint := '';
+  Video := Trim(EditVideoFilename.Text);
+  SceneStateVideo := Video;
+  if (Video = '') or not WideFileExists(Video) then
+    Exit;
+  FileName := WideChangeFileExt(Video, '.scenechange');
+  if not WideFileExists(FileName) then
+  begin
+    lblSceneChangeState.Caption := 'Not done yet';
+    Exit;
+  end;
+  lblSceneChangeState.Hint := FileName;
+  SCArray := nil;
+  try
+    LoadSceneChange(FileName, SCArray);
+  except
+    SCArray := nil; // a file that cannot be read: shown as empty
+  end;
+  if Length(SCArray) = 0 then
+    lblSceneChangeState.Caption := 'No scene change in the file'
+  else if MainForm.HasFixedKeyframeInterval(SCArray, IntervalMs) then
+    lblSceneChangeState.Caption := Format('To do: the file only has keyframes, every %.3f s',
+      [IntervalMs / 1000], TFormatSettings.Invariant)
+  else
+  begin
+    LastMs := 0;
+    for i := 0 to High(SCArray) do
+      LastMs := Max(LastMs, SCArray[i]);
+    // with the keyframes: VSS makes this file from the keyframes of the video
+    // when a project is opened without one, they are not precise scene changes
+    ReadVideoInfo(Video, True, Info, Cancelled);
+    if Cancelled then
+    begin
+      lblSceneChangeState.Caption := Format('%d scene changes in the file (not compared with the video)',
+        [Length(SCArray)]);
+      Exit;
+    end;
+    DurationMs := Info.DurationMs;
+    if (DurationMs > 0) and ((LastMs > DurationMs + 2000) or (LastMs < DurationMs div 2)) then
+    begin
+      lblSceneChangeState.Caption := Format('To check: the file stops at %s, the video lasts %s',
+        [Clock(LastMs), Clock(DurationMs)]);
+      Exit;
+    end;
+    Same := Length(Info.KeyFrames) = Length(SCArray);
+    for i := 0 to High(SCArray) do
+      Same := Same and (Info.KeyFrames[i] = SCArray[i]);
+    if Same then
+    begin
+      lblSceneChangeState.Caption := Format('To do: the file only has the keyframes of the video (%d)',
+        [Length(SCArray)]);
+      Exit;
+    end;
+    lblSceneChangeState.Caption := Format('Ready: %d scene changes', [Length(SCArray)]);
+    if FileAge(FileName, Made) then
+      lblSceneChangeState.Caption := lblSceneChangeState.Caption +
+        FormatDateTime('" (file of "yyyy-mm-dd hh:nn")"', Made);
+  end;
+end;
+
+// The name of the video typed by hand
+procedure TProjectForm.EditVideoFilenameExit(Sender: TObject);
+begin
+  if Trim(EditVideoFilename.Text) <> SceneStateVideo then
+    ShowSceneChangeState;
 end;
 
 //------------------------------------------------------------------------------
@@ -1058,7 +1161,7 @@ begin
       #13#10#13#10 + 'Replace it with a VO transcribed from the audio? (The file of the current VO is ' +
       'kept.)')), PWideChar(WideString('Transcribe the audio')), MB_YESNO or MB_ICONQUESTION) <> IDYES then
       Exit;
-  if not TranscribeVideoToVO(GetIniFilename, Trim(EditVideoFilename.Text), OutFile, Msg) then
+  if not MainForm.TranscribeToVO(Trim(EditVideoFilename.Text), OutFile, Msg) then
     Exit;
   EditSubtitleVO.Text := OutFile;
   MessageBoxW(Handle, PWideChar(WideString(Msg + #13#10#13#10 + 'It is in the VO field: it is used when you click OK.')),
@@ -1143,6 +1246,7 @@ begin
 
   EditWAVFilename.Text := LEAVE_EMPTY;
   EditWAVFilename.Font.Color := clInactiveCaption;
+  ShowSceneChangeState;
 end;
 
 //------------------------------------------------------------------------------
@@ -1275,6 +1379,7 @@ begin
   VideoSourceOperationExecute.Enabled:=False;
 
   UpdateFormatCombobox;
+  ShowSceneChangeState;
 end;
 
 //------------------------------------------------------------------------------
@@ -1462,11 +1567,11 @@ var
     FFMpegPath, FFMpegPathCommand : String;
     SubtitleParametersCommand : String;
     I, OrdinalSub, OrdinalFFMpeg: Integer;
-    resultMd5Calculation : String;
+    resultMd5Calculation, Md5Error : String;
     ExitForced, PeekFileGenerated : Boolean;
     Duration : String;
     DurationMs : LongWord;
-    HH,MM,SS : Integer;
+    HH,MM,SS, SceneMethod : Integer;
 begin
 
  VideoSourceOperationExecute.Enabled := False;
@@ -1474,10 +1579,11 @@ begin
  ExitForced := False;
 
  MediaInfoHandle := 0;
- if (MediaInfoDLL_Load('MediaInfo.dll') = True) Then
+ // not for the scene changes: ExtractPreciseSceneChange reads what it needs
+ if (not VideoSourceOperationSceneChange.Checked) and (MediaInfoDLL_Load('MediaInfo.dll') = True) Then
   begin
     MediaInfoHandle := MediaInfo_New();
-    MediaInfo_Open(MediaInfoHandle, PWideChar(EditVideoFilename.Text));
+    OpenMediaInfo(MediaInfoHandle, EditVideoFilename.Text);
     Duration := MediaInfo_Get(MediaInfoHandle, Stream_Video, 0, 'Duration/String3', Info_Text, Info_Name);
     if (Duration = '') then
       Duration := MediaInfo_Get(MediaInfoHandle, Stream_Audio, 0, 'Duration/String3', Info_Text, Info_Name);
@@ -1508,6 +1614,9 @@ begin
    SourceFileOperationCancel.DurationMs := DurationMs;
    SourceFileOperationCancel.OutputFile := NewAudioWavFileName;
    SourceFileOperationCancel.GeneratePeek := True;
+   SourceFileOperationCancel.NetVideoFile := EditVideoFilename.Text;
+   SourceFileOperationCancel.NetAudioTrack :=
+     StrToInt(copy(cbbVideoSourceOperationAudioTracks.Text,1,2))-1;
    SourceFileOperationCancel.ShowModal;
    if SourceFileOperationCancel.ExitForced then
     ExitForced := True
@@ -1533,7 +1642,7 @@ begin
     bttCreateNewProject.Enabled := True;
     if Silent = true then
     begin
-      MessageBoxW(Handle, PWideChar(WideString('Operation complete. The audio waveform peak file is being created.')),
+      MessageBoxW(Handle, PWideChar(WideString('Operation complete. The peak file of the audio waveform has been created.')),
        PWideChar(WideString('Information')), MB_OK or MB_ICONINFORMATION);
     end;
    end
@@ -1577,7 +1686,7 @@ begin
         EditVideoFilename.Text := NewVideoFileName;
         bttCreateNewProject.Enabled := True;
         EditVideoFilename.SetFocus;
-        MessageBoxW(Handle, PWideChar(WideString('Operation complete. A new video source file is being created remuxing the original one.')),
+        MessageBoxW(Handle, PWideChar(WideString('Operation complete. A new video source file has been created by remuxing the original one.')),
          PWideChar(WideString('Information')), MB_OK or MB_ICONINFORMATION);
        end
       else if ExitForced And FileExists(NewVideoFileName) then
@@ -1646,7 +1755,7 @@ begin
        begin
         EditVideoFilename.Text := NewVideoFileName;
         bttCreateNewProject.Enabled := True;
-        MessageBoxW(Handle, PWideChar(WideString('Operation complete. A new video source file is being created enconding the original one.')),
+        MessageBoxW(Handle, PWideChar(WideString('Operation complete. A new video source file has been created by encoding the original one.')),
          PWideChar(WideString('Information')), MB_OK or MB_ICONINFORMATION);
        end
       else if ExitForced And FileExists(NewVideoFileName) then
@@ -1665,12 +1774,13 @@ begin
     try
       VideoSourceOperationExecute.Enabled := False;
 
-      Screen.Cursor:=crHourglass;
-
-      resultMd5Calculation := lowercase(FileMD5Digest(EditVideoFilename.Text));
-
-      Screen.Cursor:=crDefault;
-
+      if not VideoMD5(EditVideoFilename.Text, resultMd5Calculation, Md5Error) then
+      begin
+        if Md5Error <> '' then
+          MessageBoxW(Handle, PWideChar(WideString('The MD5 checksum could not be calculated: ' + Md5Error)),
+            PWideChar(WideString('Error')), MB_OK or MB_ICONERROR);
+      end
+      else
       if MessageDlg('The MD5 checksum for the selected video source file is ' + resultMd5Calculation + chr(13) +
         'Select Yes to copy it to the clipboard', mtConfirmation,[mbYes,mbNo],0) = mrYes then
        begin
@@ -1696,7 +1806,7 @@ begin
       if (MediaInfoDLL_Load('MediaInfo.dll') = True) Then
        begin
          MediaInfoHandle := MediaInfo_New();
-         MediaInfo_Open(MediaInfoHandle, PWideChar(EditVideoFilename.Text));
+         OpenMediaInfo(MediaInfoHandle, EditVideoFilename.Text);
          TextStreamCount := MediaInfo_Get(MediaInfoHandle, Stream_Text, 0, 'StreamCount', Info_Text, Info_Name);
          if (TextStreamCount <> '') And (StrToInt(TextStreamCount) > 0) Then
           begin
@@ -1797,14 +1907,16 @@ begin
                   EditSubtitleFilename.Text := NewSubtitleFile;
                 if VideoSourceOperationSetSubtitleVO.Checked Then
                   EditSubtitleVO.Text := NewSubtitleFile;
-                if CodecID = 'S_TEXT/UTF8' then cbSubtitleFormat.ItemIndex := 0;
-                if CodecID = 'S_TEXT/ASS' then cbSubtitleFormat.ItemIndex := 2;
+                // FIX: only for the subtitle file of the project. A track taken as
+                // the VO also changed the format shown: ASS beside a .srt file.
+                if VideoSourceOperationSetSubtitleFile.Checked then
+                  UpdateFormatCombobox;
                 bttCreateNewProject.Enabled := True;
                 if VideoSourceOperationSetSubtitleFile.Checked Then
-                  MessageBoxW(Handle, PWideChar(WideString('Operation complete. A subtitle is being extracted from the video source file.')),
+                  MessageBoxW(Handle, PWideChar(WideString('Operation complete. A subtitle has been extracted from the video source file.')),
                     PWideChar(WideString('Information')), MB_OK or MB_ICONINFORMATION);
                 if VideoSourceOperationSetSubtitleVO.Checked Then
-                  MessageBoxW(Handle, PWideChar(WideString('Operation complete. A subtitle VO/Other is being extracted from the video source file.')),
+                  MessageBoxW(Handle, PWideChar(WideString('Operation complete. A subtitle VO/Other has been extracted from the video source file.')),
                     PWideChar(WideString('Information')), MB_OK or MB_ICONINFORMATION);
               end
             else if ExitForced And FileExists(NewSubtitleFile) then
@@ -1833,11 +1945,29 @@ begin
   begin
     VideoSourceOperationExecute.Enabled := False;
     // FEATURE: moved to its own routine - see ExtractPreciseSceneChange.
-    ExtractPreciseSceneChange(EditVideoFilename.Text, Handle);
+    // Fork: the method (scenecut or ffmpeg) is asked; Cancel: no extraction.
+    SceneMethod := MainForm.AskSceneChangeMethodForVideo(EditVideoFilename.Text);
+    if SceneMethod >= 0 then
+      ExtractPreciseSceneChange(EditVideoFilename.Text, Handle, SceneMethod);
   end;
 
- VideoSourceOperationNone.Checked := True;
- VideoSourceOperationNoneClick(Nil);
+ // FIX (1.0.0): after another operation (scene changes, subtitle track...)
+ // "None" was left chosen: "Create new project" then opened the old "Extract
+ // WAV" window instead of making the peak file itself, as it does otherwise.
+ if VideoSourceOperationGeneratePeakFile.Enabled and
+   not VideoSourceOperationGeneratePeakFile.Checked and
+   (cbbVideoSourceOperationAudioTracks.Items.Count > 0) and
+   rbPeakOnly.Checked and not WideFileExists(EditPeakFilename.Text) then
+ begin
+   VideoSourceOperationGeneratePeakFile.Checked := True;
+   VideoSourceOperationGeneratePeakFileClick(Nil);
+ end
+ else
+ begin
+   VideoSourceOperationNone.Checked := True;
+   VideoSourceOperationNoneClick(Nil);
+ end;
+ ShowSceneChangeState;
 end;
 
 // FEATURE: precise (ffmpeg "scene" filter) scene change extraction, moved
@@ -1851,13 +1981,12 @@ var
     SourceFileOperationCancel : TSourceFileOperationCancel;
     TempSCFileName, FinalSCFileName, TempFileLine : String;
     SCTempFolder, TempSCFilePath, SCSavedCurrentDir : String;
-    TextStreamCount : String;
-    MediaInfoHandle : Cardinal;
     FFMpegPath, FFMpegPathCommand : String;
-    ExitForced : Boolean;
-    Duration : String;
+    ExitForced, Cancelled : Boolean;
+    Info : TVideoInfo;
     DurationMs : LongWord;
-    SC_temp, SC_final : TextFile;
+    SC_temp : TextFile;
+    SC_final : TStringList;
     SC_time : TDateTime;
     SC_current, SC_prev, score_current, score_prev : Extended;
     HaveSCCandidate : Boolean;
@@ -1878,20 +2007,11 @@ begin
     Exit;
   end;
 
-  // Duration, for the progress dialog (same as VideoSourceOperation does).
-  DurationMs := 0;
-  if (MediaInfoDLL_Load('MediaInfo.dll') = True) then
-  begin
-    MediaInfoHandle := MediaInfo_New();
-    MediaInfo_Open(MediaInfoHandle, PWideChar(VideoFilename));
-    Duration := MediaInfo_Get(MediaInfoHandle, Stream_Video, 0, 'Duration/String3', Info_Text, Info_Name);
-    if (Duration = '') then
-      Duration := MediaInfo_Get(MediaInfoHandle, Stream_Audio, 0, 'Duration/String3', Info_Text, Info_Name);
-    MediaInfo_Close(MediaInfoHandle);
-    DurationMs := (StrToIntDef(Copy(Duration,1,2), 0) * 3600 +
-                   StrToIntDef(Copy(Duration,4,2), 0) * 60 +
-                   StrToIntDef(Copy(Duration,7,2), 0)) * 1000;
-  end;
+  // Duration (for the progress dialog) and video stream: read without
+  // freezing VSS when the video is slow to answer (see VideoWaitUnit).
+  if not ReadVideoInfo(VideoFilename, False, Info, Cancelled) then
+    Exit;
+  DurationMs := Info.DurationMs;
 
   try
     FFMpegPath := uppercase(ExtractFileDir(ParamStr(0)) + '\mkvtoolnix\ffmpeg.exe');
@@ -1930,34 +2050,23 @@ begin
                                  FormatFloat('0.00', MainForm.ConfigObject.SceneFfmpegThreshold, TFormatSettings.Invariant),
                                  TempSCFileName]);
 
-    MediaInfoHandle := 0;
-    if (MediaInfoDLL_Load('MediaInfo.dll') = true) then
     begin
-      MediaInfoHandle := MediaInfo_New();
-      MediaInfo_Open(MediaInfoHandle, PWideChar(VideoFilename));
-      //using TextStreamCount instead of creating a new variable (intended as VideoStreamCount)
-      TextStreamCount := MediaInfo_Get(MediaInfoHandle, Stream_Video, 0, 'StreamCount', Info_Text, Info_Name);
-
-      //get single frame time from fps
       // xvid encoded videos get pts_time shifted by 1 frame
       // probably video stream xvid start at frame 1, x264 start at frame 0 ???
       // so a correction of pts_time is necessary if xvid is found
       FrameCorrection := 0;
-      if (WideLowerCase(MediaInfo_Get(MediaInfoHandle, Stream_Video, 0, 'CodecID/Hint', Info_Text, Info_Name)) = 'xvid') then
-      begin
-        SC_FS.DecimalSeparator := '.';
-        FrameCorrection := StrToFloat(MediaInfo_Get(MediaInfoHandle, Stream_Video, 0, 'FrameRate', Info_Text, Info_Name), SC_FS);
-        FrameCorrection := 1 / FrameCorrection;
-      end;
+      if SameText(Info.CodecHint, 'xvid') and (Info.FrameRate > 0) then
+        FrameCorrection := 1 / Info.FrameRate;
 
-      MediaInfo_Close(MediaInfoHandle);
-      if (TextStreamCount <> '') and (StrToInt(TextStreamCount) > 0) then
+      if Info.VideoStreams > 0 then
       begin
         Screen.Cursor := crHourglass;
         SourceFileOperationCancel := TSourceFileOperationCancel.Create(self);
         SourceFileOperationCancel.FFMpegPath := FFMpegPath;
         SourceFileOperationCancel.FFMpegPathCommand := FFMpegPathCommand;
         SourceFileOperationCancel.DurationMs := DurationMs;
+        SourceFileOperationCancel.NetVideoFile := VideoFilename;
+        SourceFileOperationCancel.NetAudioTrack := NET_WHOLE_VIDEO;
         // ffmpeg inherits our current folder and writes the plain-named
         // temp file there - so make it the Temp folder while it runs.
         SCSavedCurrentDir := GetCurrentDir;
@@ -1985,14 +2094,20 @@ begin
 
     if not ExitForced and FileExists(TempSCFilePath) then
     begin
-      if FileExists(FinalSCFileName) then
-        DeleteFile(FinalSCFileName);
-
+      // FIX (1.0.0): the .scenechange file was deleted, then written again.
+      // On a shared folder, when another program or the device that shares
+      // it still had the file open, it stayed half deleted: it could not be
+      // written nor read any more, and nothing said so (the error was
+      // ignored, no message, no scene change). Now the lines are made in
+      // memory and the file is written over (SaveLinesToFile, as the
+      // scenecut method does); an error is shown.
       AssignFile(SC_temp, TempSCFilePath);
-      AssignFile(SC_final, FinalSCFileName);
+      SC_final := TStringList.Create;
+      try
+      SC_final.LineBreak := #13#10;
+      SC_final.WriteBOM := False;
       Reset(SC_temp);
-      ReWrite(SC_final);
-      WriteLn(SC_final, 'SceneChangeFormatVersion=1');
+      SC_final.Add('SceneChangeFormatVersion=1');
 
       SC_FS.DecimalSeparator := '.';
       score_prev := -1;
@@ -2045,7 +2160,7 @@ begin
             if HaveSCCandidate then
             begin
               SC_time := SC_prev / SecsPerDay;
-              WriteLn(SC_final, formatdatetime('hh:nn:ss.zzz', SC_time));
+              SC_final.Add(formatdatetime('hh:nn:ss.zzz', SC_time));
             end;
             SC_prev := SC_current;
             score_prev := score_current;
@@ -2057,19 +2172,29 @@ begin
       if HaveSCCandidate then
       begin
         SC_time := SC_prev / SecsPerDay;
-        WriteLn(SC_final, formatdatetime('hh:nn:ss.zzz', SC_time));
+        SC_final.Add(formatdatetime('hh:nn:ss.zzz', SC_time));
       end;
 
       CloseFile(SC_temp);
-      CloseFile(SC_final);
 
       if FileExists(TempSCFilePath) then
         DeleteFile(TempSCFilePath);
 
-      Result := True;
-      MessageBoxW(ParentWnd,
-        PWideChar(WideString('Operation complete. A scene-change file has been generated.')),
-        PWideChar(WideString('Information')), MB_OK or MB_ICONINFORMATION);
+      try
+        SaveLinesToFile(SC_final, FinalSCFileName, TEncoding.ASCII);
+        Result := True;
+      except
+        on E : Exception do
+          MessageBoxW(ParentWnd, PWideChar(WideString('The scene-change file could not be written:' +
+            #13#10 + E.Message)), PWideChar(WideString('Error')), MB_OK or MB_ICONERROR);
+      end;
+      finally
+        SC_final.Free;
+      end;
+      if Result then
+        MessageBoxW(ParentWnd,
+          PWideChar(WideString('Operation complete. A scene-change file has been generated.')),
+          PWideChar(WideString('Information')), MB_OK or MB_ICONINFORMATION);
     end;
     Screen.Cursor := crDefault;
   except
@@ -2080,24 +2205,12 @@ end;
 // unknown). Only used for the progress and as a fallback.
 procedure GetVideoDurationAndRate(const VideoFilename : WideString; out DurationMs : Integer;
   out FrameRate : Double);
-var MIHandle : Cardinal;
-    S : String;
+var Info : TVideoInfo;
+    Cancelled : Boolean;
 begin
-  DurationMs := 0;
-  FrameRate := 0;
-  if MediaInfoDLL_Load('MediaInfo.dll') <> True then
-    Exit;
-  MIHandle := MediaInfo_New();
-  try
-    MediaInfo_Open(MIHandle, PWideChar(VideoFilename));
-    S := MediaInfo_Get(MIHandle, Stream_Video, 0, 'Duration', Info_Text, Info_Name);
-    DurationMs := Round(StrToFloatDef(S, 0, TFormatSettings.Invariant));
-    S := MediaInfo_Get(MIHandle, Stream_Video, 0, 'FrameRate', Info_Text, Info_Name);
-    FrameRate := StrToFloatDef(S, 0, TFormatSettings.Invariant);
-    MediaInfo_Close(MIHandle);
-  finally
-    MediaInfo_Delete(MIHandle);
-  end;
+  ReadVideoInfo(VideoFilename, False, Info, Cancelled);
+  DurationMs := Info.DurationMs;
+  FrameRate := Info.FrameRate;
 end;
 
 // Fork: scene changes of the whole video to the frame (flashes rejected),
@@ -2107,15 +2220,15 @@ var
   FinalSCFileName, FFMpegPath, ErrorText : String;
   Cuts : TSceneCutArray;
   Cancelled : Boolean;
-  DurationMs : Integer;
-  FrameRate : Double;
+  Info : TVideoInfo;
 begin
   Result := False;
   FinalSCFileName := ChangeFileExt(VideoFilename, '.scenechange');
   FFMpegPath := ExtractFileDir(ParamStr(0)) + '\mkvtoolnix\ffmpeg.exe';
-  GetVideoDurationAndRate(VideoFilename, DurationMs, FrameRate);
-  if not DetectSceneCutsWithProgress(ParentWnd, FFMpegPath, VideoFilename, 0, 0, DurationMs,
-    FrameRate, 'Scene change detection', Cuts, ErrorText, Cancelled) then
+  if not ReadVideoInfo(VideoFilename, False, Info, Cancelled) then
+    Exit;
+  if not DetectSceneCutsWithProgress(ParentWnd, FFMpegPath, VideoFilename, 0, 0, Info.DurationMs,
+    Info.FrameRate, 'Scene change detection', Cuts, ErrorText, Cancelled) then
   begin
     if not Cancelled then
       MessageBoxW(ParentWnd, PWideChar(WideString('Scene change detection failed.' + #13#10 + ErrorText)),
@@ -2430,7 +2543,7 @@ begin
   if (MediaInfoDLL_Load('MediaInfo.dll') = True) Then
    begin
      MediaInfoHandle := MediaInfo_New();
-     MediaInfo_Open(MediaInfoHandle, PWideChar(EditVideoFilename.Text));
+     OpenMediaInfo(MediaInfoHandle, EditVideoFilename.Text);
      Layout := MediaInfo_Get(MediaInfoHandle, Stream_Audio, OrdinalSub, 'ChannelLayout', Info_Text, Info_Name);
      if (pos(WideString(' C '), Layout) > 0) OR (pos(WideString('C'), Layout) > 0) OR (pos(WideString(' C'), Layout) > 0) then
        VideoSourceOperationAudioTracksOnlyCenter.Enabled := True
@@ -2525,6 +2638,14 @@ begin
   bttTranscribeVO.ShowHint := True;
   bttTranscribeVO.OnClick := bttTranscribeVOClick;
   EditSubtitleVO.Width := bttTranscribeVO.Left - 6 - EditSubtitleVO.Left;
+  lblSceneChangeState := TLabel.Create(Self);
+  lblSceneChangeState.Parent := VideoSourceOperationSceneChange.Parent;
+  lblSceneChangeState.Left := VideoSourceOperationSceneChange.Left +
+    VideoSourceOperationSceneChange.Width + 6;
+  lblSceneChangeState.Top := VideoSourceOperationSceneChange.Top + 2;
+  lblSceneChangeState.Caption := '';
+  lblSceneChangeState.ShowHint := True;
+  EditVideoFilename.OnExit := EditVideoFilenameExit;
   gbVOSdh.TabOrder := gbVO.TabOrder + 1;
   D := gbVOSdh.Height + 4;
   gbProjectFile.Top := gbProjectFile.Top + D;

@@ -66,8 +66,10 @@ Tested before the release:
 #### New in this fork
 
 - **Transcribe the audio into a VO** (0.9.6): for a video with no VO, Cohere Transcribe 2.0 writes the VO from its audio, on your PC, in one of its 14 languages, and it becomes the VO of the project. From the AI panel, the Edit menu or Project Properties.
-  - The engine (CPU, or GPU on an NVIDIA card: much faster) and the model (2.31 GB) are downloaded from VSS, after it says what your PC can run; they can be switched or deleted there, and uninstalling removes them.
-  - About 15 seconds for a 45-minute episode on a recent NVIDIA card, about 6 minutes on the processor. Fewer than 3 words out of 100 wrong on English episodes: a draft to read again.
+  - **Find who speaks** (1.0.0, a box to tick): VSS tells the voices apart and puts two short replies of two people in one subtitle with dashes; *Edit → Check the dialogues of the VO...* lists the ones to check.
+  - **Subtitles from the VO** (1.0.0): a project with a VO and no subtitles can get them from it in one click, empty lines to translate or the text of the VO.
+  - The engine (on the processor, or on a graphics card with 4 GB of memory: much faster) and the model (2.31 GB) are downloaded from VSS, after it says what your PC can run; they can be switched or deleted there, and uninstalling removes them.
+  - About 20 seconds for a 45-minute episode on a recent high-end NVIDIA card, about 6 minutes on a recent 8-core processor, about 20 minutes on 4 slow cores, plus the time to read the audio from the video (a few seconds on a disk of the PC, longer on a network share). Needed: a graphics card with 4 GB of memory, or a processor with AVX2 and 8 GB of memory (details in [CHANGELOG.md](CHANGELOG.md), 1.0.0). Fewer than 3 words out of 100 wrong on English episodes: a draft to read again.
 - **Scene changes to the frame, built in (scenecut)**, to choose in Preferences → WAV display. The ffmpeg method (from Enhanced, kept in VSS 2) stays the default: it is faster, but less precise.
   - Flashes, explosions and light changes are rejected, and nothing extra needs to be installed.
   - On a 43-minute test video, scenecut found the same 858 cuts as a reference OpenCV implementation, with far fewer false detections than the ffmpeg method.

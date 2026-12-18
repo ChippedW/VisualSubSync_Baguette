@@ -17,18 +17,38 @@ procedure ShowTranscriptionSetup(const IniFilename : string);
 // Asks the language and the audio track, transcribes with a progress window
 // and writes the VO next to the video. True: OutFile is written, Msg is the
 // summary to show. False: cancelled, or the error was already shown.
-function TranscribeVideoToVO(const IniFilename, Video : string;
+// For "Find who speaks": Presets, the names of the presets to choose from
+// (the Presets menu), DefaultPreset the one chosen first (the active one,
+// else SW4), PresetActive: a preset is loaded; FitFor gives what a subtitle
+// needs to stand alone with a preset (TMainForm.TranscribeFitRules).
+type
+  TTrFitFunc = reference to function(const PresetName : string) : TTrFitRules;
+
+function TranscribeVideoToVO(const IniFilename, Video : string; const Presets : TArray<string>;
+  const DefaultPreset : string; PresetActive : Boolean; const FitFor : TTrFitFunc;
   out OutFile, Msg : string) : Boolean;
+
+// 1.0.0: "Check the dialogues of the VO": the dialogues of Find who speaks
+// whose two voices are close in pitch (one person may have been taken for
+// two), from <vo>.dialogues. Play plays one (Play: the video from StartMs to
+// StopMs); Two people keeps it; One person makes it two subtitles again in
+// the VO file; Accept all keeps the ones left as they are. VOChanged: the VO
+// file was rewritten (load it again).
+type
+  TTrPlayProc = reference to procedure(StartMs, StopMs : Integer);
+
+procedure CheckVODialogues(const VOFile : string; const Play : TTrPlayProc; const VOChanged : TProc);
 
 implementation
 
 uses
-  Winapi.ShellAPI, System.IniFiles, System.Math, Vcl.Themes, Vcl.Dialogs,
-  GlobalUnit, CrispASRUnit, CrispASRDownloadUnit,
+  Winapi.ShellAPI, System.IniFiles, System.Math, System.StrUtils, Vcl.Themes, Vcl.Dialogs,
+  GlobalUnit, MiscToolsUnit, CrispASRUnit, CrispASRDownloadUnit,
   CrispASRDownloadFormUnit, CrispASRVariantFormUnit, CrispASRSettingsFormUnit;
 
 const
   CAPTION_TR = 'Transcribe the audio';
+  CAPTION_DLG = 'Check the dialogues of the VO';
 
 //------------------------------------------------------------------------------
 // Helpers
@@ -79,15 +99,16 @@ begin
   if CrispIsDarkTheme then Result := $004DA6FF else Result := $00005AC4;
 end;
 
-function Ask(Wnd : HWND; const Text : string) : Boolean;
+function Ask(Wnd : HWND; const Text : string; const ACaption : string = CAPTION_TR) : Boolean;
 begin
-  Result := MessageBoxW(Wnd, PWideChar(WideString(Text)), PWideChar(WideString(CAPTION_TR)),
+  Result := MessageBoxW(Wnd, PWideChar(WideString(Text)), PWideChar(WideString(ACaption)),
     MB_YESNO or MB_ICONQUESTION) = IDYES;
 end;
 
-procedure Info(Wnd : HWND; const Text : string; Icon : UINT = MB_ICONINFORMATION);
+procedure Info(Wnd : HWND; const Text : string; Icon : UINT = MB_ICONINFORMATION;
+  const ACaption : string = CAPTION_TR);
 begin
-  MessageBoxW(Wnd, PWideChar(WideString(Text)), PWideChar(WideString(CAPTION_TR)), MB_OK or Icon);
+  MessageBoxW(Wnd, PWideChar(WideString(Text)), PWideChar(WideString(ACaption)), MB_OK or Icon);
 end;
 
 function FormatDuration(Ms : Int64) : string;
@@ -182,15 +203,17 @@ type
     FBest : TTrVariant;
     FChoiceMade : Boolean;
     FUpdating : Boolean; // radio buttons set by the code, not clicked
-    gbPc, gbEngine, gbModel : TGroupBox;
+    gbPc, gbEngine, gbModel, gbVoices : TGroupBox;
     mmPc : TMemo;
     btnCheck : TButton;
     rbVar : array[tvCpu..tvCuda13] of TRadioButton;
     lblVarState : TLabel;
-    shpEngine, shpModel : TShape;
-    lblEngineState, lblModelInfo, lblModelState, lblFolder, lblNote : TLabel;
+    shpEngine, shpModel, shpVoices : TShape;
+    lblEngineState, lblModelInfo, lblModelState, lblFolder, lblNote, lblVoicesState : TLabel;
     btnEngine, btnEngineDelete, btnModel, btnModelDelete, btnOpenFolder,
-    btnDeleteAll, btnClose : TButton;
+    btnDeleteAll, btnClose, btnVoices, btnVoicesDelete : TButton;
+    procedure VoicesClick(Sender : TObject);
+    procedure VoicesDeleteClick(Sender : TObject);
     procedure BuildControls;
     procedure RunCheck;
     procedure RefreshState;
@@ -232,23 +255,23 @@ begin
   case V of
     tvCuda :
       Result := 'NVIDIA card of the GeForce GTX 10 series (2016) or newer, 4 GB of video ' +
-        'memory, a driver for CUDA 12. About 20 seconds for a 45-minute episode (RTX 4090, ' +
-        'measured). ' + Dl + ' (about 1.1 GB once unpacked).';
+        'memory, a driver for CUDA 12. About 20 seconds for a 45-minute episode (recent ' +
+        'high-end card). ' + Dl + ' (about 1.1 GB once unpacked).';
     tvCuda13 :
       Result := 'NVIDIA card of the GeForce RTX 20 series (2018) or newer, 4 GB of video ' +
-        'memory, a driver for CUDA 13 (version 580 or newer). As fast as CUDA 12, the same text (measured on an RTX 4090). ' + Dl +
+        'memory, a driver for CUDA 13 (version 580 or newer). As fast as CUDA 12, the same text. ' + Dl +
         ' (about 790 MB once unpacked).';
     tvVulkan :
       Result := 'A graphics card of any brand with 4 GB of its own memory, through Vulkan ' +
-        '(installed with the driver of the card). About 1 minute for a 45-minute episode on an RTX 4090 (measured): twice the time of CUDA on the same card. ' + Dl +
+        '(installed with the driver of the card). About 1 minute for a 45-minute episode on a recent high-end card, slower than CUDA on the same card. ' + Dl +
         ' (about 100 MB once unpacked).';
     tvCpu :
       Result := 'Any PC whose processor has AVX2 (most PCs since 2013-2015). About 6 minutes ' +
-        'for a 45-minute episode on an 8-core processor (i7-14700, measured), longer on a ' +
+        'for a 45-minute episode on a recent 8-core processor, longer on a ' +
         'smaller one; about 4.5 GB of memory. ' + Dl + ' (about 23 MB once unpacked).';
     tvCpuLegacy :
       Result := 'For an older processor, without AVX2. Much slower: about 1 h 15 min for a 45-minute ' +
-        'episode on an 8-core processor (i7-14700, measured), 13 times the CPU one. ' + Dl +
+        'episode on a recent 8-core processor, 13 times the CPU one. ' + Dl +
         ' (about 21 MB once unpacked).';
   else
     Result := '';
@@ -296,7 +319,7 @@ begin
     end;
     S := S + TR_LANGUAGES[i].Name;
   end;
-  S := S + '. Tested on English series: fewer than 3 words out of 100 wrong; songs and ' +
+  S := S + '. In English: fewer than 3 words out of 100 wrong; songs and ' +
     'passages in another language come out wrong. The VO it makes is a draft to read again.';
   L := AddLabel(Self, Px(12), Y, FW, S);
   Inc(Y, L.Height + Px(8));
@@ -400,6 +423,36 @@ begin
   Inc(GY, Px(33));
   gbModel.Height := GY;
   Inc(Y, gbModel.Height + Px(8));
+
+  // 1.0.0: the voice pack of "Find who speaks"
+  gbVoices := TGroupBox.Create(Self);
+  gbVoices.Parent := Self;
+  gbVoices.Caption := ' ' + TR_VOICES_TITLE + ' - only for "Find who speaks" ';
+  gbVoices.SetBounds(Px(12), Y, FW, 10);
+  GY := Px(20);
+  L := AddLabel(gbVoices, Px(10), GY, IW, TR_VOICES_ZIP + ', ' + TrFormatSize(TR_VOICES_ZIP_SIZE) +
+    ', from github.com/ChippedW/VisualSubSync_Baguette-files: vss_voices.exe (VSS), ONNX Runtime ' +
+    '(Microsoft, MIT licence) and the WeSpeaker ResNet34-LM voice model (CC BY 4.0). Runs on ' +
+    'the processor of any PC, with any engine.');
+  SetLabelColor(L, GreyColor);
+  Inc(GY, L.Height + Px(6));
+  shpVoices := TShape.Create(Self);
+  shpVoices.Parent := gbVoices;
+  shpVoices.Shape := stCircle;
+  shpVoices.SetBounds(Px(10), GY + Px(6), Px(12), Px(12));
+  btnVoices := AddButton(gbVoices, 'Download...', BW, VoicesClick);
+  btnVoices.SetBounds(Px(10) + IW - BW, GY, BW, Px(25));
+  btnVoicesDelete := AddButton(gbVoices, 'Delete', Px(70), VoicesDeleteClick);
+  btnVoicesDelete.SetBounds(btnVoices.Left - Px(76), GY, Px(70), Px(25));
+  lblVoicesState := TLabel.Create(Self);
+  lblVoicesState.Parent := gbVoices;
+  lblVoicesState.AutoSize := False;
+  lblVoicesState.ShowAccelChar := False;
+  lblVoicesState.EllipsisPosition := epEndEllipsis;
+  lblVoicesState.SetBounds(Px(28), GY + Px(4), btnVoicesDelete.Left - Px(34), Px(17));
+  Inc(GY, Px(33));
+  gbVoices.Height := GY;
+  Inc(Y, gbVoices.Height + Px(8));
 
   // Folder
   BW := Canvas.TextWidth('Open the folder') + Px(30);
@@ -660,6 +713,23 @@ begin
     btnModel.Caption := 'Download (' + TrFormatSize(TR_MODEL_SIZE) + ')...';
   end;
   btnModelDelete.Enabled := FileExists(TrModelFile(FFolder));
+  CrispSetLight(shpVoices, TrVoicesInstalled(FFolder));
+  if TrVoicesInstalled(FFolder) then
+  begin
+    lblVoicesState.Caption := 'Installed (' + TrFormatSize(TrVoicesBytes(FFolder)) + ').';
+    btnVoices.Caption := 'Download again...';
+  end
+  else if DirectoryExists(TrVoicesFolder(FFolder)) then
+  begin
+    lblVoicesState.Caption := 'Incomplete: download it again.';
+    btnVoices.Caption := 'Download (' + TrFormatSize(TR_VOICES_ZIP_SIZE) + ')...';
+  end
+  else
+  begin
+    lblVoicesState.Caption := 'Not installed.';
+    btnVoices.Caption := 'Download (' + TrFormatSize(TR_VOICES_ZIP_SIZE) + ')...';
+  end;
+  btnVoicesDelete.Enabled := DirectoryExists(TrVoicesFolder(FFolder));
   lblFolder.Caption := 'Folder: ' + FFolder;
   if CrispIsOwnFolder(FFolder, USER_DATA_FOLDER_NAME) then
     S := 'Uninstalling VSS deletes this folder. For a portable copy, it is in the folder of VSS.'
@@ -670,7 +740,62 @@ begin
     S := S + sLineBreak + 'It also holds the MADLAD model of "Translate with CrispASR".';
   lblNote.Caption := S;
   btnOpenFolder.Enabled := DirectoryExists(FFolder);
-  btnDeleteAll.Enabled := (V <> tvNone) or FileExists(TrModelFile(FFolder));
+  btnDeleteAll.Enabled := (V <> tvNone) or FileExists(TrModelFile(FFolder)) or
+    DirectoryExists(TrVoicesFolder(FFolder));
+end;
+
+procedure TTrSetupForm.VoicesClick(Sender : TObject);
+var DlDir, ZipFile, Err : string;
+    Ok : Boolean;
+begin
+  if not Ask(Handle, 'Download the voice pack of "Find who speaks":' + sLineBreak + TR_VOICES_ZIP +
+    ', ' + TrFormatSize(TR_VOICES_ZIP_SIZE) + sLineBreak + 'from github.com/ChippedW/VisualSubSync_Baguette-files ' +
+    '(its SHA-256 checksum is checked).' + sLineBreak + sLineBreak + 'Download it now?') then
+    Exit;
+  DlDir := IncludeTrailingPathDelimiter(FFolder) + '_download';
+  if not ForceDirectories(DlDir) then
+  begin
+    Info(Handle, 'Could not create the folder:' + sLineBreak + DlDir, MB_ICONERROR);
+    Exit;
+  end;
+  ZipFile := IncludeTrailingPathDelimiter(DlDir) + TR_VOICES_ZIP;
+  case TCrispASRDownloadForm.Run(TR_VOICES_TITLE + ' (' + TrFormatSize(TR_VOICES_ZIP_SIZE) + ')',
+    TrVoicesUrl, ZipFile, TR_VOICES_SHA256, Err) of
+    cdoCancelled:
+      begin
+        RemoveDir(DlDir);
+        Exit;
+      end;
+    cdoFailed:
+      begin
+        RemoveDir(DlDir);
+        Info(Handle, TrDownloadFailText('the voice pack (' + TrFormatSize(TR_VOICES_ZIP_SIZE) + ')',
+          TrVoicesUrl, Err), MB_ICONERROR);
+        Exit;
+      end;
+  end;
+  Screen.Cursor := crHourGlass;
+  try
+    Ok := TrInstallVoices(FFolder, ZipFile, Err);
+    DeleteFile(ZipFile);
+    RemoveDir(DlDir);
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  RefreshState;
+  if not Ok then
+    Info(Handle, Err, MB_ICONERROR);
+end;
+
+procedure TTrSetupForm.VoicesDeleteClick(Sender : TObject);
+var Err : string;
+begin
+  if not Ask(Handle, 'Delete the voice pack (' + TrFormatSize(TrVoicesBytes(FFolder)) + ')? It can be ' +
+    'downloaded again at any time.') then
+    Exit;
+  if not TrDeleteVoices(FFolder, Err) then
+    Info(Handle, Err, MB_ICONERROR);
+  RefreshState;
 end;
 
 procedure TTrSetupForm.CheckClick(Sender : TObject);
@@ -697,7 +822,12 @@ begin
     TrVariantZipName(V) + ', ' + TrFormatSize(TrVariantZipSize(V)) + sLineBreak +
     'from github.com/CrispStrobe/CrispASR (its SHA-256 checksum is checked).';
   if (Old <> tvNone) and (Old <> V) then
-    S := S + sLineBreak + sLineBreak + 'It replaces the ' + TrVariantName(Old) + ' build. The models stay.';
+    // FIX: an engine VSS did not install has no name ("It replaces the a build
+    // VSS did not install build").
+    if Old = tvOther then
+      S := S + sLineBreak + sLineBreak + 'It replaces the build already there. The models stay.'
+    else
+      S := S + sLineBreak + sLineBreak + 'It replaces the ' + TrVariantName(Old) + ' build. The models stay.';
   if TrMadladInstalled(FFolder) then
     S := S + sLineBreak + sLineBreak + '"Translate with CrispASR" uses this engine too.';
   if not CrispIsOwnFolder(FFolder, USER_DATA_FOLDER_NAME) then
@@ -845,6 +975,8 @@ var Err, S : string;
 begin
   S := 'Delete the engine and the transcription model?' + sLineBreak + FFolder + sLineBreak +
     sLineBreak + 'They can be downloaded again at any time.';
+  if DirectoryExists(TrVoicesFolder(FFolder)) then
+    S := S + sLineBreak + sLineBreak + 'The voice pack of "Find who speaks" is deleted too.';
   if TrMadladInstalled(FFolder) then
     S := S + sLineBreak + sLineBreak + 'The MADLAD model of "Translate with CrispASR" stays; the ' +
       'translation will need the engine again.';
@@ -866,17 +998,58 @@ type
     FDurationMs : Int64;
     FTrackChosen : Boolean;
     cbLang, cbTrack : TComboBox;
-    lblEngine, lblOut, lblTime : TLabel;
+    cbVoices : TCheckBox;
+    lblEngine, lblOut, lblTime, lblVoices : TLabel;
+    // 1.0.0: the preset of "Find who speaks"
+    FPresets : TArray<string>;
+    FDefaultPreset : string;
+    FPresetActive : Boolean;
+    cbPreset : TComboBox;
+    lblPresetCap, lblPresetNote : TLabel;
     btnSetup, btnStart, btnCancel : TButton;
+    FVoicesWanted : Boolean; // the box as the user left it (ini)
     procedure BuildControls;
     procedure RefreshState;
     procedure LangChange(Sender : TObject);
     procedure TrackChange(Sender : TObject);
     procedure SetupClick(Sender : TObject);
+    procedure VoicesChange(Sender : TObject);
   public
     function LangCode : string;
     function OutFile : string;
+    function FindWhoSpeaks : Boolean;
+    // '' (no preset: the settings in use)
+    function PresetName : string;
   end;
+
+// "SW4_UK_FR" (the name without .ini), or what is used without a preset
+function PresetCaption(const Name : string) : string;
+begin
+  if Name = '' then
+    Result := 'none, the settings in use'
+  else
+    Result := ChangeFileExt(Name, '');
+end;
+
+function TTrStartForm.FindWhoSpeaks : Boolean;
+begin
+  Result := cbVoices.Enabled and cbVoices.Checked;
+end;
+
+function TTrStartForm.PresetName : string;
+begin
+  Result := '';
+  if (cbPreset.ItemIndex >= 0) and (cbPreset.ItemIndex <= High(FPresets)) then
+    Result := FPresets[cbPreset.ItemIndex];
+end;
+
+procedure TTrStartForm.VoicesChange(Sender : TObject);
+begin
+  if cbVoices.Enabled then
+    FVoicesWanted := cbVoices.Checked;
+  cbPreset.Enabled := FindWhoSpeaks;
+  lblPresetCap.Enabled := cbPreset.Enabled;
+end;
 
 function TTrStartForm.LangCode : string;
 begin
@@ -935,6 +1108,49 @@ begin
   cbTrack.ItemIndex := TrPickTrack(FTracks, LangCode);
   cbTrack.OnChange := TrackChange;
   Inc(Y, Px(34));
+  // 1.0.0: "Find who speaks" (off unless ticked; remembered)
+  Ini := TIniFile.Create(FIniFilename);
+  try
+    FVoicesWanted := Ini.ReadBool(TR_INI_SECTION, TR_INI_VOICES, False);
+  finally
+    Ini.Free;
+  end;
+  cbVoices := TCheckBox.Create(Self);
+  cbVoices.Parent := Self;
+  cbVoices.Caption := 'Find who speaks: two short replies of two people in a row become ' +
+    'one subtitle with dashes';
+  cbVoices.SetBounds(Px(12), Y, FW, Px(19));
+  cbVoices.Checked := FVoicesWanted;
+  cbVoices.OnClick := VoicesChange;
+  Inc(Y, Px(21));
+  lblVoices := AddLabel(Self, Px(30), Y, FW - Px(18), 'X' + sLineBreak + 'X');
+  SetLabelColor(lblVoices, GreyColor);
+  Inc(Y, lblVoices.Height + Px(6));
+  // the preset whose values say when a reply stands alone: the one loaded,
+  // else SW4
+  lblPresetCap := AddLabel(Self, Px(30), Y + Px(3), LW - Px(18), 'Preset for the timing:');
+  cbPreset := TComboBox.Create(Self);
+  cbPreset.Parent := Self;
+  cbPreset.Style := csDropDownList;
+  cbPreset.DropDownCount := 16;
+  cbPreset.SetBounds(Px(12) + LW, Y, Px(220), Px(23));
+  for i := 0 to High(FPresets) do
+    cbPreset.Items.Add(ChangeFileExt(FPresets[i], ''));
+  cbPreset.ItemIndex := -1;
+  for i := 0 to High(FPresets) do
+    if SameText(FPresets[i], FDefaultPreset) then
+      cbPreset.ItemIndex := i;
+  Inc(Y, Px(27));
+  if FPresetActive then
+    L := AddLabel(Self, Px(30), Y, FW - Px(18), 'The preset loaded is chosen first. Its minimum ' +
+      'duration, blank, maximum duration, speed and scene change zone say when a reply stands alone.')
+  else
+    L := AddLabel(Self, Px(30), Y, FW - Px(18), 'No preset is loaded: SW4 is chosen by default. ' +
+      'Its minimum duration, blank, maximum duration, speed and scene change zone say when a ' +
+      'reply stands alone.');
+  lblPresetNote := L;
+  SetLabelColor(lblPresetNote, GreyColor);
+  Inc(Y, lblPresetNote.Height + Px(8));
   lblEngine := AddLabel(Self, Px(12), Y, FW - Px(160), 'X' + sLineBreak + 'X');
   btnSetup := AddButton(Self, 'Engine and model...', Px(150), SetupClick);
   btnSetup.SetBounds(Px(12) + FW - Px(150), Y, Px(150), Px(25));
@@ -992,21 +1208,42 @@ begin
   begin
     Est := 'Length of the video: ' + FormatDuration(FDurationMs) + '. ';
     if V in [tvCuda, tvCuda13] then
-      // Measured from the click to the VO (0.9.6, with the pieces): 21 s
-      // for 45 min on the GPU, 6 min 03 s on the CPU
-      Est := Est + 'On an RTX 4090 this takes about ' + FormatDuration(Max(Int64(5000), FDurationMs div 130)) +
+      Est := Est + 'On a recent high-end NVIDIA card this takes about ' + FormatDuration(Max(Int64(5000), FDurationMs div 130)) +
         '.'
     else if V = tvVulkan then
-      Est := Est + 'On an RTX 4090 with Vulkan this takes about ' +
+      Est := Est + 'On a recent high-end card with Vulkan this takes about ' +
         FormatDuration(Max(Int64(5000), FDurationMs div 45)) + '.'
     else if V = tvCpuLegacy then
-      Est := Est + 'On an 8-core processor (i7-14700) this takes about ' +
+      Est := Est + 'On a recent 8-core processor this takes about ' +
         FormatDuration(FDurationMs * 169 div 100) + ', longer on a smaller one.'
     else if V = tvCpu then
-      Est := Est + 'On an 8-core processor (i7-14700) this takes about ' +
+      Est := Est + 'On a recent 8-core processor this takes about ' +
         FormatDuration(FDurationMs * 10 div 74) + ', longer on a smaller one.';
+    // 1.0.0: the audio is read from the video first
+    if GetDriveType(PChar(IncludeTrailingPathDelimiter(ExtractFileDrive(FVideo)))) = DRIVE_REMOTE then
+      Est := Est + ' Reading the video from the network comes on top.';
   end;
   lblTime.Caption := Est;
+  // "Find who speaks": only with the voice pack
+  if TrVoicesInstalled(Folder) then
+  begin
+    cbVoices.Enabled := True;
+    cbVoices.Checked := FVoicesWanted;
+    cbPreset.Enabled := cbVoices.Checked;
+    lblPresetCap.Enabled := cbPreset.Enabled;
+    lblVoices.Caption := 'Voice prints on the processor: about 8 s (recent) to 1 min 30 (2 slow ' +
+      'cores) more for 45 min of video. Only if a reply is too short or too fast alone (preset). ' +
+      'Read them again.';
+  end
+  else
+  begin
+    cbVoices.Enabled := False;
+    cbVoices.Checked := False;
+    cbPreset.Enabled := False;
+    lblPresetCap.Enabled := False;
+    lblVoices.Caption := 'Needs the voice pack (' + TrFormatSize(TR_VOICES_ZIP_SIZE) +
+      ', once): "Engine and model...".';
+  end;
   lblOut.Caption := 'The VO is written next to the video, then becomes the VO of the project:' +
     sLineBreak + ExtractFileName(OutFile);
   btnStart.Enabled := Ready and (cbTrack.ItemIndex >= 0);
@@ -1083,6 +1320,13 @@ begin
   St := FThread.Step;
   D := '';
   Bar := False;
+  if (St = tsAudio) and (FThread.ReadPercent >= 0) then
+  begin
+    // 1.0.0: a video on a network share
+    Bar := True;
+    pb.Position := FThread.ReadPercent * 10;
+    D := Format('%d %% of the video read from the network', [pb.Position div 10]);
+  end;
   if St in [tsTranscribe, tsTranscribeCpu] then
   begin
     FThread.GetProgress(DoneMs, TotalMs, Done, Count);
@@ -1137,7 +1381,9 @@ begin
       else
         S := 'Transcribing on the processor (this takes a while)...';
     tsTranscribeCpu : S := 'The GPU run failed: transcribing on the processor (this takes a while)...';
+    tsAgain : S := 'Reading again what the engine repeated over and over...';
     tsSubtitles : S := 'Making the subtitles...';
+    tsVoices : S := 'Finding who speaks (voice prints on the processor)...';
   else
     S := 'Done.';
   end;
@@ -1202,9 +1448,11 @@ end;
 
 //------------------------------------------------------------------------------
 
-function TranscribeVideoToVO(const IniFilename, Video : string;
+function TranscribeVideoToVO(const IniFilename, Video : string; const Presets : TArray<string>;
+  const DefaultPreset : string; PresetActive : Boolean; const FitFor : TTrFitFunc;
   out OutFile, Msg : string) : Boolean;
-var F : TTrStartForm;
+var Preset : string;
+    F : TTrStartForm;
     Tracks : TArray<TTrAudioTrack>;
     DurationMs : Int64;
     Err, Lang, Where : string;
@@ -1213,6 +1461,7 @@ var F : TTrStartForm;
     Ini : TIniFile;
     StartTick : UInt64;
     Wnd : HWND;
+    Voices, VoicesWanted : Boolean;
 begin
   Result := False;
   OutFile := '';
@@ -1243,18 +1492,25 @@ begin
     F.FVideo := Video;
     F.FTracks := Tracks;
     F.FDurationMs := DurationMs;
+    F.FPresets := Presets;
+    F.FDefaultPreset := DefaultPreset;
+    F.FPresetActive := PresetActive;
     F.BuildControls;
     if F.ShowModal <> mrOk then
       Exit;
     Lang := F.LangCode;
     Track := Tracks[F.cbTrack.ItemIndex].Index;
     OutFile := F.OutFile;
+    Voices := F.FindWhoSpeaks;
+    VoicesWanted := F.FVoicesWanted;
+    Preset := F.PresetName;
   finally
     F.Free;
   end;
   Ini := TIniFile.Create(IniFilename);
   try
     Ini.WriteString(TR_INI_SECTION, TR_INI_LANGUAGE, Lang);
+    Ini.WriteBool(TR_INI_SECTION, TR_INI_VOICES, VoicesWanted);
   except
   end;
   Ini.Free;
@@ -1264,7 +1520,9 @@ begin
       Exit;
 
   StartTick := GetTickCount64;
-  T := TTranscribeThread.Create(Video, TrFolder(IniFilename), Lang, OutFile, Track);
+  T := TTranscribeThread.Create(Video, TrFolder(IniFilename), Lang, OutFile, Track, Voices);
+  if Voices then
+    T.Fit := FitFor(Preset);
   try
     if not RunWithProgress(T) then
       Exit; // cancelled: nothing written
@@ -1279,18 +1537,416 @@ begin
       Where := 'on the processor';
     Msg := Format('%d subtitles (%d words), transcribed %s in %s.',
       [T.CueCount, T.WordCount, Where, FormatDuration(GetTickCount64 - StartTick)]);
+    // 1.0.0: the figures of the transcription, and of "Find who speaks"
+    Msg := Msg + sLineBreak + sLineBreak + Format('Transcription (%s): %d subtitles, %d of them ' +
+      'under 1 s.', [FormatDuration(T.TranscribeMs), T.CueCountBefore, T.ShortBefore]);
+    if T.LoopCount > 0 then
+      Msg := Msg + sLineBreak + Format('Passages where the engine repeated the same thing over ' +
+        'and over, read again: %d.', [T.LoopCount]);
+    if Voices and T.VoicesDone then
+      Msg := Msg + sLineBreak + Format('Find who speaks (%s, preset %s): %d %s told apart, ' +
+        '%d %s with dashes (two short replies of two people in one subtitle, one of them too short or ' +
+        'too fast alone), %d %s left apart (both replies stand alone). Now %d subtitles, %d of ' +
+        'them under 1 s.', [FormatDuration(T.VoicesMs), PresetCaption(Preset), T.SpeakerCount,
+        IfThen(T.SpeakerCount = 1, 'voice', 'voices'), T.DialogueCount,
+        IfThen(T.DialogueCount = 1, 'dialogue', 'dialogues'),
+        T.BothFitCount, IfThen(T.BothFitCount = 1, 'pair', 'pairs'), T.CueCount, T.ShortAfter])
+    else if Voices then
+      Msg := Msg + sLineBreak + 'Find who speaks did not run, the VO has no dialogues: ' +
+        T.VoicesError;
     if T.FellBackToCpu then
       Msg := Msg + sLineBreak + 'The GPU run failed: it was run again on the processor. ' +
         'Engine and model... > Check again tells why.'
     else if TrVariantIsGpu(T.EngineVariant) and not T.UsedGpu then
       Msg := Msg + sLineBreak + 'The GPU engine did not use the card: Engine and model... > ' +
         'Check again tells why.';
+    if Voices and T.VoicesDone and (T.DialogueCount > 0) then
+    begin
+      if T.DialogueCount = 1 then
+        Msg := Msg + sLineBreak + IfThen(T.SureCount = 1, 'This dialogue is sure (two voices far apart in pitch).',
+          'This dialogue is to check: Edit > Check the dialogues of the VO...')
+      else
+        Msg := Msg + sLineBreak + Format('Of the %d dialogues, %d %s sure (two voices far apart in pitch) ' +
+          'and %d to check: Edit > Check the dialogues of the VO...', [T.DialogueCount, T.SureCount,
+          IfThen(T.SureCount = 1, 'is', 'are'), T.DialogueCount - T.SureCount]);
+    end;
     Msg := Msg + sLineBreak + sLineBreak + 'It is a draft: read it again. Names can be misspelled, ' +
       'songs are transcribed, passages in another language come out wrong, and short ' +
       'exclamations can be missing.' + sLineBreak + sLineBreak + 'The VO is:' + sLineBreak + OutFile;
     Result := True;
   finally
     T.Free;
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// 1.0.0: Check the dialogues of the VO
+
+type
+  TTrDialogsForm = class(TTrBaseForm)
+  private
+    FVOFile : string;
+    FItems : TArray<TTrDialogItem>;
+    FRows : TArray<Integer>; // index in FItems of each row of the list
+    FPlay : TTrPlayProc;
+    FVOChanged : TProc; // the VO file was changed
+    FNotSaved : Boolean; // what was decided could not be written yet
+    lblHead, lblNote, lblNow : TLabel;
+    memNow : TMemo; // the selected dialogue, as it is in the VO
+    cbShowSure : TCheckBox;
+    lvList : TListView;
+    btnPlay, btnTwo, btnOne, btnAccept, btnClose : TButton;
+    procedure BuildControls;
+    procedure Fill(SelectItem : Integer);
+    procedure RefreshHead;
+    procedure RefreshNow;
+    function Current : Integer;
+    function StateText(const It : TTrDialogItem) : string;
+    procedure SaveItems;
+    procedure DlgCloseQuery(Sender : TObject; var CanClose : Boolean);
+    procedure SelectNextToCheck(From : Integer);
+    procedure ShowSureClick(Sender : TObject);
+    procedure PlayClick(Sender : TObject);
+    procedure TwoClick(Sender : TObject);
+    procedure OneClick(Sender : TObject);
+    procedure AcceptClick(Sender : TObject);
+    procedure ListDblClick(Sender : TObject);
+    procedure ListKeyDown(Sender : TObject; var Key : Word; Shift : TShiftState);
+    procedure ListSelect(Sender : TObject; Item : TListItem; Selected : Boolean);
+  end;
+
+function TTrDialogsForm.StateText(const It : TTrDialogItem) : string;
+begin
+  case It.State of
+    tdsTwoPeople : Result := 'Two people';
+    tdsOnePerson : Result := 'One person';
+  else
+    if It.Sure then
+      Result := 'Sure: two people'
+    else
+      Result := 'To check (now: two people)';
+  end;
+end;
+
+procedure TTrDialogsForm.BuildControls;
+var Y, X : Integer;
+begin
+  Y := Px(12);
+  lblHead := AddLabel(Self, Px(12), Y, FW, '-');
+  RefreshHead;
+  Inc(Y, lblHead.Height + Px(6));
+  cbShowSure := TCheckBox.Create(Self);
+  cbShowSure.Parent := Self;
+  cbShowSure.Caption := 'Show the sure ones too (two voices far apart in pitch)';
+  cbShowSure.SetBounds(Px(12), Y, FW, Px(20));
+  cbShowSure.OnClick := ShowSureClick;
+  Inc(Y, Px(26));
+  lvList := TListView.Create(Self);
+  lvList.Parent := Self;
+  lvList.ViewStyle := vsReport;
+  lvList.ReadOnly := True;
+  lvList.RowSelect := True;
+  lvList.HideSelection := False;
+  lvList.SetBounds(Px(12), Y, FW, Px(260));
+  with lvList.Columns.Add do begin Caption := 'Time'; Width := Px(80); end;
+  with lvList.Columns.Add do begin Caption := 'First reply'; Width := Px(215); end;
+  with lvList.Columns.Add do begin Caption := 'Second reply'; Width := Px(215); end;
+  with lvList.Columns.Add do begin Caption := 'Who speaks'; Width := FW - Px(80 + 215 + 215 + 24); end;
+  lvList.OnDblClick := ListDblClick;
+  lvList.OnKeyDown := ListKeyDown;
+  lvList.OnSelectItem := ListSelect;
+  Inc(Y, lvList.Height + Px(8));
+  // how the selected one is now: one subtitle with dashes, or two without
+  lblNow := AddLabel(Self, Px(12), Y, FW, '-');
+  Inc(Y, lblNow.Height + Px(2));
+  memNow := TMemo.Create(Self);
+  memNow.Parent := Self;
+  memNow.ReadOnly := True;
+  memNow.TabStop := False;
+  memNow.WordWrap := False;
+  memNow.SetBounds(Px(12), Y, FW, WrappedHeight(Font, 'X'#13#10'X', FW) + Px(10));
+  Inc(Y, memNow.Height + Px(8));
+  X := Px(12);
+  btnPlay := AddButton(Self, 'Play', Px(90), PlayClick);
+  btnPlay.SetBounds(X, Y, Px(90), Px(25));
+  Inc(X, Px(98));
+  btnTwo := AddButton(Self, 'Two people', Px(110), TwoClick);
+  btnTwo.SetBounds(X, Y, Px(110), Px(25));
+  Inc(X, Px(118));
+  btnOne := AddButton(Self, 'One person', Px(110), OneClick);
+  btnOne.SetBounds(X, Y, Px(110), Px(25));
+  btnClose := AddButton(Self, 'Close', Px(90), nil);
+  btnClose.ModalResult := mrOk;
+  btnClose.Cancel := True;
+  btnClose.SetBounds(Px(12) + FW - Px(90), Y, Px(90), Px(25));
+  btnAccept := AddButton(Self, 'Accept all as they are', Px(170), AcceptClick);
+  btnAccept.SetBounds(btnClose.Left - Px(178), Y, Px(170), Px(25));
+  Inc(Y, Px(33));
+  lblNote := AddLabel(Self, Px(12), Y, FW, 'Play (or Enter, or a double-click) goes to the dialogue and plays it. ' +
+    'Two people keeps the dashes. One person makes it two subtitles again in the VO file (Two people ' +
+    'puts it back). Accept all as they are: the dialogues left to check are kept, without checking ' +
+    'them. What is decided is kept next to the VO: the check can be stopped and taken up later.');
+  SetLabelColor(lblNote, GreyColor);
+  ClientHeight := lblNote.Top + lblNote.Height + Px(12);
+end;
+
+procedure TTrDialogsForm.RefreshHead;
+var Sure, Done, i : Integer;
+begin
+  Sure := 0;
+  Done := 0;
+  for i := 0 to High(FItems) do
+    if FItems[i].State <> tdsToCheck then
+      Inc(Done)
+    else if FItems[i].Sure then
+      Inc(Sure);
+  SetText(lblHead, Format('Dialogues made by Find who speaks whose two voices are close in pitch: ' +
+    'one person may have been taken for two. Listen to each one and say who speaks. %d to check, %d ' +
+    'checked, %d sure (two voices far apart in pitch: not shown unless the box is ticked).',
+    [TrDialogsToCheck(FItems), Done, Sure]));
+end;
+
+procedure TTrDialogsForm.RefreshNow;
+var i : Integer;
+
+  function Times(StartMs, StopMs : Integer) : string;
+  begin
+    Result := TimeMsToString(StartMs, ',') + ' --> ' + TimeMsToString(StopMs, ',');
+  end;
+
+begin
+  i := Current;
+  if i < 0 then
+  begin
+    SetText(lblNow, 'In the VO now:');
+    memNow.Text := '';
+  end
+  else if FItems[i].State = tdsOnePerson then
+  begin
+    SetText(lblNow, 'In the VO now: one person, two subtitles without dashes');
+    memNow.Text := Times(FItems[i].AStartMs, FItems[i].AStopMs) + '   ' + FItems[i].AText + #13#10 +
+      Times(FItems[i].BStartMs, FItems[i].BStopMs) + '   ' + FItems[i].BText;
+  end
+  else
+  begin
+    SetText(lblNow, 'In the VO now: two people, one subtitle with dashes (' +
+      Times(FItems[i].AStartMs, FItems[i].BStopMs) + ')');
+    memNow.Text := '- ' + FItems[i].AText + #13#10 + '- ' + FItems[i].BText;
+  end;
+end;
+
+procedure TTrDialogsForm.Fill(SelectItem : Integer);
+var i : Integer;
+    LI : TListItem;
+begin
+  lvList.Items.BeginUpdate;
+  try
+    lvList.Items.Clear;
+    FRows := nil;
+    for i := 0 to High(FItems) do
+    begin
+      if FItems[i].Sure and (FItems[i].State = tdsToCheck) and not cbShowSure.Checked then
+        Continue;
+      LI := lvList.Items.Add;
+      LI.Caption := TimeMsToString(FItems[i].AStartMs, ',');
+      LI.SubItems.Add(FItems[i].AText);
+      LI.SubItems.Add(FItems[i].BText);
+      LI.SubItems.Add(StateText(FItems[i]));
+      FRows := FRows + [i];
+      if i = SelectItem then
+      begin
+        LI.Selected := True;
+        LI.Focused := True;
+      end;
+    end;
+  finally
+    lvList.Items.EndUpdate;
+  end;
+  if Assigned(lvList.Selected) then
+    lvList.Selected.MakeVisible(False);
+  RefreshHead;
+  RefreshNow;
+end;
+
+function TTrDialogsForm.Current : Integer;
+begin
+  Result := -1;
+  if Assigned(lvList.Selected) and (lvList.Selected.Index <= High(FRows)) then
+    Result := FRows[lvList.Selected.Index];
+end;
+
+procedure TTrDialogsForm.SaveItems;
+var Err : string;
+begin
+  if TrWriteDialogs(TrDialogsFile(FVOFile), FItems, Err) then
+    FNotSaved := False
+  else
+  begin
+    // said once: what is decided stays in the window, and is written with the
+    // next decision or when the window closes
+    if not FNotSaved then
+      Info(Handle, Err + #13#10#13#10 + 'What you decide is kept while this window is open. VSS tries ' +
+        'to write it again at each decision, and when the window closes.', MB_ICONWARNING, CAPTION_DLG);
+    FNotSaved := True;
+  end;
+end;
+
+procedure TTrDialogsForm.DlgCloseQuery(Sender : TObject; var CanClose : Boolean);
+var Err : string;
+begin
+  while FNotSaved do
+  begin
+    if TrWriteDialogs(TrDialogsFile(FVOFile), FItems, Err) then
+      FNotSaved := False
+    else if MessageBoxW(Handle, PWideChar(WideString(Err + #13#10#13#10 + 'Try again? (Cancel: the ' +
+      'window closes, and what was decided since then will have to be decided again. The VO itself ' +
+      'is right.)')), PWideChar(WideString(CAPTION_DLG)), MB_RETRYCANCEL or MB_ICONWARNING) <> IDRETRY then
+      Break;
+  end;
+end;
+
+// the next dialogue to check after From (else the first one, else From)
+procedure TTrDialogsForm.SelectNextToCheck(From : Integer);
+var i, Found : Integer;
+begin
+  Found := -1;
+  for i := From + 1 to High(FItems) do
+    if not FItems[i].Sure and (FItems[i].State = tdsToCheck) then
+    begin
+      Found := i;
+      Break;
+    end;
+  if Found < 0 then
+    for i := 0 to From do
+      if not FItems[i].Sure and (FItems[i].State = tdsToCheck) then
+      begin
+        Found := i;
+        Break;
+      end;
+  if Found < 0 then
+    Found := From;
+  Fill(Found);
+end;
+
+procedure TTrDialogsForm.ShowSureClick(Sender : TObject);
+begin
+  Fill(Current);
+end;
+
+procedure TTrDialogsForm.PlayClick(Sender : TObject);
+var i : Integer;
+begin
+  i := Current;
+  if (i >= 0) and Assigned(FPlay) then
+    FPlay(FItems[i].AStartMs, FItems[i].BStopMs);
+end;
+
+procedure TTrDialogsForm.TwoClick(Sender : TObject);
+var i : Integer;
+    Err : string;
+begin
+  i := Current;
+  if i < 0 then
+    Exit;
+  if FItems[i].State = tdsOnePerson then
+  begin
+    if not TrApplyDialog(FVOFile, FItems[i], False, Err) then
+    begin
+      Info(Handle, Err, MB_ICONWARNING, CAPTION_DLG);
+      Exit;
+    end;
+    FVOChanged();
+  end;
+  FItems[i].State := tdsTwoPeople;
+  SaveItems;
+  SelectNextToCheck(i);
+end;
+
+procedure TTrDialogsForm.OneClick(Sender : TObject);
+var i : Integer;
+    Err : string;
+begin
+  i := Current;
+  if i < 0 then
+    Exit;
+  if FItems[i].State <> tdsOnePerson then
+  begin
+    if not TrApplyDialog(FVOFile, FItems[i], True, Err) then
+    begin
+      Info(Handle, Err, MB_ICONWARNING, CAPTION_DLG);
+      Exit;
+    end;
+    FVOChanged();
+  end;
+  FItems[i].State := tdsOnePerson;
+  SaveItems;
+  SelectNextToCheck(i);
+end;
+
+procedure TTrDialogsForm.AcceptClick(Sender : TObject);
+var i, n : Integer;
+begin
+  n := TrDialogsToCheck(FItems);
+  if n > 0 then
+  begin
+    if not Ask(Handle, Format('Keep the %d dialogues left to check as they are, without checking them?',
+      [n]), CAPTION_DLG) then
+      Exit;
+    for i := 0 to High(FItems) do
+      if not FItems[i].Sure and (FItems[i].State = tdsToCheck) then
+        FItems[i].State := tdsTwoPeople;
+    SaveItems;
+  end;
+  ModalResult := mrOk;
+end;
+
+procedure TTrDialogsForm.ListDblClick(Sender : TObject);
+begin
+  PlayClick(nil);
+end;
+
+procedure TTrDialogsForm.ListKeyDown(Sender : TObject; var Key : Word; Shift : TShiftState);
+begin
+  if Key = VK_RETURN then
+  begin
+    PlayClick(nil);
+    Key := 0;
+  end;
+end;
+
+procedure TTrDialogsForm.ListSelect(Sender : TObject; Item : TListItem; Selected : Boolean);
+begin
+  btnPlay.Enabled := Current >= 0;
+  btnTwo.Enabled := Current >= 0;
+  btnOne.Enabled := Current >= 0;
+  RefreshNow;
+end;
+
+procedure CheckVODialogues(const VOFile : string; const Play : TTrPlayProc; const VOChanged : TProc);
+var F : TTrDialogsForm;
+    Items : TArray<TTrDialogItem>;
+begin
+  if not TrReadDialogs(TrDialogsFile(VOFile), Items) or (Length(Items) = 0) then
+  begin
+    Info(Application.MainForm.Handle, 'This VO has no dialogues made by Find who speaks to check (they are kept in ' +
+      ExtractFileName(TrDialogsFile(VOFile)) + ', next to the VO, when it is transcribed with ' +
+      '"Find who speaks").', MB_ICONINFORMATION, CAPTION_DLG);
+    Exit;
+  end;
+  F := TTrDialogsForm.CreateTr(CAPTION_DLG, 720);
+  try
+    F.FVOFile := VOFile;
+    F.FItems := Items;
+    F.FPlay := Play;
+    F.FVOChanged := VOChanged;
+    F.BuildControls;
+    F.OnCloseQuery := F.DlgCloseQuery;
+    F.SelectNextToCheck(-1);
+    F.ListSelect(nil, nil, False);
+    F.FitScreen;
+    F.ShowModal;
+  finally
+    F.Free;
   end;
 end;
 

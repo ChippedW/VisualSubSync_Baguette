@@ -73,7 +73,7 @@ function WriteSceneChangeFile(const FileName : string; const Cuts : TSceneCutArr
 implementation
 
 uses
-  Math, Forms, Controls, StdCtrls, ComCtrls;
+  Math, Forms, Controls, StdCtrls, ComCtrls, NetVideoUnit, MiscToolsUnit;
 
 const
   W = 128;
@@ -612,7 +612,8 @@ begin
   end;
 end;
 
-function DetectSceneCuts(const FFmpegExe, VideoFile : string;
+// Feed: the video, read by VSS for ffmpeg (network share, see NetVideoUnit)
+function DetectCuts(const FFmpegExe, VideoFile : string; Feed : TNetVideoFeed;
   StartMs, LengthMs : Integer; FrameRate : Double; Progress : TSceneCutProgress;
   out Cuts : TSceneCutArray; out ErrorText : string; out Cancelled : Boolean) : Boolean;
 const
@@ -621,9 +622,9 @@ var
   hRead, hWrite, hLog : THandle;
   si : TStartupInfo;
   pi : TProcessInformation;
-  Cmd, LogFile, Seek, LastLines : string;
+  Cmd, LogFile, Seek, LastLines, Source : string;
   Buf : TBytes;
-  Got, Rd : DWORD;
+  Got, Rd, Avail : DWORD;
   Feats : array[0..RING - 1] of PFeat;
   n, Cap, i, j, k, NTimes, Slot : Integer;
   S1, Cov, St, StC, Act : TArray<Double>;
@@ -680,9 +681,12 @@ begin
     Seek := Format('-ss %.3f -t %.3f ', [StartMs / 1000, LengthMs / 1000], TFormatSettings.Invariant)
   else
     StartMs := 0;
+  Source := VideoFile;
+  if Assigned(Feed) then
+    Source := 'pipe:0';
   Cmd := Format('"%s" -nostdin -hide_banner -loglevel info %s-i "%s" -map 0:v:0 -an -sn -dn %s ' +
     '-vf scale=%d:%d:flags=area,showinfo -pix_fmt rgb24 -f rawvideo -',
-    [FFmpegExe, Seek, VideoFile, GetVsyncArgs(FFmpegExe), W, H]);
+    [FFmpegExe, Seek, Source, GetVsyncArgs(FFmpegExe), W, H]);
   LogFile := IncludeTrailingPathDelimiter(GetEnvironmentVariable('TEMP')) +
     Format('vss_scenecut_%d.log', [GetCurrentProcessId]);
 
@@ -704,6 +708,8 @@ begin
   si.cb := SizeOf(si);
   si.dwFlags := STARTF_USESTDHANDLES;
   si.hStdInput := 0;
+  if Assigned(Feed) then
+    si.hStdInput := Feed.StdInput;
   si.hStdOutput := hWrite;
   si.hStdError := hLog;
   UniqueString(Cmd);
@@ -717,6 +723,9 @@ begin
   end;
   CloseHandle(hWrite);
   CloseHandle(hLog);
+  FullSpeed(pi.hProcess);
+  if Assigned(Feed) then
+    Feed.Start;
 
   for k := 0 to RING - 1 do
     New(Feats[k]);
@@ -738,6 +747,17 @@ begin
         Got := 0;
         while Got < FRAME_BYTES do
         begin
+          // FIX (1.0.0): nothing yet (a video slow to start, on a network
+          // share): the window goes on answering, Cancel too
+          while (not Cancelled) and PeekNamedPipe(hRead, nil, 0, nil, @Avail, nil) and (Avail = 0) do
+          begin
+            if Assigned(Progress) and not Progress(n / FrameRate) then
+              Cancelled := True
+            else
+              Sleep(5);
+          end;
+          if Cancelled then
+            Exit;
           // Blocking read: returns as soon as ffmpeg has written something,
           // and fails (broken pipe) once ffmpeg has ended and all is read.
           if not ReadFile(hRead, Buf[Got], FRAME_BYTES - Got, Rd, nil) or (Rd = 0) then
@@ -944,7 +964,7 @@ begin
     end;
     try
       L.WriteBOM := False;
-      L.SaveToFile(FileName, TEncoding.ASCII);
+      SaveLinesToFile(L, FileName, TEncoding.ASCII);
       Result := True;
     except
       Result := False;
@@ -972,6 +992,29 @@ end;
 function MsToClock(ms : Int64) : string;
 begin
   Result := Format('%d:%.2d:%.2d', [ms div 3600000, (ms div 60000) mod 60, (ms div 1000) mod 60]);
+end;
+
+function DetectSceneCuts(const FFmpegExe, VideoFile : string;
+  StartMs, LengthMs : Integer; FrameRate : Double; Progress : TSceneCutProgress;
+  out Cuts : TSceneCutArray; out ErrorText : string; out Cancelled : Boolean) : Boolean;
+var Feed : TNetVideoFeed;
+begin
+  // 1.0.0: the whole of a video on a network share is read by VSS (faster,
+  // see NetVideoUnit); when that fails, ffmpeg reads it itself as before.
+  if (LengthMs <= 0) and NetVideoWanted(VideoFile) then
+  begin
+    Feed := TNetVideoFeed.Create(VideoFile, NET_WHOLE_VIDEO);
+    try
+      Result := DetectCuts(FFmpegExe, VideoFile, Feed, StartMs, LengthMs, FrameRate, Progress,
+        Cuts, ErrorText, Cancelled);
+      if Cancelled or (Result and not Feed.Failed) then
+        Exit;
+    finally
+      Feed.Free;
+    end;
+  end;
+  Result := DetectCuts(FFmpegExe, VideoFile, nil, StartMs, LengthMs, FrameRate, Progress,
+    Cuts, ErrorText, Cancelled);
 end;
 
 function DetectSceneCutsWithProgress(ParentWnd : HWND; const FFmpegExe, VideoFile : string;

@@ -25,7 +25,7 @@ interface
 
 uses
   Windows, Messages, SysUtils, Variants, Classes, Graphics, Controls, Forms,
-  Dialogs, StdCtrls, TntCompatUnit, ComCtrls, Renderer, ExtCtrls, MediaInfoDll;
+  Dialogs, StdCtrls, TntCompatUnit, ComCtrls, Renderer, ExtCtrls, MediaInfoDll, VideoWaitUnit;
 
 type
   TExtractWAVForm = class(TForm)
@@ -196,7 +196,7 @@ begin
   if (MediaInfoDLL_Load('MediaInfo.dll') = True) Then
    begin
     MediaInfoHandle := MediaInfo_New();
-    MediaInfo_Open(MediaInfoHandle, @VideoFilename[1]);
+    OpenMediaInfo(MediaInfoHandle, VideoFilename);
     if (uppercase(MediaInfo_Get(MediaInfoHandle, Stream_Audio, 0, 'Format', Info_Text, Info_Name))='PCM') then
      DSWavExtractor.IsPcmAudio := true;
     if (uppercase(MediaInfo_Get(MediaInfoHandle, Stream_Audio, 0, 'Format', Info_Text, Info_Name))='AC-3') OR

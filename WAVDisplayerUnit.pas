@@ -4076,7 +4076,55 @@ var
     PeakMaxMax, PeakMinMin : SmallInt;
     MaxAbsoluteValue : Integer;
     NormFactor : Double;
+    // FIX: the WAV file is read 1 MB at a time. It was read 10 ms of sound at
+    // a time (160 bytes for the 8 kHz mono WAV VSS makes): hundreds of
+    // thousands of reads, each one a round trip when the file is on a network
+    // share - minutes instead of a second or two, the window not responding.
+    ReadCache : TBytes;
+    ReadCacheLen, ReadCachePos : Integer;
+    LastPercent : Integer;
+
+    procedure ReadWAVData(Dest : PByte; Count : Integer);
+    var n : Integer;
+    begin
+      while Count > 0 do
+      begin
+        if ReadCachePos >= ReadCacheLen then
+        begin
+          ReadCacheLen := WAVFile.Read(Pointer(ReadCache), System.Length(ReadCache));
+          ReadCachePos := 0;
+          if ReadCacheLen <= 0 then
+          begin
+            ReadCacheLen := 0;
+            Exit; // end of the file: the rest stays at zero
+          end;
+        end;
+        n := Min(Count, ReadCacheLen - ReadCachePos);
+        Move(ReadCache[ReadCachePos], Dest^, n);
+        Inc(Dest, n);
+        Inc(ReadCachePos, n);
+        Dec(Count, n);
+      end;
+    end;
+
+    // Once per percent, not once per 10 ms of sound.
+    procedure NotifyProgress(Index : Integer);
+    var Percent : Integer;
+    begin
+      if not Assigned(FOnPeakFileCreation) then
+        Exit;
+      Percent := (Int64(Index) * 100) div Integer(FPeakTabSize);
+      if Percent = LastPercent then
+        Exit;
+      LastPercent := Percent;
+      FOnPeakFileCreation(Self, pfcevtProgress, Percent);
+    end;
+
 begin
+  SetLength(ReadCache, 1024 * 1024);
+  ReadCacheLen := 0;
+  ReadCachePos := 0;
+  LastPercent := -1;
   if Assigned(FOnPeakFileCreation) then
     FOnPeakFileCreation(Self,pfcevtStart,0);
 
@@ -4111,7 +4159,7 @@ begin
     for i:=0 to FPeakTabSize-1 do
     begin
       ZeroMemory(Buffer8, FSamplesPerPeak * SizeOf(Shortint) * WAVFile.Channels);
-      WAVFile.Read(Buffer8, FSamplesPerPeak * SizeOf(Shortint) * WAVFile.Channels);
+      ReadWAVData(PByte(Buffer8), FSamplesPerPeak * SizeOf(Shortint) * WAVFile.Channels);
       PeakMax8 := 0;
       PeakMin8 := 255;
       for j:=0 to (FSamplesPerPeak * WAVFile.Channels)-1 do
@@ -4133,8 +4181,7 @@ begin
       if (PeakMin < PeakMinMin) then
         PeakMinMin := PeakMin;
 
-      if Assigned(FOnPeakFileCreation) then
-        FOnPeakFileCreation(Self, pfcevtProgress, (i*100) div Integer(FPeakTabSize));
+      NotifyProgress(i);
     end;
   end
   else if (WAVFile.BitsPerSample = 16) then
@@ -4144,7 +4191,7 @@ begin
     for i:=0 to FPeakTabSize-1 do
     begin
       ZeroMemory(Buffer16, FSamplesPerPeak * SizeOf(SmallInt) * WAVFile.Channels);
-      WAVFile.Read(Buffer16, FSamplesPerPeak * SizeOf(SmallInt) * WAVFile.Channels);
+      ReadWAVData(PByte(Buffer16), FSamplesPerPeak * SizeOf(SmallInt) * WAVFile.Channels);
       PeakMax := -32768;
       PeakMin := 32767;
       for j:=0 to (FSamplesPerPeak * WAVFile.Channels)-1 do
@@ -4162,8 +4209,7 @@ begin
       if PeakMin < PeakMinMin then
         PeakMinMin := PeakMin;
 
-      if Assigned(FOnPeakFileCreation) then
-        FOnPeakFileCreation(Self, pfcevtProgress,(i*100) div Integer(FPeakTabSize));
+      NotifyProgress(i);
     end;
   end
   else if (WAVFile.BitsPerSample = 32) then
@@ -4172,8 +4218,8 @@ begin
     SetLength(Buffer32, FSamplesPerPeak * WAVFile.Channels);
     for i:=0 to FPeakTabSize-1 do
     begin
-      ZeroMemory(Buffer32, FSamplesPerPeak * SizeOf(SmallInt) * WAVFile.Channels);
-      WAVFile.Read(Buffer32, FSamplesPerPeak * SizeOf(Single) * WAVFile.Channels);
+      ZeroMemory(Buffer32, FSamplesPerPeak * SizeOf(Single) * WAVFile.Channels);
+      ReadWAVData(PByte(Buffer32), FSamplesPerPeak * SizeOf(Single) * WAVFile.Channels);
       PeakMax32 := -1.0;
       PeakMin32 := 1.0;
       for j:=0 to (FSamplesPerPeak * WAVFile.Channels)-1 do
@@ -4195,8 +4241,7 @@ begin
       if PeakMin < PeakMinMin then
         PeakMinMin := PeakMin;
 
-      if Assigned(FOnPeakFileCreation) then
-        FOnPeakFileCreation(Self, pfcevtProgress,(i*100) div Integer(FPeakTabSize));
+      NotifyProgress(i);
     end;
   end;
   // Calc. normalize factor
@@ -4347,18 +4392,19 @@ const
     PeakFileVer : Cardinal = $0100;
 
     procedure SavePeakFile;
+    var MS : TMemoryStream;
     begin
-      PeakFS := TTntFileStream.Create(PeakFilename, fmCreate);
-      PeakFS.WriteBuffer(PeakFileID[1], System.Length(PeakFileID));
-      PeakFS.WriteBuffer(PeakFileVer, SizeOf(PeakFileVer));
-      PeakFS.WriteBuffer(LengthMs, SizeOf(FLengthMs));
-      PeakFS.WriteBuffer(FWavFormat.nSamplesPerSec, SizeOf(FWavFormat.nSamplesPerSec));
-      PeakFS.WriteBuffer(FWavFormat.nChannels, SizeOf(FWavFormat.nChannels));
-      PeakFS.WriteBuffer(FWavFormat.wBitsPerSample, SizeOf(FWavFormat.wBitsPerSample));
-      PeakFS.WriteBuffer(FSamplesPerPeak, SizeOf(FSamplesPerPeak));
-      PeakFS.WriteBuffer(FPeakTabSize, SizeOf(FPeakTabSize));
-      PeakFS.WriteBuffer(FPeakTab[0], FPeakTabSize*SizeOf(TPeak));
-      PeakFS.Free;
+      MS := TMemoryStream.Create; // 1.0.0: see SaveStreamToFile
+      MS.WriteBuffer(PeakFileID[1], System.Length(PeakFileID));
+      MS.WriteBuffer(PeakFileVer, SizeOf(PeakFileVer));
+      MS.WriteBuffer(LengthMs, SizeOf(FLengthMs));
+      MS.WriteBuffer(FWavFormat.nSamplesPerSec, SizeOf(FWavFormat.nSamplesPerSec));
+      MS.WriteBuffer(FWavFormat.nChannels, SizeOf(FWavFormat.nChannels));
+      MS.WriteBuffer(FWavFormat.wBitsPerSample, SizeOf(FWavFormat.wBitsPerSample));
+      MS.WriteBuffer(FSamplesPerPeak, SizeOf(FSamplesPerPeak));
+      MS.WriteBuffer(FPeakTabSize, SizeOf(FPeakTabSize));
+      MS.WriteBuffer(FPeakTab[0], FPeakTabSize*SizeOf(TPeak));
+      SaveAndFreeStream(MS, PeakFilename);
     end;
 begin
   ClearPeakData;

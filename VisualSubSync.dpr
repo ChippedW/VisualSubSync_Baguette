@@ -74,6 +74,8 @@ uses
   AIAgentUnit in 'AIAgentUnit.pas',
   AIChecksUnit in 'AIChecksUnit.pas',
   SceneCutUnit in 'SceneCutUnit.pas',
+  NetVideoUnit in 'NetVideoUnit.pas',
+  VideoWaitUnit in 'VideoWaitUnit.pas',
   CurrentSettingsFormUnit in 'CurrentSettingsFormUnit.pas',
   Vcl.Themes,
   Vcl.Styles;

@@ -75,6 +75,20 @@ LAV Filters (optional)
   License: GPLv2
   Purpose: Advanced audio/video codec support
 
+WeSpeaker ResNet34-LM speaker model (voice pack, downloaded on demand)
+  Authors: the WeSpeaker authors
+  Website: https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM
+  License: Creative Commons Attribution 4.0 (CC BY 4.0)
+  Purpose: "Find who speaks" in "Transcribe the audio" (voice prints).
+  Changed: its sound preparation is put in front of the network in the same
+  ONNX file (tools\vss_voices\make_model.py); the network is unchanged.
+
+ONNX Runtime 1.32.0 (voice pack, downloaded on demand)
+  Author: Microsoft
+  Website: https://github.com/microsoft/onnxruntime
+  License: MIT
+  Purpose: runs the voice model in vss_voices.exe
+
 Mozilla SpiderMonkey
   Website: https://spidermonkey.dev/
   License: Mozilla Public License

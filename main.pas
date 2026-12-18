@@ -44,7 +44,8 @@ uses
   VirtualTrees.BaseAncestorVCL, VirtualTrees.BaseTree, VirtualTrees.AncestorVCL,
   Winapi.ActiveX, TMUnit, TMNomenclatureFormUnit, TMTerminologyFormUnit,
   TMCompletionHistoryFormUnit, TMImportConflictsFormUnit,
-  TMToponymsFormUnit, TMMemoryFormUnit, AIAgentUnit, AIChecksUnit, System.Generics.Collections;
+  TMToponymsFormUnit, TMMemoryFormUnit, AIAgentUnit, AIChecksUnit, System.Generics.Collections,
+  TranscribeUnit;
 
 type
   // -----
@@ -941,6 +942,7 @@ type
     MenuItemCleanSdhVO : TTntMenuItem;
     // FEATURE (0.9.6): Edit > Transcribe the audio into a VO...
     MenuItemTranscribe : TTntMenuItem;
+    MenuItemCheckDialogs : TTntMenuItem; // 1.0.0
     // Fork: AI tab additions, created in code (see CreateAIControls).
     ComboBoxAITask : TComboBox;
     PanelAIProposals : TPanel;
@@ -988,6 +990,7 @@ type
     // FEATURE (0.9.6): "Transcribe" on the VO line (no VO yet)
     ButtonAITranscribe : TTntButton;
     FTranscribing : Boolean;
+    FSubsFromVOTimer : TTimer; // see OfferSubsFromVO
     FAISdhCheckedFile : WideString;
     // FIX (0.9.4): the subtitle file is Greek ANSI (found from its bytes):
     // saved in Greek (1253) whatever the language of the project
@@ -1668,6 +1671,20 @@ type
     // TranscribeUnit)
     function AITranscribeBlock : WideString;
     procedure ActionTranscribeClick(Sender : TObject);
+    procedure ActionCheckDialogsClick(Sender : TObject);
+    procedure MenuItemEditOpen(Sender : TObject);
+    function VOHasDialogsToCheck : Boolean;
+    // 1.0.0: what a subtitle needs to stand alone for "Find who speaks",
+    // from the preset PresetName (a name of the Presets menu; '' or the
+    // active one: the settings in use) and the .scenechange of Video (when
+    // there is one).
+    function TranscribeFitRules(const Video, PresetName : WideString) : TTrFitRules;
+    // The preset offered for it: the active one, else SW4 (US for 23.976,
+    // 24, 29.97 or 30 images/s, else UK; FR or EN as the target language).
+    function TranscribeDefaultPreset(const Video : WideString) : WideString;
+    // Edit > Transcribe and the project window: TranscribeVideoToVO with
+    // the presets.
+    function TranscribeToVO(const Video : WideString; out OutFile, Msg : string) : Boolean;
     // FEATURE (0.9.5): the VO made from a VO SDH file, and the VO SDH found in
     // the video, also from Project Properties (no project change here).
     function MakeVOFromSdhFile(Wnd : HWND; const Src : WideString; out OutName, Msg : WideString) : Boolean;
@@ -1697,6 +1714,17 @@ type
     function CanExtractPreciseSceneChange(ShowMessages : Boolean) : Boolean;
     procedure RunPreciseSceneChangeExtraction(Method : Integer = -1);
     function AskSceneChangeMethod(const Msg, Title, NoCaption : WideString) : Integer;
+    function AskTwoWays(const Msg, Title, YesCaption, NoCaption, CancelCaption : WideString;
+      DefBtn : TMsgDlgBtn) : Integer;
+    function AddSubsFromVO(Translator : TTranslator) : Integer;
+    procedure OfferSubsFromVO;
+    procedure SubsFromVOTimer(Sender : TObject);
+    function PreviewSubtitleFile : WideString;
+    function ShowsVOOnEmptyLines : Boolean;
+    function WritePreviewSubtitles : WideString;
+    procedure GoToSubtitleAt(StartMs, StopMs : Integer);
+    // Fork: the same, from the project window (no project open yet, maybe).
+    function AskSceneChangeMethodForVideo(const VideoFilename : WideString) : Integer;
     procedure RememberSceneChangeNo;
     procedure ActionFindSceneChangeInSelectionClick(Sender : TObject);
     function HasFixedKeyframeInterval(const SCArray : TIntegerDynArray; out IntervalMs : Integer) : Boolean;
@@ -1929,14 +1957,14 @@ uses Math, StrUtils, FindFormUnit, AboutFormUnit,
   VerticalScalingFormUnit,
   LogWindowFormUnit, CursorManager, FileCtrl, WAVFileUnit, PageProcessorUnit,
   RichEdit, StyleFormUnit, SplitSubtitleFormUnit, SSAParserUnit, TntRichEditCustomUndoUnit, RGBHSLColorUnit,
-  SceneChangeUnit, SilentZoneFormUnit, RegExpr, SRTParserUnit, ShellAPI,
+  SceneChangeUnit, VideoWaitUnit, SilentZoneFormUnit, RegExpr, SRTParserUnit, ShellAPI,
   VSSClipboardUnit, BgThreadTaskUnit, SpellCheckFormUnit, DeCAL,MediaInfoDll,
   ResynchToolFormUnit, DSiWin32, DiffSubsFormUnit,
   SubtitleTimingFormUnit, System.Zip, mshtml, ClipBrd, uLkJSON, WinINet,
   Registry, SourceFileOperationCancel,
   CrispASRUnit, CrispASRTranslateFormUnit, CrispASRSettingsFormUnit,
   SdhCleanUnit, PresetManagerUnit, System.IOUtils, DebugLogUnit,
-  CurrentSettingsFormUnit, TranscribeUnit, TranscribeFormUnit, SubFormatsUnit;
+  CurrentSettingsFormUnit, TranscribeFormUnit, SubFormatsUnit;
 
 {$R *.dfm}
 
@@ -5305,6 +5333,10 @@ begin
   vtvSubsList.Repaint;
   if Assigned(vtvSubsList.FocusedNode) then
     UpdateMemoVO(vtvSubsList.GetNodeData(vtvSubsList.FocusedNode));
+  // 1.0.0: no subtitle in the project: the video shows the VO (see PreviewSubtitleFile)
+  // (the same for its empty subtitles: the new VO)
+  if (WAVDisplayer.RangeList.Count = 0) or ShowsVOOnEmptyLines then
+    UpdateSubtitleForPreview(True);
   // FIX (0.9.5): a VO loaded (Clean SDH, Make the VO, Project Properties):
   // the AI panel follows (Make the VO hidden, Translate / Wordplay usable)
   if Assigned(LabelAISdhState) then
@@ -6627,6 +6659,14 @@ begin
   MenuItemTranscribe.Caption := 'Transcribe the audio into a VO...';
   MenuItemTranscribe.OnClick := ActionTranscribeClick;
   MenuItemEdit.Insert(MenuItemEdit.IndexOf(MenuItemCleanSdhVO) + 1, MenuItemTranscribe);
+  // FEATURE (1.0.0): under it, the dialogues of Find who speaks to check
+  MenuItemCheckDialogs := TTntMenuItem.Create(Self);
+  MenuItemCheckDialogs.Caption := 'Check the dialogues of the VO...';
+  MenuItemCheckDialogs.OnClick := ActionCheckDialogsClick;
+  MenuItemEdit.Insert(MenuItemEdit.IndexOf(MenuItemTranscribe) + 1, MenuItemCheckDialogs);
+  // only for a VO transcribed with Find who speaks (see MenuItemEditOpen)
+  MenuItemCheckDialogs.Visible := False;
+  MenuItemEdit.OnClick := MenuItemEditOpen;
   // FEATURE: File > Current settings... (see GetCurrentSettings), under the
   // presets.
   MenuItemCurrentSettings := TTntMenuItem.Create(Self);
@@ -6692,11 +6732,14 @@ begin
       Exit;
     // FEATURE (0.9.4): the VO SDH stays the VO SDH; the copy is the VO
     CurrentProject.SubtitlesVO := OutName;
+    CurrentProject.ShowVO := True; // 1.0.0: see ActionTranscribeClick
     SaveProject(CurrentProject, True);
     LoadVO(CurrentProject.SubtitlesVO);
+    AutoFitSubsListColumns;
     UpdateAISdhState;
     MessageBoxW(Handle, PWideChar(Msg), PWideChar(WideString('Clean the SDH of the VO')),
       MB_OK or MB_ICONINFORMATION);
+    OfferSubsFromVO;
     Exit;
   end;
   Answer := MessageBoxW(Handle, PWideChar(WideString(
@@ -6741,7 +6784,7 @@ begin
       SL.Add('');
     end;
     try
-      SL.SaveToFile(OutName, TEncoding.UTF8);
+      SaveLinesToFile(SL, OutName, TEncoding.UTF8);
     except
       on E : Exception do
       begin
@@ -6857,7 +6900,7 @@ begin
       SL.Add('');
     end;
     try
-      SL.SaveToFile(OutName, TEncoding.UTF8);
+      SaveLinesToFile(SL, OutName, TEncoding.UTF8);
     except
       on E : Exception do
       begin
@@ -7407,9 +7450,21 @@ end;
 
 // FEATURE: an open project with an existing video file, and ffmpeg present.
 function TMainForm.CanExtractPreciseSceneChange(ShowMessages : Boolean) : Boolean;
+var Video : string;
+    Found : Boolean;
 begin
   Result := False;
-  if (not Assigned(CurrentProject)) or (not WideFileExists(CurrentProject.VideoSource)) then
+  // FIX (1.0.0): to show a menu, the video is not looked for: when its disk is
+  // asleep, or on a slow share, the menu took seconds to open. It is when the
+  // command is used, without freezing VSS (see VideoWaitUnit).
+  Found := Assigned(CurrentProject) and (Trim(CurrentProject.VideoSource) <> '');
+  if Found and ShowMessages then
+  begin
+    Video := CurrentProject.VideoSource;
+    if not ReadVideoExists(Video, Found) then
+      Exit; // cancelled
+  end;
+  if not Found then
   begin
     if ShowMessages then
       MessageBoxW(Handle, PWideChar(WideString('Please open a project with a video file first.')),
@@ -7506,6 +7561,19 @@ end;
 // method: 1 = scenecut, 0 = ffmpeg, -1 = no (NoCaption, Esc or closing the
 // window). The method chosen in the Preferences is the default button.
 function TMainForm.AskSceneChangeMethod(const Msg, Title, NoCaption : WideString) : Integer;
+var DefBtn : TMsgDlgBtn;
+begin
+  if ConfigObject.SceneDetectMethod = 1 then
+    DefBtn := mbYes
+  else
+    DefBtn := mbNo;
+  Result := AskTwoWays(Msg, Title, 'scenecut (precise)', 'ffmpeg (fast)', NoCaption, DefBtn);
+end;
+
+// A question with two ways to say yes: 1 = YesCaption, 0 = NoCaption,
+// -1 = CancelCaption, Esc or closing the window.
+function TMainForm.AskTwoWays(const Msg, Title, YesCaption, NoCaption, CancelCaption : WideString;
+  DefBtn : TMsgDlgBtn) : Integer;
 const
   GAP = 8;
 var Dlg : TForm;
@@ -7513,17 +7581,12 @@ var Dlg : TForm;
     Caps : array[0..2] of string;
     Names : array[0..2] of string;
     i, Total, X : Integer;
-    DefBtn : TMsgDlgBtn;
 begin
-  if ConfigObject.SceneDetectMethod = 1 then
-    DefBtn := mbYes
-  else
-    DefBtn := mbNo;
   Dlg := CreateMessageDialog(Msg, mtConfirmation, [mbYes, mbNo, mbCancel], DefBtn);
   try
     Dlg.Caption := Title;
     Names[0] := 'Yes'; Names[1] := 'No'; Names[2] := 'Cancel';
-    Caps[0] := 'scenecut (precise)'; Caps[1] := 'ffmpeg (fast)'; Caps[2] := NoCaption;
+    Caps[0] := YesCaption; Caps[1] := NoCaption; Caps[2] := CancelCaption;
     Dlg.Canvas.Font := Dlg.Font;
     Total := 0;
     for i := 0 to 2 do
@@ -7559,21 +7622,37 @@ end;
 
 //------------------------------------------------------------------------------
 
+// Fork: the method, asked by "Extract precise scene change" of the project
+// window (before, it took the one of the Preferences without asking).
+function TMainForm.AskSceneChangeMethodForVideo(const VideoFilename : WideString) : Integer;
+var Msg : WideString;
+begin
+  if WideFileExists(WideChangeFileExt(VideoFilename, '.scenechange')) then
+    Msg := 'This will replace the current scene changes of this video, including any you added ' +
+      'or deleted by hand, with precisely detected ones.'
+  else
+    Msg := 'Detect the scene changes of this video: choose the method.';
+  Result := AskSceneChangeMethod(Msg + #13#10#13#10 + SCENE_METHODS_HELP + #13#10#13#10 + 'Continue?',
+    'Extract precise scene changes', 'Cancel');
+end;
+
+//------------------------------------------------------------------------------
+
 // FEATURE: "No" to the scene change question - remembered for this video in
 // the project (written right away, so it holds even if the project is not
 // saved), see LoadVideoSceneChange.
 procedure TMainForm.RememberSceneChangeNo;
-var Ini : TIniFile;
+var Ini : TProjectIni;
 begin
   if not Assigned(CurrentProject) then
     Exit;
   CurrentProject.SceneChangeNoAsk := WideExtractFileName(CurrentProject.VideoSource);
   if WideFileExists(CurrentProject.Filename) then
   begin
-    EnsureUnicodeIniFile(CurrentProject.Filename);
-    Ini := TIniFile.Create(CurrentProject.Filename);
+    Ini := TProjectIni.CreateFor(CurrentProject.Filename);
     try
       Ini.WriteString('VisualSubsync', 'SceneChangeNoAsk', CurrentProject.SceneChangeNoAsk);
+      Ini.Save;
     finally
       Ini.Free;
     end;
@@ -7590,7 +7669,7 @@ begin
     if (MediaInfoDLL_Load('MediaInfo.dll')=True) then
     begin
       MediaInfoHandle := MediaInfo_New();
-      MediaInfo_Open(MediaInfoHandle, @VideoFilename[1]);
+      OpenMediaInfo(MediaInfoHandle, VideoFilename);
       CurrentProject.VideoStreamCount := MediaInfo_Get(MediaInfoHandle, Stream_Video, 0, 'StreamCount', Info_Text, Info_Name);
       CurrentProject.VideoWidth := MediaInfo_Get(MediaInfoHandle, Stream_Video, 0, 'Width', Info_Text, Info_Name);
       CurrentProject.VideoHeight := MediaInfo_Get(MediaInfoHandle, Stream_Video, 0, 'Height', Info_Text, Info_Name);
@@ -7778,7 +7857,7 @@ begin
       if (CurrentProject.ShowVideo <> ShowingVideo) then
         ActionShowHideVideoExecute(nil);
       UpdateVideoRendererWindow;
-      VideoRenderer.SetSubtitleFilename(CurrentProject.SubtitlesFile);
+      VideoRenderer.SetSubtitleFilename(PreviewSubtitleFile);
       LoadVideoSceneChange;
       DetachedVideoForm.SetNormalPos(CurrentProject.VideoWindowNormalLeft,
         CurrentProject.VideoWindowNormalTop, CurrentProject.VideoWindowNormalWidth,
@@ -8102,7 +8181,7 @@ end;
 
 procedure TMainForm.SaveProject(Project : TVSSProject; SilentSave : Boolean);
 var
-  ProjectFileIni : TIniFile;
+  ProjectFileIni : TProjectIni;
   NodeData : PTreeData;
   FocusedTimeMs : Integer;
 begin
@@ -8117,9 +8196,9 @@ begin
   end;
 
   // FIX: Unicode project file, so non-ANSI (e.g. Chinese/Japanese) file
-  // names aren't saved as "?" - see EnsureUnicodeIniFile (MiscToolsUnit)
-  EnsureUnicodeIniFile(Project.Filename);
-  ProjectFileIni := TIniFile.Create(Project.Filename);
+  // names aren't saved as "?"; written in one go - see TProjectIni (MiscToolsUnit)
+  ProjectFileIni := TProjectIni.CreateFor(Project.Filename);
+  try
   ProjectFileIni.WriteString('VisualSubsync','VideoSource',
     WideMakeRelativePath(Project.Filename, Project.VideoSource));
   ProjectFileIni.WriteString('VisualSubsync','WAVFile',
@@ -8188,8 +8267,10 @@ begin
   if Project.SceneChangeNoAsk <> '' then
     ProjectFileIni.WriteString('VisualSubsync','SceneChangeNoAsk', Project.SceneChangeNoAsk);
 
-  ProjectFileIni.Free;
-
+  ProjectFileIni.Save;
+  finally
+    ProjectFileIni.Free;
+  end;
 end;
 
 //------------------------------------------------------------------------------
@@ -8298,7 +8379,7 @@ end;
 
 procedure TMainForm.ActionNewProjectExecute(Sender: TObject);
 var
-  ProjectFileIni : TIniFile;
+  ProjectFileIni : TProjectIni;
   SubtitleFileIsUTF8 : Boolean;
   PresetVideoFile : WideString;
 begin
@@ -8326,9 +8407,9 @@ begin
   begin
     CloseProject;
     // Create the project file
-    // FIX: Unicode project file - see EnsureUnicodeIniFile (MiscToolsUnit)
-    EnsureUnicodeIniFile(ProjectForm.EditProjectFilename.Text);
-    ProjectFileIni := TIniFile.Create(ProjectForm.EditProjectFilename.Text);
+    // FIX: Unicode project file, written in one go - see TProjectIni (MiscToolsUnit)
+    ProjectFileIni := TProjectIni.CreateFor(ProjectForm.EditProjectFilename.Text);
+    try
     ProjectFileIni.WriteString('VisualSubsync','VideoSource',ProjectForm.EditVideoFilename.Text);
     ProjectFileIni.WriteString('VisualSubsync','WAVFile',ProjectForm.GetWAVFilename);
     ProjectFileIni.WriteString('VisualSubsync','PeakFile',ProjectForm.GetPeakFilename);
@@ -8351,7 +8432,10 @@ begin
     if (ProjectForm.cbbTargetLanguage.ItemIndex >= 0) and (ProjectForm.cbbTargetLanguage.ItemIndex < SUPPORTED_LANGUAGES_COUNT) then
       ProjectFileIni.WriteString('VisualSubsync','TargetLanguage',SUPPORTED_LANGUAGES[ProjectForm.cbbTargetLanguage.ItemIndex].Code);
 
-    ProjectFileIni.Free;
+    ProjectFileIni.Save;
+    finally
+      ProjectFileIni.Free;
+    end;
 
     // Load the project
     LoadProject(ProjectForm.EditProjectFilename.Text);
@@ -8383,7 +8467,9 @@ begin
     end;
 
     if ProjectForm.chkLaunchTraslateActionOnCreate.checked then
-      ActionTranslationTemplateExecute(self);
+      ActionTranslationTemplateExecute(self)
+    else
+      OfferSubsFromVO;
 
   end;
 end;
@@ -8507,7 +8593,7 @@ begin
     SaveSubtitles(CurrentProject.SubtitlesFile, '', CurrentProject.IsUTF8, False, nil, False);
     SaveVOOverridesFile(CurrentProject.SubtitlesFile);
     if VideoRenderer.IsOpen then
-      VideoRenderer.SetSubtitleFilename(CurrentProject.SubtitlesFile);
+      VideoRenderer.SetSubtitleFilename(PreviewSubtitleFile);
   end;
   SaveProject(CurrentProject, False);
 end;
@@ -8713,9 +8799,14 @@ begin
 
       if (CurrentProject.SubtitlesVO <> ProjectForm.EditSubtitleVO.Text) then
       begin
+        // 1.0.0: the first VO of the project: shown (see ActionTranscribeClick)
+        if CurrentProject.SubtitlesVO = '' then
+          CurrentProject.ShowVO := True;
         CurrentProject.SubtitlesVO := ProjectForm.EditSubtitleVO.Text;
         LoadVO(CurrentProject.SubtitlesVO);
+        AutoFitSubsListColumns;
         ProjectHasChanged := True;
+        OfferSubsFromVO;
       end;
 
       // FEATURE (0.9.4): the VO SDH (the same as the one of the AI panel)
@@ -8871,7 +8962,7 @@ begin
 
       if (VideoHasChanged or SubtitleFileHasChanged) and (VideoRenderer.IsOpen) then
       begin
-        VideoRenderer.SetSubtitleFilename(CurrentProject.SubtitlesFile);
+        VideoRenderer.SetSubtitleFilename(PreviewSubtitleFile);
       end;
 
       // Hide the video
@@ -13192,7 +13283,7 @@ end;
 procedure TMainForm.SaveSubtitlesAsSRT(Filename, PreviousExt: WideString; InUTF8 : Boolean; Translator : TTranslator; ExcludeUnselected : Boolean);
 var i : integer;
     Subrange : TSubtitleRange;
-    FS : TTntFileStream;
+    FS : TMemoryStream;
     ConvertFunc : function(Src : WideString) : WideString;
     SubText : WideString;
 
@@ -13228,7 +13319,7 @@ var i : integer;
     end;
 
 begin
-  FS := TTntFileStream.Create(Filename, fmCreate);
+  FS := TMemoryStream.Create; // 1.0.0: see SaveStreamToFile
   if InUTF8 then
   begin
     FS.Write(UTF8BOM[0],Length(UTF8BOM));
@@ -13257,7 +13348,7 @@ begin
       WriteStringLnStream(EncodeSubtitleAnsi(SubText), FS);
     WriteStringLnStream('', FS);
   end;
-  FS.Free;
+  SaveAndFreeStream(FS, Filename);
 end;
 
 //------------------------------------------------------------------------------
@@ -13298,7 +13389,7 @@ end;
 procedure TMainForm.SaveSubtitlesAsSSA(Filename, PreviousExt: WideString; InUTF8 : Boolean; Translator : TTranslator; ExcludeUnselected : Boolean);
 var i : integer;
     Subrange : TSubtitleRange;
-    FS : TTntFileStream;
+    FS : TMemoryStream;
     s, SubText : WideString;
     style : TSSAStyle;
     ConvertFunc : function(Src : WideString) : WideString;
@@ -13317,7 +13408,7 @@ var i : integer;
 
 begin
   // Write BOM if any
-  FS := TTntFileStream.Create(Filename, fmCreate);
+  FS := TMemoryStream.Create; // 1.0.0: see SaveStreamToFile
   if InUTF8 then
   begin
     FS.Write(UTF8BOM[0],Length(UTF8BOM));
@@ -13412,7 +13503,7 @@ begin
       WriteStringLnStream(EncodeSubtitleAnsi(Trim(SubtitleFileFooter)), FS);
   end;
   
-  FS.Free;
+  SaveAndFreeStream(FS, Filename);
 end;
 
 //------------------------------------------------------------------------------
@@ -13622,7 +13713,7 @@ end;
 procedure TMainForm.SaveSubtitlesAsASS(Filename, PreviousExt: WideString; InUTF8 : Boolean; Translator : TTranslator; ExcludeUnselected : Boolean);
 var i, j : integer;
     Subrange : TSubtitleRange;
-    FS : TTntFileStream;
+    FS : TMemoryStream;
     s, SubText : WideString;
     style : TSSAStyle;
     ConvertFunc : function(Src : WideString) : WideString;
@@ -13653,7 +13744,7 @@ var i, j : integer;
     end;
 begin
   // Write BOM if any
-  FS := TTntFileStream.Create(Filename, fmCreate);
+  FS := TMemoryStream.Create; // 1.0.0: see SaveStreamToFile
   if InUTF8 then
   begin
     FS.Write(UTF8BOM[0],Length(UTF8BOM));
@@ -13900,7 +13991,7 @@ begin
       WriteStringLnStream(EncodeSubtitleAnsi(Trim(SubtitleFileFooter)), FS);
   end;
 
-  FS.Free;
+  SaveAndFreeStream(FS, Filename);
 end;
 
 //------------------------------------------------------------------------------
@@ -14245,7 +14336,7 @@ end;
 procedure TMainForm.SaveSubtitlesAsCUE(Filename: WideString; InUTF8 : Boolean; ExcludeUnselected : Boolean);
 var i : integer;
     SubRange : TSubtitleRange;
-    FS : TTntFileStream;
+    FS : TMemoryStream;
     SubText : WideString;
 
     // FIX (Delphi 12.1 port): 's'/'str' was 'string' (UnicodeString, 2
@@ -14260,7 +14351,7 @@ var i : integer;
       Stream.Write(str[1], Length(str));
     end;
 begin
-  FS := TTntFileStream.Create(Filename, fmCreate);
+  FS := TMemoryStream.Create; // 1.0.0: see SaveStreamToFile
   // FIX: the titles were always written in ANSI, so the characters it has
   // not (a music note...) became "?". UTF-8 like the other formats when the
   // subtitles are in UTF-8.
@@ -14294,7 +14385,7 @@ begin
     WriteStringLnStream(Format('  TRACK %2.2d AUDIO', [i*2+3]), FS);
     WriteStringLnStream(Format('    INDEX 01 %s', [TimeMsToCUE(SubRange.StopTime)]), FS);
   end;
-  FS.Free;
+  SaveAndFreeStream(FS, Filename);
 end;
 
 //------------------------------------------------------------------------------
@@ -16287,6 +16378,36 @@ end;
 
 // -----------------------------------------------------------------------------
 
+// FIX: a theme recreates the main window, and the VCL keeps, in a window that
+// is closed (its handle is gone), the handle the main window had before. The
+// next theme makes that handle invalid, and the window could not be opened any
+// more ("System Error. Code: 1400. Invalid window handle"): Check errors, once
+// the error list was closed and the theme changed twice. Changing PopupMode
+// makes the VCL forget that handle.
+procedure ForgetOldMainHandle;
+var i : Integer;
+    F, OldParent : TCustomForm;
+    OldMode : TPopupMode;
+begin
+  for i := 0 to Screen.CustomFormCount - 1 do
+  begin
+    F := Screen.CustomForms[i];
+    if (F = Application.MainForm) or F.HandleAllocated or F.Visible or
+      Assigned(F.Parent) then
+      Continue;
+    OldParent := F.PopupParent;
+    OldMode := F.PopupMode;
+    if OldMode = pmAuto then
+      F.PopupMode := pmNone
+    else
+      F.PopupMode := pmAuto; // PopupParent becomes nil
+    F.PopupMode := OldMode;
+    F.PopupParent := OldParent;
+  end;
+end;
+
+// -----------------------------------------------------------------------------
+
 procedure TMainForm.ApplyTheme(const AStyleName : WideString);
 var
   i : Integer;
@@ -16323,6 +16444,7 @@ begin
   // saved ini value, not by picking an entry that's currently visible.
   // Wrapping the call ourselves guarantees a failed/renamed/removed style
   // can never surface as an error dialog, regardless of the exact cause.
+  ForgetOldMainHandle;
   StyleApplied := False;
   try
     StyleApplied := TStyleManager.TrySetStyle(AStyleName);
@@ -16330,6 +16452,7 @@ begin
     on E: Exception do
       StyleApplied := False;
   end;
+  ForgetOldMainHandle;
   if not StyleApplied then
     Exit;
 
@@ -16730,12 +16853,128 @@ end;
 
 //------------------------------------------------------------------------------
 
-procedure TMainForm.UpdateSubtitleForPreview(ForceUpdate : Boolean);
-var TmpDstFilename : WideString;
-    StartTime : Cardinal;
+// 1.0.0: the subtitles shown on the video when a project is opened: its own;
+// the VO while it has none. (The video filter took by itself a subtitle file
+// next to the video, the VO for instance, until VSS gave it the empty list.)
+// With empty subtitles: a copy of its own ones, the VO in the empty ones.
+function TMainForm.PreviewSubtitleFile : WideString;
+begin
+  Result := CurrentProject.SubtitlesFile;
+  if (WAVDisplayer.RangeList.Count = 0) and AIProjectHasVO then
+    Result := CurrentProject.SubtitlesVO
+  else if (Trim(CurrentProject.SubtitlesFile) <> '') and ShowsVOOnEmptyLines then
+    Result := WritePreviewSubtitles;
+end;
+
+// 1.0.0: the project has empty subtitles and a VO that is shown.
+function TMainForm.ShowsVOOnEmptyLines : Boolean;
+var i : Integer;
+begin
+  Result := False;
+  if not (CurrentProject.ShowVO and AIProjectHasVO) then
+    Exit;
+  for i := 0 to WAVDisplayer.RangeList.Count - 1 do
+    if Trim(TSubtitleRange(WAVDisplayer.RangeList[i]).Text) = '' then
+      Exit(True);
+end;
+
+// 1.0.0: writes the subtitles as they are now to the file the video shows
+// (temporary folder), and returns its name. An empty subtitle shows what the
+// VO says during its time; the subtitles of the project do not change.
+function TMainForm.WritePreviewSubtitles : WideString;
+var FillVO : Boolean;
+    Ext, VOText, S : WideString;
+    MS : TMemoryStream;
+    Bytes : TBytes;
+    i, j, First, Start, Stop : Integer;
+    Sub, VO : TRange;
+
+  procedure Add(const Line : WideString);
+  begin
+    Bytes := TEncoding.UTF8.GetBytes(string(Line) + #13#10);
+    MS.WriteBuffer(Bytes[0], System.Length(Bytes));
+  end;
+
 begin
   // TODO : Clean old files in temp directory
+  Result := GetTemporaryFolder;
+  if (Length(Result) > 0) then
+  begin
+    Result := Result + WideIncludeTrailingBackslash(RootAppData) ;
+    // Create directory
+    if not WideDirectoryExists(Result) then
+      WideCreateDir(Result);
+    Result := Result + WideExtractFileName(CurrentProject.SubtitlesFile);
+  end
+  else
+  begin
+    Result := WideExtractFilePath(CurrentProject.SubtitlesFile) + '~' +
+      WideExtractFileName(CurrentProject.SubtitlesFile);
+  end;
 
+  Ext := WideLowerCase(WideExtractFileExt(Result));
+  FillVO := ((Ext = '.srt') or (Ext = '.ass') or (Ext = '.ssa')) and ShowsVOOnEmptyLines;
+  // with the VO, always in UTF-8: the VO may not fit in the ANSI code page
+  SaveSubtitles(Result, '', CurrentProject.IsUTF8 or FillVO, True, nil, False);
+  if not FillVO then
+    Exit;
+
+  MS := TMemoryStream.Create;
+  try
+    MS.LoadFromFile(Result);
+    MS.Position := MS.Size;
+    if (Ext <> '.srt') then
+    begin
+      Add('');
+      Add('[Events]');
+    end;
+    First := 0;
+    for i := 0 to WAVDisplayer.RangeList.Count - 1 do
+    begin
+      Sub := WAVDisplayer.RangeList[i];
+      while (First < WAVDisplayer.RangeListVO.Count) and
+        (WAVDisplayer.RangeListVO[First].StopTime <= Sub.StartTime) do
+        Inc(First);
+      if Trim(TSubtitleRange(Sub).Text) <> '' then
+        Continue;
+      for j := First to WAVDisplayer.RangeListVO.Count - 1 do
+      begin
+        VO := WAVDisplayer.RangeListVO[j];
+        if VO.StartTime >= Sub.StopTime then
+          Break;
+        // only during the empty subtitle: the ones next to it have their own text
+        Start := Max(VO.StartTime, Sub.StartTime);
+        Stop := Min(VO.StopTime, Sub.StopTime);
+        VOText := Trim(TSubtitleRange(VO).Text);
+        if (Stop - Start < 100) or (VOText = '') then
+          Continue;
+        if (Ext = '.srt') then
+        begin
+          Add('1');
+          Add(TimeMsToString(Start, ',') + ' --> ' + TimeMsToString(Stop, ','));
+          Add(VOText);
+          Add('');
+        end
+        else
+        begin
+          if (Ext = '.ass') then
+            S := '0'
+          else
+            S := 'Marked=0';
+          Add('Dialogue: ' + S + ',' + TimeMsToSSAString(Start) + ',' + TimeMsToSSAString(Stop) + ',' +
+            TSubtitleRange(Sub).Style + ',,0000,0000,0000,,' +
+            StringReplace(ConvertSRTToSSA(VOText), #13#10, '\N', [rfReplaceAll]));
+        end;
+      end;
+    end;
+    SaveStreamToFile(MS, Result);
+  finally
+    MS.Free;
+  end;
+end;
+
+procedure TMainForm.UpdateSubtitleForPreview(ForceUpdate : Boolean);
+begin
   if DisableVideoUpdatePreview
      or (Trim(CurrentProject.SubtitlesFile) = '')
      or (not VideoRenderer.IsOpen) then
@@ -16744,33 +16983,19 @@ begin
   end;
 
   // Save current file as tmp file, reload subtitle if loaded
-  StartTime := GetTickCount;
-  TmpDstFilename := GetTemporaryFolder;
-  if (Length(TmpDstFilename) > 0) then
-  begin
-    TmpDstFilename := TmpDstFilename + WideIncludeTrailingBackslash(RootAppData) ;
-    // Create directory
-    if not WideDirectoryExists(TmpDstFilename) then
-      WideCreateDir(TmpDstFilename);
-    TmpDstFilename := TmpDstFilename + WideExtractFileName(CurrentProject.SubtitlesFile);
-  end
-  else
-  begin
-    TmpDstFilename := WideExtractFilePath(CurrentProject.SubtitlesFile) + '~' +
-      WideExtractFileName(CurrentProject.SubtitlesFile);
-  end;
   if ShowingVideo then
   begin
     if (VideoRenderer.IsPlaying or VideoRenderer.IsPaused or ForceUpdate) then
     begin
-      SaveSubtitles(TmpDstFilename, '', CurrentProject.IsUTF8, True, nil, False);
-      VideoRenderer.SetSubtitleFilename(TmpDstFilename);
+      if (WAVDisplayer.RangeList.Count = 0) and AIProjectHasVO then
+        VideoRenderer.SetSubtitleFilename(PreviewSubtitleFile)
+      else
+        VideoRenderer.SetSubtitleFilename(WritePreviewSubtitles);
       if VideoRenderer.IsPaused then
       begin
         VideoRenderer.UpdateImage;
       end;
       VideoPreviewNeedSubtitleUpdate := False;
-      //LogForm.SilentLogMsg('Save took ' + IntToStr(GetTickCount - StartTime) +' ms');
     end
   end
   else
@@ -16960,7 +17185,7 @@ end;
 
 procedure TMainForm.ProcessParams;
 var Ext : WideString;
-    ProjectFileIni : TIniFile;
+    ProjectFileIni : TProjectIni;
     ArgFilename, TmpFilename, NewProjectName, SrtFilename : WideString;
     ConvError : string;
     I : Integer;
@@ -17035,9 +17260,9 @@ begin
       end;
 
       // Make project with existing data and load it
-      // FIX: Unicode project file - see EnsureUnicodeIniFile (MiscToolsUnit)
-      EnsureUnicodeIniFile(NewProjectName);
-      ProjectFileIni := TIniFile.Create(NewProjectName);
+      // FIX: Unicode project file, written in one go - see TProjectIni (MiscToolsUnit)
+      ProjectFileIni := TProjectIni.CreateFor(NewProjectName);
+      try
 
       ProjectFileIni.WriteString('VisualSubsync','SubtitlesFile', ArgFilename);
 
@@ -17065,7 +17290,10 @@ begin
 
       ProjectFileIni.WriteBool('VisualSubsync','DetachedVideo', StartupDetachVideo);
       ProjectFileIni.WriteBool('VisualSubsync','ShowVideo', StartupShowVideo);
-      ProjectFileIni.Free;
+      ProjectFileIni.Save;
+      finally
+        ProjectFileIni.Free;
+      end;
 
       MainForm.LoadProject(NewProjectName);
     end;
@@ -17086,7 +17314,7 @@ end;
 procedure TMainForm.SaveSubtitlesAsTXT(Filename, PreviousExt: WideString; InUTF8 : Boolean; ExcludeUnselected : Boolean);
 var i : integer;
     Subrange : TSubtitleRange;
-    FS : TTntFileStream;
+    FS : TMemoryStream;
     Text : WideString;
 
     // FIX (Delphi 12.1 port): 's'/'str' was 'string' (UnicodeString, 2
@@ -17121,7 +17349,7 @@ var i : integer;
     end;
 
 begin
-  FS := TTntFileStream.Create(Filename, fmCreate);
+  FS := TMemoryStream.Create; // 1.0.0: see SaveStreamToFile
   if InUTF8 then
   begin
     FS.Write(UTF8BOM[0],Length(UTF8BOM));
@@ -17145,7 +17373,7 @@ begin
     else
       WriteStringLnStream(EncodeSubtitleAnsi(Text), FS);
   end;
-  FS.Free;
+  SaveAndFreeStream(FS, Filename);
 end;
 
 //------------------------------------------------------------------------------
@@ -17153,7 +17381,7 @@ end;
 procedure TMainForm.SaveSubtitlesAsCSV(Filename, PreviousExt: WideString; InUTF8 : Boolean; ExcludeUnselected : Boolean);
 var i : integer;
     SubRange : TSubtitleRange;
-    FS : TTntFileStream;
+    FS : TMemoryStream;
     SubText, LineText : WideString;
 
     // FIX (Delphi 12.1 port): 's'/'str' was 'string' (UnicodeString, 2
@@ -17168,7 +17396,7 @@ var i : integer;
       Stream.Write(str[1], Length(str));
     end;
 begin
-  FS := TTntFileStream.Create(Filename, fmCreate);
+  FS := TMemoryStream.Create; // 1.0.0: see SaveStreamToFile
   if InUTF8 then
   begin
     FS.Write(UTF8BOM[0],Length(UTF8BOM));
@@ -17193,7 +17421,7 @@ begin
     else
       WriteStringLnStream(EncodeSubtitleAnsi(LineText), FS);
   end;
-  FS.Free;
+  SaveAndFreeStream(FS, Filename);
 end;
 
 //------------------------------------------------------------------------------
@@ -19620,6 +19848,8 @@ begin
   end;
 
   AutoFitSubsListColumns;
+  // 1.0.0: the VO shown on the video for the empty subtitles, or not any more
+  UpdateSubtitleForPreview(True);
 
 end;
 
@@ -19714,10 +19944,6 @@ end;
 procedure TMainForm.ActionTranslationTemplateExecute(Sender: TObject);
 var Ext, TranslatedFilename : WideString;
     Translator : TTranslator;
-    SubtitleRange, NewRange : TSubtitleRange;
-    i : integer;
-    UndoableMultiAddTask : TUndoableMultiAddTask;
-    SubList : TList;
 begin
   if not CheckSubtitlesAreSaved then
   begin
@@ -19761,7 +19987,7 @@ begin
       CurrentProject.IsDirty := False;
 
       if (VideoRenderer.IsOpen) then
-        VideoRenderer.SetSubtitleFilename(CurrentProject.SubtitlesFile);
+        VideoRenderer.SetSubtitleFilename(PreviewSubtitleFile);
 
       SelectNode(vtvSubsList.GetFirst);
 
@@ -19776,41 +20002,113 @@ begin
     end
     else if (TranslateForm.GetTranslateSelectionType = tstMissingOnly) then
     begin
-      g_WebRWSynchro.BeginWrite;
-      try
-        Translator := TranslateForm.GetTranslator;
-        SubList := TList.Create;
-        for i:=0 to WAVDisplayer.RangeListVO.Count-1 do
-        begin
-          SubtitleRange := TSubtitleRange(WAVDisplayer.RangeListVO[i]);
-          if WAVDisplayer.RangeList.GetRangeIdxAt(SubtitleRange.GetMiddle) = -1 then
-          begin
-            NewRange := TSubtitleRange(SubRangeFactory.CreateRange);
-            NewRange.Assign(SubtitleRange);
-            NewRange.Text := Translator.Translate(SubtitleRange.Text);
-            SubList.Add(NewRange);
-          end;
-        end;
-        FreeAndNil(Translator);
-
-        if (SubList.Count > 0) then
-        begin
-          UndoableMultiAddTask := TUndoableMultiAddTask.Create;
-          UndoableMultiAddTask.SetData(SubList);
-          UndoableMultiAddTask.DoTask;
-          PushUndoableTask(UndoableMultiAddTask);
-          CurrentProject.IsDirty := True;
-        end;
-        FreeAndNil(SubList);
-      finally
-        g_WebRWSynchro.EndWrite;
-      end;
-      UpdateDurationWithSubOnly;
-      WAVDisplayer.UpdateView([uvfRange]);
-      vtvSubsList.Repaint;
+      Translator := TranslateForm.GetTranslator;
+      AddSubsFromVO(Translator);
+      FreeAndNil(Translator);
     end;
   end;
   FreeAndNil(TranslateForm);
+end;
+
+// One subtitle for each subtitle of the VO that has none in front of it, with
+// the same times and the text Translator makes of the VO. Returns how many.
+function TMainForm.AddSubsFromVO(Translator : TTranslator) : Integer;
+var SubtitleRange, NewRange : TSubtitleRange;
+    i : Integer;
+    UndoableMultiAddTask : TUndoableMultiAddTask;
+    SubList : TList;
+begin
+  g_WebRWSynchro.BeginWrite;
+  try
+    SubList := TList.Create;
+    for i:=0 to WAVDisplayer.RangeListVO.Count-1 do
+    begin
+      SubtitleRange := TSubtitleRange(WAVDisplayer.RangeListVO[i]);
+      if WAVDisplayer.RangeList.GetRangeIdxAt(SubtitleRange.GetMiddle) = -1 then
+      begin
+        NewRange := TSubtitleRange(SubRangeFactory.CreateRange);
+        NewRange.Assign(SubtitleRange);
+        NewRange.Text := Translator.Translate(SubtitleRange.Text);
+        SubList.Add(NewRange);
+      end;
+    end;
+    Result := SubList.Count;
+    if (SubList.Count > 0) then
+    begin
+      UndoableMultiAddTask := TUndoableMultiAddTask.Create;
+      UndoableMultiAddTask.SetData(SubList);
+      UndoableMultiAddTask.DoTask;
+      PushUndoableTask(UndoableMultiAddTask);
+      CurrentProject.IsDirty := True;
+    end;
+    FreeAndNil(SubList);
+  finally
+    g_WebRWSynchro.EndWrite;
+  end;
+  UpdateDurationWithSubOnly;
+  WAVDisplayer.UpdateView([uvfRange]);
+  vtvSubsList.Repaint;
+end;
+
+// 1.0.0: a project that just got its VO and has no subtitle: offers to make
+// them from it. Asked once the other questions and windows are closed (the
+// one about the scene changes comes when a project is opened).
+procedure TMainForm.OfferSubsFromVO;
+begin
+  if not Assigned(FSubsFromVOTimer) then
+  begin
+    FSubsFromVOTimer := TTimer.Create(Self);
+    FSubsFromVOTimer.Interval := 200;
+    FSubsFromVOTimer.OnTimer := SubsFromVOTimer;
+  end;
+  FSubsFromVOTimer.Enabled := True;
+end;
+
+procedure TMainForm.SubsFromVOTimer(Sender : TObject);
+var Msg : WideString;
+    Items : TArray<TTrDialogItem>;
+    ToCheck : Integer;
+    Translator : TTranslator;
+begin
+  if not IsWindowEnabled(Handle) then
+    Exit; // a window is open in front: later
+  FSubsFromVOTimer.Enabled := False;
+  if (not AIProjectHasVO) or (CurrentProject.SubtitlesFile = '') or
+     (WAVDisplayer.RangeList.Count > 0) then
+    Exit;
+  Msg := Format('The project has no subtitles yet, and its VO has %d. Make the subtitles from the VO, ' +
+    'one for each, with the same times?' + #13#10#13#10 +
+    'Empty lines: to translate, by hand or with the AI.' + #13#10 +
+    'Text of the VO: to write over it, or for subtitles in the language of the VO.' + #13#10#13#10 +
+    'The VO is not changed. Later: File > Translate..., "Missing only".',
+    [WAVDisplayer.RangeListVO.Count]);
+  ToCheck := 0;
+  if TrReadDialogs(TrDialogsFile(CurrentProject.SubtitlesVO), Items) then
+    ToCheck := TrDialogsToCheck(Items);
+  if ToCheck > 0 then
+    Msg := Msg + #13#10#13#10 + Format('%d dialogues of the VO are still to check (Edit > Check the ' +
+      'dialogues of the VO...). Check them first, this question comes back then: the subtitles ' +
+      'do not follow the VO afterwards.',
+      [ToCheck]);
+  case AskTwoWays(Msg, 'Subtitles from the VO', 'Empty lines', 'Text of the VO', 'No', mbYes) of
+    1: Translator := TTranslatorEmpty.Create;
+    0: Translator := TTranslatorCopyOriginal.Create;
+  else
+    Exit;
+  end;
+  try
+    AddSubsFromVO(Translator);
+  finally
+    Translator.Free;
+  end;
+  if not CurrentProject.ShowVO then
+  begin
+    CurrentProject.ShowVO := True;
+    SaveProject(CurrentProject, True);
+    AdjustShowVO;
+    AutoFitSubsListColumns;
+  end;
+  SelectNode(vtvSubsList.GetFirst);
 end;
 
 procedure TMainForm.MoveToFromCurrentToEnd(DelayToApply : integer; CheckOverlap : boolean; UpdateIconIndex : Integer);
@@ -24737,6 +25035,8 @@ end;
 procedure TMainForm.ActionTranscribeClick(Sender : TObject);
 var Why : WideString;
     OutFile, Msg : string;
+    Items : TArray<TTrDialogItem>;
+    ToCheck : Integer;
 begin
   Why := AITranscribeBlock;
   if Why <> '' then
@@ -24755,18 +25055,214 @@ begin
   FTranscribing := True;
   UpdateAIVOState;
   try
-    if not TranscribeVideoToVO(GetIniFilename, CurrentProject.VideoSource, OutFile, Msg) then
+    if not TranscribeToVO(CurrentProject.VideoSource, OutFile, Msg) then
       Exit;
     CurrentProject.SubtitlesVO := OutFile;
+    // 1.0.0: a project created without a VO keeps it hidden (ShowVO=0): the
+    // column and the box of the VO stayed hidden after the transcription
+    CurrentProject.ShowVO := True;
     SaveProject(CurrentProject, True);
     LoadVO(CurrentProject.SubtitlesVO);
+    AutoFitSubsListColumns;
     UpdateAISdhState;
   finally
     FTranscribing := False;
     UpdateAIVOState;
   end;
-  MessageBoxW(Handle, PWideChar(WideString(Msg + #13#10#13#10 + 'It is now the VO of the project.')),
-    PWideChar(WideString('Transcribe the audio')), MB_OK or MB_ICONINFORMATION);
+  // 1.0.0: the dialogues of Find who speaks to check, now if wanted
+  if not TrReadDialogs(TrDialogsFile(OutFile), Items) then
+    Items := nil;
+  ToCheck := TrDialogsToCheck(Items);
+  if ToCheck = 0 then
+    MessageBoxW(Handle, PWideChar(WideString(Msg + #13#10#13#10 + 'It is now the VO of the project.')),
+      PWideChar(WideString('Transcribe the audio')), MB_OK or MB_ICONINFORMATION)
+  else if MessageBoxW(Handle, PWideChar(WideString(Msg + #13#10#13#10 + 'It is now the VO of the project.' +
+    #13#10#13#10 + Format('Check the %d dialogues to check now? (Later: Edit > Check the dialogues ' +
+    'of the VO...)', [ToCheck]))), PWideChar(WideString('Transcribe the audio')),
+    MB_YESNO or MB_ICONQUESTION) = IDYES then
+    ActionCheckDialogsClick(nil);
+  OfferSubsFromVO;
+end;
+
+// 1.0.0: Edit > Check the dialogues of the VO... (CheckVODialogues): the
+// dialogues of Find who speaks whose two voices are close in pitch. Play
+// plays the dialogue in the video; the VO is loaded again when it changed.
+function TMainForm.VOHasDialogsToCheck : Boolean;
+var Items : TArray<TTrDialogItem>;
+begin
+  Result := False;
+  try
+    Result := AIProjectHasVO and TrReadDialogs(TrDialogsFile(CurrentProject.SubtitlesVO), Items) and
+      (Length(Items) > 0);
+  except
+  end;
+end;
+
+// 1.0.0: when the Edit menu opens, "Check the dialogues of the VO..." is
+// shown only when the VO of the project has its dialogues (a VO transcribed
+// with Find who speaks, <VO>.dialogues): most VOs were not transcribed.
+procedure TMainForm.MenuItemEditOpen(Sender : TObject);
+begin
+  MenuItemCheckDialogs.Visible := VOHasDialogsToCheck;
+end;
+
+// 1.0.0: goes to the subtitle that covers most of this time (selected in the
+// list and on the waveform); without one, the waveform goes there.
+procedure TMainForm.GoToSubtitleAt(StartMs, StopMs : Integer);
+var i, Best, BestLen, Len : Integer;
+begin
+  Best := -1;
+  BestLen := 0;
+  for i := 0 to WAVDisplayer.RangeList.Count - 1 do
+  begin
+    Len := Min(WAVDisplayer.RangeList[i].StopTime, StopMs) - Max(WAVDisplayer.RangeList[i].StartTime, StartMs);
+    if Len > BestLen then
+    begin
+      BestLen := Len;
+      Best := i;
+    end;
+  end;
+  if Best >= 0 then
+    SelectNodeAtIndex(Best)
+  else
+    WAVDisplayer.ZoomRange(StartMs, StopMs);
+end;
+
+procedure TMainForm.ActionCheckDialogsClick(Sender : TObject);
+begin
+  if not AIProjectHasVO then
+  begin
+    MessageBoxW(Handle, PWideChar(WideString('The project has no VO.')),
+      PWideChar(WideString('Check the dialogues of the VO')), MB_OK or MB_ICONINFORMATION);
+    Exit;
+  end;
+  CheckVODialogues(CurrentProject.SubtitlesVO,
+    procedure(StartMs, StopMs : Integer)
+    begin
+      if WAVDisplayer.Length > 0 then
+      begin
+        GoToSubtitleAt(StartMs, StopMs);
+        WAVDisplayer.SetCursorPos(StartMs);
+        WAVDisplayer.PlayRange(StartMs, StopMs);
+      end;
+    end,
+    // at once: the list, the waveform and the video show the change
+    procedure
+    begin
+      LoadVO(CurrentProject.SubtitlesVO);
+    end);
+  OfferSubsFromVO;
+end;
+
+// 1.0.0: Find who speaks makes a dialogue only when one of the two replies
+// cannot stand alone, with the values the checks use: the minimum duration
+// (the recommended one, not the strict one of the Duration check), the
+// blank, the maximum duration, the speed of the Speed check (RS, CPS or
+// both) one level under the one it reports (SW4 reports from "A bit fast",
+// RS 31: a reply stands alone up to RS 27, "Good"; in CPS mode the CPS
+// target), and the scene changes of the video with the safety zone before
+// them, where the Scene change check does not want a subtitle to end (not
+// those at fixed intervals: keyframes, see HasFixedKeyframeInterval).
+// The values come from the preset chosen in the window of the transcription
+// (TranscribeDefaultPreset: the active preset, else SW4). A value the preset
+// does not set: the one of the settings in use.
+function TMainForm.TranscribeFitRules(const Video, PresetName : WideString) : TTrFitRules;
+const
+  RS_HIGH : array[0..5] of Double = (1e9, 35, 31, 27, 23, 20.05); // Common.getRsFromHighLevel
+var SCArray : TIntegerDynArray;
+    ScFile, PresetPath : WideString;
+    Level, IntervalMs, i : Integer;
+    Ini : TMemIniFile;
+begin
+  Result.Active := True;
+  Result.MinDurationMs := ConfigObject.SpaceKeyMinimalDuration;
+  Result.BlankMs := ConfigObject.SpaceKeyBlankBetweenSubtitles;
+  Result.MaxDurationMs := ConfigObject.MaximumSubtitleDuration;
+  Result.SpeedMode := GetPluginParamValue('Speed', 'ParamMode');
+  Level := GetPluginParamValue('Speed', 'ParamMaxRsLevel');
+  Result.MaxCps := ConfigObject.SpaceKeyCPSTarget;
+  Result.SceneStartOffsetMs := ConfigObject.SceneChangeStartOffset;
+  PresetPath := '';
+  if (PresetName <> '') and not SameText(PresetName, ConfigObject.PresetFile) then
+    PresetPath := PresetFilePath(PresetName);
+  if PresetPath <> '' then
+  begin
+    Ini := TMemIniFile.Create(PresetPath);
+    try
+      Result.MinDurationMs := Ini.ReadInteger('Misc', 'SpaceKeyMinimalDuration', Result.MinDurationMs);
+      Result.BlankMs := Ini.ReadInteger('Misc', 'SpaceKeyBlankBetweenSubtitles', Result.BlankMs);
+      Result.MaxDurationMs := Ini.ReadInteger('Misc', 'MaximumSubtitleDuration', Result.MaxDurationMs);
+      Result.MaxCps := Ini.ReadInteger('Misc', 'SpaceKeyCPSTarget', Round(Result.MaxCps));
+      Result.SpeedMode := Ini.ReadInteger('Speed', 'ParamMode', Result.SpeedMode);
+      Level := Ini.ReadInteger('Speed', 'ParamMaxRsLevel', Level);
+      Result.SceneStartOffsetMs := Ini.ReadInteger('WAVDisplay', 'SceneChangeStartOffset',
+        Result.SceneStartOffsetMs);
+    finally
+      Ini.Free;
+    end;
+  end;
+  if (Result.SpeedMode < 1) or (Result.SpeedMode > 3) then
+    Result.SpeedMode := 1;
+  if (Level < 1) or (Level > 5) then
+    Level := 2;
+  Result.MaxRs := RS_HIGH[Min(Level + 1, 5)];
+  if Result.MaxCps <= 0 then
+    Result.MaxCps := GetPluginParamValue('Speed', 'ParamMaxCps');
+  Result.SceneChanges := nil;
+  if Trim(Video) <> '' then
+  begin
+    ScFile := WideChangeFileExt(Video, '.scenechange');
+    if WideFileExists(ScFile) then
+    begin
+      LoadSceneChange(ScFile, SCArray);
+      if not HasFixedKeyframeInterval(SCArray, IntervalMs) then
+      begin
+        SetLength(Result.SceneChanges, Length(SCArray));
+        for i := 0 to High(SCArray) do
+          Result.SceneChanges[i] := SCArray[i];
+        TArray.Sort<Integer>(Result.SceneChanges);
+      end;
+    end;
+  end;
+end;
+
+function TMainForm.TranscribeDefaultPreset(const Video : WideString) : WideString;
+var DurationMs : Integer;
+    Rate : Double;
+    Zone, Lang : string;
+begin
+  if (ConfigObject.PresetFile <> '') and (PresetFilePath(ConfigObject.PresetFile) <> '') then
+    Exit(ConfigObject.PresetFile);
+  Zone := 'UK';
+  if Trim(Video) <> '' then
+  begin
+    GetVideoDurationAndRate(Video, DurationMs, Rate);
+    if ((Rate > 23.5) and (Rate < 24.5)) or ((Rate > 29.5) and (Rate < 30.5)) then
+      Zone := 'US';
+  end;
+  Lang := 'EN';
+  if SameText(Copy(GetTargetLanguage, 1, 2), 'fr') then
+    Lang := 'FR';
+  Result := 'SW4_' + Zone + '_' + Lang + '.ini';
+  if PresetFilePath(Result) = '' then
+    Result := '';
+end;
+
+function TMainForm.TranscribeToVO(const Video : WideString; out OutFile, Msg : string) : Boolean;
+var Names : TStringList;
+begin
+  Names := TStringList.Create;
+  try
+    ListPresetNames(Names);
+    Result := TranscribeVideoToVO(GetIniFilename, Video, Names.ToStringArray,
+      TranscribeDefaultPreset(Video), ConfigObject.PresetFile <> '',
+      function(const PresetName : string) : TTrFitRules
+      begin
+        Result := TranscribeFitRules(Video, PresetName);
+      end, OutFile, Msg);
+  finally
+    Names.Free;
+  end;
 end;
 
 procedure TMainForm.SetAISdhFile(const F : WideString);

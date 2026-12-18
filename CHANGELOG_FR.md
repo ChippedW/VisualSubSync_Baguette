@@ -1,8 +1,136 @@
 # Journal des changements
 
-Toutes les versions de VisualSubSync_Baguette, de la plus récente à la plus ancienne. Dans chaque version, les changements sont classés par sujet (par exemple **IA** ou **Vérifications**) ou en **Nouveautés** et **Améliorations** (ce qui existait déjà et fonctionne mieux), puis viennent **Corrections de bugs**, **Retiré** et **Problèmes connus**. Le détail complet, réglage par réglage, avec la façon dont chaque changement a été testé, se trouve dans [CHANGES_FR.md](CHANGES_FR.md).
+Toutes les versions de VisualSubSync_Baguette, de la plus récente à la plus ancienne. Dans chaque version, les changements sont classés par sujet (par exemple **IA** ou **Vérifications**) ou en **Nouveautés** et **Améliorations** (ce qui existait déjà et fonctionne mieux), puis viennent **Corrections de bugs**, **Retiré** et **Problèmes connus**. Le détail complet, réglage par réglage, se trouve dans [CHANGES_FR.md](CHANGES_FR.md).
 
 English version: [CHANGELOG.md](CHANGELOG.md).
+
+## [1.0.0 bêta]
+
+Pour mettre à jour : lancer le nouvel installeur par-dessus la 0.9.6 (les réglages sont gardés), ou copier le contenu du nouveau zip portable par-dessus le dossier existant.
+
+### Nouveautés
+
+- **Find who speaks : reconnaître les voix pendant la transcription** (case à cocher, décochée par défaut). Quand deux personnes se répondent rapidement, VSS réunit leurs répliques dans un seul sous-titre à tirets (`- Here you go.` / `- Thanks.`).
+  - **Quand les répliques sont réunies** : seulement si l'une des deux serait trop courte ou trop rapide seule. Les limites viennent du preset choisi dans la fenêtre : le preset chargé ou, à défaut, SW4 (US ou UK, selon la cadence de la vidéo). Sinon, chaque réplique garde son propre sous-titre.
+  - **Durée** : environ 8 secondes pour un épisode de 45 minutes sur un processeur récent. Aucune carte graphique n'est nécessaire.
+  - **À télécharger** : le paquet voix (33,2 Mo), une seule fois, dans *Engine and model...*. Il contient le modèle WeSpeaker ResNet34-LM (CC BY 4.0) et ONNX Runtime (MIT).
+  - Si la reconnaissance des voix échoue, la VO est quand même créée, sans dialogues à tirets, et un message donne la raison.
+- **Vérifier les dialogues à tirets** : *Edit → Check the dialogues of the VO...*. VSS peut se tromper et prendre une seule personne pour deux. Quand les deux voix ont une hauteur très différente (souvent un homme et une femme), le dialogue est considéré comme sûr. Les autres sont listés dans cette fenêtre, proposée aussi à la fin de la transcription. Un double-clic va au sous-titre et le joue. La fenêtre montre comment il est dans la VO : deux personnes (un sous-titre avec des tirets) ou une seule (deux sous-titres).
+  - *Play* lit le passage dans la vidéo.
+  - *Two people* garde les tirets.
+  - *One person* sépare le dialogue en deux sous-titres dans la VO.
+  - *Accept all as they are* accepte tous les dialogues restants sans les vérifier.
+  - Les choix sont enregistrés à côté de la VO : la vérification peut être reprise plus tard. Le texte corrigé entre-temps dans la VO est conservé.
+- **Créer les sous-titres à partir de la VO** : quand un projet reçoit une VO et n'a pas encore de sous-titres, VSS propose d'en créer un pour chaque sous-titre de la VO, avec les mêmes temps. Un seul Undo annule tout.
+  - *Empty lines* crée des sous-titres vides, à traduire à la main ou avec l'IA.
+  - *Text of the VO* y copie le texte de la VO.
+  - La même option reste disponible plus tard dans *File → Translate...*, *Missing only*.
+
+### Configuration nécessaire et durée de la transcription
+
+Tout se fait sur le PC, avec ou sans carte graphique. La transcription utilise le modèle Cohere Transcribe 2.0. *Find who speaks* est facultatif et se lance ensuite.
+
+| | Transcription avec une carte graphique | Transcription avec le processeur | Find who speaks (avec le processeur) |
+|---|---|---|---|
+| Carte graphique | 4 Go de mémoire vidéo (3,4 Go utilisés) : NVIDIA GeForce GTX 10 ou plus récente, ou une autre marque compatible Vulkan | Aucune | Aucune |
+| Processeur | N'importe lequel | Avec AVX2 (la plupart des PC depuis 2013-2015) | N'importe quel processeur 64 bits |
+| Mémoire utilisée | 2,5 Go | 4,4 Go | 0,3 Go |
+| Mémoire conseillée | 8 Go | 8 Go au minimum, 16 Go de préférence | Comme la transcription |
+| À télécharger une fois | 2,31 Go (modèle) + 38 à 839 Mo (moteur) | 2,31 Go (modèle) + 10 Mo (moteur) | 33,2 Mo |
+
+Durée pour un épisode de 45 minutes (pour un film de 2 h, environ 2,7 fois plus) :
+
+| PC | Transcription | Find who speaks | Total |
+|---|---|---|---|
+| Carte NVIDIA récente haut de gamme (CUDA) | 20 s | 8 s | environ 30 s |
+| La même carte avec Vulkan | 1 min | 8 s | environ 1 min 10 |
+| Sans carte graphique, processeur récent, 8 cœurs | 6 min | 8 s | environ 6 min |
+| Sans carte graphique, 4 cœurs rapides | 12 à 13 min | 15 s | environ 13 min |
+| Sans carte graphique, 4 cœurs lents | 20 min | 1 min 10 | environ 21 min |
+| Sans carte graphique, 2 cœurs lents | 40 min | 1 min 30 | environ 40 min |
+| Processeur récent sans AVX2 (CPU - Legacy), 8 cœurs | 1 h 15 | 8 s | environ 1 h 15 |
+
+- **Lecture de la vidéo, à ajouter à ces durées** : environ 7 secondes pour un film d'1 h 51 sur un disque du PC, 36 secondes pour un épisode de 4,1 Go sur un partage réseau.
+- **Durées avec 2 et 4 cœurs** : elles ont été estimées sur un processeur récent bridé. Un vrai petit PC peut être plus lent.
+- **Vieux processeur sans AVX2** : la transcription peut prendre plusieurs heures (environ 4 heures par épisode avec 4 cœurs lents, d'après le calcul).
+- **Non testé** : les cartes AMD et Intel, et les cartes NVIDIA plus petites. Si la carte graphique échoue, VSS utilise le processeur et le signale.
+- VSS indique la version du moteur qui convient au PC avant de télécharger quoi que ce soit (*Engine and model...*).
+
+### Améliorations
+
+- **Transcription, Mr., Mrs., Dr., St., etc.** : ces abréviations ne sont plus prises pour des fins de phrase. Le sous-titre n'est plus coupé juste après, et elles ne créent plus de faux dialogues (`- Sorry, Mr.` / `- Smith.`).
+- **Transcription, coupure des lignes** : VSS évite de finir une ligne ou un sous-titre sur un petit mot comme *the*, *a*, *to*, *of*, *and* ou *my*.
+- **Transcription, vidéo sur le réseau** : la fenêtre affiche la progression de la lecture.
+- **Vidéos sur un partage réseau (MKV, WebM)** : la lecture est beaucoup plus rapide, pour un résultat identique. Mesuré sur un épisode de 4,1 Go :
+  - lecture de l'audio : 36 secondes au lieu d'1 min 47 ;
+  - changements de plan avec ffmpeg : 56 secondes au lieu d'1 min 46 ;
+  - changements de plan avec scenecut : pas de gain, car c'est l'analyse des images qui prend du temps.
+- **Pleine vitesse en arrière-plan** : Windows pouvait ralentir la transcription, les voix et ffmpeg quand VSS n'était pas au premier plan. Ce n'est plus le cas (*Find who speaks* : 7 secondes au lieu d'1 min 42).
+- **VO affichée sur la vidéo** : tant que le projet n'a pas de sous-titres, la VO est affichée sur la vidéo. Avant, elle disparaissait dès qu'on se déplaçait dans la vidéo. Ensuite, la VO reste affichée à la place des sous-titres encore vides. Pour ne pas la voir, il suffit de masquer la VO.
+- **Fenêtre du projet, changements de plan** : *Extract precise scene change* demande maintenant quelle méthode utiliser (scenecut ou ffmpeg), comme dans les menus. L'état du fichier est affiché à côté :
+  - *Ready* : les changements de plan sont prêts ;
+  - *Not done yet* : ils n'ont pas encore été détectés ;
+  - *To do* : le fichier ne contient que les images clés de la vidéo ;
+  - *To check* : le fichier ne correspond pas à la durée de la vidéo.
+
+### Corrections de bugs
+
+**Enregistrement et projet**
+
+- **Fichier ouvert dans un autre programme** : VSS refusait d'enregistrer un fichier ouvert ailleurs, même en simple lecture (« being used by another process »), par exemple sur un partage réseau. Il peut maintenant l'enregistrer si l'autre programme le permet. Sinon, il réessaie pendant 2 secondes, puis affiche un message. Il n'écrit jamais dans un fichier qu'un autre programme est en train de modifier.
+- **Changements de plan avec ffmpeg sur un partage réseau** : VSS effaçait le fichier des changements de plan avant de l'écrire à nouveau. Si un autre programme ou le partage le gardait encore ouvert, le fichier restait bloqué et ne pouvait plus être lu, sans aucun message. Il est maintenant réécrit sans être effacé, et un message s'affiche en cas d'échec.
+- **Projet abîmé sur un partage réseau** : si le partage avait un problème pendant l'enregistrement, le projet pouvait perdre le nom de sa vidéo et de ses sous-titres. À l'ouverture suivante, VSS affichait « Can't open WAV file ». Le fichier du projet est maintenant enregistré en une seule fois.
+- **Projet créé sans VO** : la colonne et la zone de la VO restaient cachées après la transcription.
+- **Forme d'onde d'une vidéo sur un partage réseau** : sa création bloquait VSS pendant plusieurs minutes. Elle prend maintenant quelques secondes.
+- **VSS bloqué avec une grosse vidéo sur le réseau** : avant une extraction, VSS pouvait lire plus d'1 Go de la vidéo pour connaître sa durée et ses pistes, parfois plusieurs fois de suite, sans rien afficher. Pour un MKV ou un MP4, il ne lit plus que le début et l'index du fichier. Mesuré sur un épisode de 9,6 Go : 0,24 seconde au lieu de 23. Si la vidéo tarde quand même à répondre avant l'extraction des changements de plan, une petite fenêtre le dit et permet d'annuler.
+- **Calculate the MD5 checksum** : VSS ne répondait plus pendant tout le calcul. Une fenêtre montre maintenant l'avancement et permet d'annuler.
+- **Remux annulé** : VSS affichait « Operation complete » et gardait la vidéo incomplète. Elle est maintenant supprimée, et VSS affiche « Operation aborted ».
+- **Fenêtre du projet, forme d'onde** : après un changement de piste audio, VSS gardait l'ancienne forme d'onde.
+- **Nouveau projet, extraction faite avant la création** : après les changements de plan ou une piste de sous-titres extraits dans la fenêtre du projet, *Create new project* ouvrait l'ancienne fenêtre « Extract WAV » au lieu de créer la forme d'onde tout seul.
+- **Fenêtre du projet, messages** : VSS annonçait qu'un fichier était en cours de création alors qu'il était déjà terminé.
+- **Fenêtre du projet, VO extraite d'une piste ASS** : le format du fichier de sous-titres du projet passait à « ASS » par erreur.
+- **Changement de thème** : la vérification des erreurs pouvait ne plus fonctionner jusqu'au redémarrage de VSS (« Invalid window handle »).
+
+**Transcription**
+
+- **Répétitions en boucle** : le moteur pouvait écrire la même phrase des dizaines de fois et perdre les répliques dites pendant ce temps. VSS repère maintenant ces passages et les transcrit à nouveau. Le message de fin indique combien de passages sont concernés.
+- **Japonais et chinois** : le texte avait une espace entre chaque caractère et aucune ponctuation. Les deux problèmes sont corrigés.
+- **Chinois** : la transcription pouvait s'arrêter avec l'erreur « No mapping for the Unicode character exists in the target multi-byte code page ».
+- **Français** : les signes `?`, `!`, `:`, `;` et `%` disparaissaient quand ils étaient précédés d'une espace.
+- **Arabe** : les points d'interrogation et les virgules arabes n'étaient pas reconnus.
+- **Coréen** : les lignes étaient trop longues.
+- **Moteur installé sans VSS** : la question posée avant de le remplacer était mal rédigée.
+- **Extrait coupé sans réencodage** : *Find who speaks* pouvait proposer le preset UK au lieu du preset US, car la cadence de la vidéo était mal lue (plus de 200 images par seconde au lieu de 23,976).
+
+### Tests de la transcription
+
+La transcription et *Find who speaks* ont été testés sur 29 vidéos (23 h 29) dans les 14 langues. Les 29 transcriptions sont allées au bout, et aucune ne contient plus de répétition en boucle.
+
+| Langue | Vidéos | Durée | Sous-titres écrits | Mots retrouvés | Passages relus | Dialogues à tirets (dont voix très différentes) |
+|---|---|---|---|---|---|---|
+| Anglais | 11 | 6 h 58 | 6 272 | 94 % | 0 | 337 (106) |
+| Français | 2 | 2 h 22 | 2 883 | 83 % (1) | 6 | 205 (36) |
+| Grec | 3 | 2 h 52 | 2 699 | 87 % (1) | 1 | 148 (59) |
+| Chinois | 1 | 1 h 46 | 2 093 | non mesuré | 7 | 47 (6) |
+| Italien | 2 | 1 h 30 | 1 865 | non mesuré | 0 | 3 (1) |
+| Espagnol | 1 | 1 h 08 | 1 630 | non mesuré | 0 | 43 (24) |
+| Vietnamien | 2 | 1 h 10 | 1 466 | non mesuré | 0 | 0 (0) |
+| Portugais | 1 | 1 h 01 | 1 340 | non mesuré | 0 | 25 (6) |
+| Polonais | 1 | 1 h 07 | 1 228 | non mesuré | 0 | 1 (0) |
+| Japonais | 1 | 1 h 14 | 1 100 | non mesuré | 1 | 19 (5) |
+| Néerlandais | 1 | 33 min | 824 | 94 % | 0 | 4 (1) |
+| Allemand | 1 | 39 min | 762 | non mesuré | 0 | 0 (0) |
+| Coréen | 1 | 43 min | 741 | non mesuré | 0 | 19 (6) |
+| Arabe | 1 | 26 min | 406 | non mesuré | 0 | 0 (0) |
+| **Total** | **29** | **23 h 29** | **25 309** | | **15** | **851 (250)** |
+
+- **Mots retrouvés** : ces vidéos avaient déjà des sous-titres dans la langue parlée. Pour 10 des 11 vidéos en anglais, c'étaient des sous-titres pour sourds et malentendants, comparés sans les bruits ni les noms des personnages. Le pourcentage est la part de leurs mots que la transcription a écrits aussi. Un mot écrit autrement (*gonna* au lieu de *going to*) compte comme manquant, et un sous-titre raccourcit souvent ce qui est dit : ce n'est donc pas un taux d'erreur. « Non mesuré » : il n'y avait pas de sous-titres pour comparer, donc la qualité n'est pas connue pour ces langues. (1) : mesuré sur un seul film.
+- **Passages relus** : passages où le moteur répétait la même chose en boucle, transcrits une deuxième fois.
+- **Dialogues à tirets** : entre parenthèses, ceux que VSS considère comme sûrs. Dans deux films, ils ont été comparés un par un aux sous-titres et à l'image, sans écouter le son :
+  - **film grec** : 16 dialogues justes sur 16 (1 autre impossible à juger) ;
+  - **film français**, avec beaucoup de cris et de gens qui parlent en même temps : environ 8 dialogues justes sur 10 (140 sur 178, et 23 autres impossibles à juger). L'erreur est toujours la même : une seule personne prise pour deux. Parmi les 36 dialogues considérés comme sûrs, 1 seul est clairement faux.
+- **Points faibles** : les cris, les noms propres, les chansons et les répliques très courtes. En grec, il manque souvent le point d'interrogation.
+- **Une transcription reste un brouillon à relire** : des mots et des dialogues à tirets peuvent être faux.
 
 ## [0.9.6 bêta]
 
@@ -10,11 +138,11 @@ Pour mettre à jour : lancer le nouvel installeur par-dessus la 0.9.5 (les régl
 
 ### Nouveautés
 
-- **Transcrire l'audio en VO**, pour une vidéo sans VO : un modèle de reconnaissance vocale, lancé sur le PC, écrit la VO à partir de l'audio de la vidéo, et elle devient la VO du projet (`<vidéo>.<langue>.transcribed.srt`, à côté de la vidéo). Le modèle est **Cohere Transcribe 2.0** (2B, licence Apache-2.0), lancé par CrispASR 0.8.57. Il connaît 14 langues, choisies dans une liste avant de commencer : allemand, anglais, arabe, chinois, coréen, espagnol, français, grec, italien, japonais, néerlandais, polonais, portugais, vietnamien. Sur une dizaine d'épisodes en anglais, moins de 3 mots sur 100 étaient faux : c'est un brouillon à relire, pas une VO officielle.
+- **Transcrire l'audio en VO**, pour une vidéo sans VO : un modèle de reconnaissance vocale, lancé sur le PC, écrit la VO à partir de l'audio de la vidéo, et elle devient la VO du projet (`<vidéo>.<langue>.transcribed.srt`, à côté de la vidéo). Le modèle est **Cohere Transcribe 2.0** (2B, licence Apache-2.0), lancé par CrispASR 0.8.57. Il connaît 14 langues, choisies dans une liste avant de commencer : allemand, anglais, arabe, chinois, coréen, espagnol, français, grec, italien, japonais, néerlandais, polonais, portugais, vietnamien. Sur une dizaine d'épisodes en anglais, moins de 3 mots sur 100 étaient faux : c'est un brouillon à relire.
   - Où : *Transcribe* sur la ligne VO du panneau IA (tant que le projet n'a pas de VO), *Edit → Transcribe the audio into a VO...*, et *Transcribe* dans le cadre VO de File → Project Properties.
   - **Téléchargé depuis VSS, rien à installer à la main** : *Engine and model...* indique ce que le PC a (processeur, AVX2, mémoire, place libre, cartes graphiques, pilote NVIDIA) et laquelle des 5 versions du moteur peut y tourner, puis télécharge la version choisie et le modèle (2,31 Go), chacun vérifié (taille et SHA-256) avant d'être utilisé. Les 5 versions : **CUDA 12** (une carte NVIDIA, GeForce GTX 10 ou plus récente, 839 Mo), **CUDA 13** (une carte NVIDIA, GeForce RTX 20 ou plus récente, et un pilote récent, 615 Mo), **Vulkan** (une carte graphique de n'importe quelle marque, AMD et Intel aussi, avec 4 Go de mémoire à elle, 38 Mo), **CPU** (un processeur avec AVX2, 9,9 Mo) et **CPU - Legacy** (un processeur plus ancien, sans AVX2, 9,3 Mo). La meilleure pour le PC est choisie et marquée *recommended* ; une version qui ne peut pas y tourner est grisée, avec la raison (pas de carte, carte trop ancienne ou avec trop peu de mémoire, pilote trop ancien, pas d'AVX2). *Transcribe* reste grisé tant que le moteur et le modèle ne sont pas là. La vérification ne fait que lire (Windows, et nvidia-smi pour NVIDIA) : rien n'est installé dans Windows. La version peut être changée plus tard, et le moteur et le modèle peuvent être effacés dans la même fenêtre.
-  - **On voit où ça en est** : une barre, les minutes d'audio faites et le temps restant (*31 min of 45 min of audio transcribed (69 %) - about 2 min left*). Pour cela, VSS coupe l'audio en morceaux d'environ 2 minutes, chacun au moment le plus calme tout près (jamais dans un mot), et le moteur les fait l'un après l'autre en une seule fois. Mesuré sur 3 épisodes d'environ 45 minutes contre leur VO officielle : autant de mots justes qu'en un seul morceau (7,26 % des mots diffèrent, 7,20 % en un seul morceau), et les sous-titres commencent aux mêmes endroits.
-  - Mesuré sur un épisode de 45 minutes, du clic à la VO : CUDA 12 ou 13 (RTX 4090) environ 20 secondes et 3,4 Go de mémoire vidéo ; Vulkan sur la même carte environ 1 minute ; CPU (8 threads) environ 6 minutes et 4,4 Go de mémoire ; CPU - Legacy (sans AVX2) environ 1 h 15.
+  - **On voit où ça en est** : une barre, les minutes d'audio faites et le temps restant (*31 min of 45 min of audio transcribed (69 %) - about 2 min left*). Pour cela, VSS coupe l'audio en morceaux d'environ 2 minutes, chacun au moment le plus calme tout près (jamais dans un mot), et le moteur les fait l'un après l'autre en une seule fois.
+  - Pour un épisode de 45 minutes, du clic à la VO : CUDA 12 ou 13 environ 20 secondes sur une carte NVIDIA récente haut de gamme (3,4 Go de mémoire vidéo) ; Vulkan sur la même carte environ 1 minute ; CPU environ 6 minutes et 4,4 Go de mémoire sur un processeur récent ; CPU - Legacy (sans AVX2) environ 1 h 15.
   - **Un téléchargement qui échoue le dit** : *Download failed*, puis pourquoi en mots simples (pas de connexion internet, site introuvable ou injoignable, connexion coupée, fichier refusé par le site, fichier qui n'est pas celui attendu, pas assez de place) et quoi faire. Rien n'est laissé à moitié installé : ce qui était là avant reste tel quel.
   - Le modèle n'est chargé que pendant la transcription : il tourne dans un programme à part, qui se ferme quand la VO est écrite, quand on clique sur *Cancel* ou quand VSS se ferme. Si le GPU échoue, VSS refait la transcription sur le processeur et le signale.
   - **Un seul CrispASR pour la transcription et la traduction** : *Translate with CrispASR...* (MADLAD, clic droit dans le texte) utilise le même moteur, dans le même dossier (`CrispASR`, là où il était déjà) : une version téléchargée dans une fenêtre sert aux deux, et le modèle MADLAD déjà téléchargé reste.
@@ -256,7 +384,7 @@ Les corrections des problèmes trouvés en testant la 0.9.0, et quelques ajouts.
 
 ### Améliorations
 
-- **Un ancien fichier `.scenechange` est vérifié.** Un fichier de changements de plan laissé à côté de la vidéo par un ancien VSS (VSS 2, Enhanced, Spirit ou la 0.9.0) est souvent tiré des images-clés de la vidéo : avec une image-clé toutes les 2 secondes, il met une marque toutes les 2 secondes, et les vérifications trouvent alors des erreurs qui n'existent pas (1 266 au lieu de 650 sur l'épisode de test). Quand (presque) toutes ses marques sont régulièrement espacées, VSS demande une fois par vidéo s'il faut le refaire, et avec quelle méthode : **scenecut** (précise), **ffmpeg** (rapide) ou **No**. La méthode choisie dans les Préférences est le bouton par défaut, et le « No » est mémorisé dans le projet. La question des images-clés et *Extract precise scene changes...* proposent le même choix de méthode.
+- **Un ancien fichier `.scenechange` est vérifié.** Un fichier de changements de plan laissé à côté de la vidéo par un ancien VSS (VSS 2, Enhanced, Spirit ou la 0.9.0) est souvent tiré des images-clés de la vidéo : avec une image-clé toutes les 2 secondes, il met une marque toutes les 2 secondes, et les vérifications trouvent alors des erreurs qui n'existent pas. Quand (presque) toutes ses marques sont régulièrement espacées, VSS demande une fois par vidéo s'il faut le refaire, et avec quelle méthode : **scenecut** (précise), **ffmpeg** (rapide) ou **No**. La méthode choisie dans les Préférences est le bouton par défaut, et le « No » est mémorisé dans le projet. La question des images-clés et *Extract precise scene changes...* proposent le même choix de méthode.
 - **Modèles de Claude Code** (Préférences → AI) : affichés sous la forme « opus (latest) », « sonnet (latest) »…, c'est-à-dire le modèle le plus récent de chaque famille. Un ID complet, comme `claude-opus-5-5`, peut être saisi pour garder une version précise.
 - **Fenêtre À propos** : nommée VisualSubSync_Baguette, avec un lien vers ce dépôt, et « Based on VisualSubSync 2 ». Tous les contributeurs sont gardés et ceux qui manquaient sont ajoutés : Antonis (VSS 2), l'édition Spirit et les auteurs des plugins de vérification. Le bouton de don (destiné aux mainteneurs de VSS 2) est retiré, et plus aucune ligne n'est coupée à droite.
 - **Journal des changements** : il explique maintenant pourquoi les 4 vérifications de VSS 2 sont masquées, et précise que les presets SW ne fixent pas de cible d'allongement, comme chez Spirit : c'est celle des Préférences qui s'applique (RS 20 si « Spirit » a été choisi au premier lancement, RS 23 si c'est « VSS 2 / Enhanced »).

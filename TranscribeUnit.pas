@@ -29,11 +29,21 @@ unit TranscribeUnit;
 // 84 characters is cut at its best place (after . ? !, else , ; :, else the
 // longest silence) -> SRT, two lines past 42 characters. The temporary
 // folder is always deleted.
+//
+// 1.0.0, option "Find who speaks" (off unless ticked): the words are cut
+// into phrases (a pause of 400 ms or more, or the end of a sentence);
+// vss_voices.exe (64-bit, ONNX Runtime on the processor, WeSpeaker's
+// ResNet34-LM, in <folder>\voices, the voice pack)
+// gives a voice print of each one; the phrases are grouped by voice
+// (TrSpeakers); then two subtitles in a row said by two people, both whole
+// sentences, one of them short, become one subtitle with dashes
+// (TrMakeDialogues).
 
 interface
 
 uses
-  Winapi.Windows, System.SysUtils, System.Classes, System.SyncObjs, CrispASRDownloadUnit;
+  Winapi.Windows, System.SysUtils, System.Classes, System.SyncObjs, CrispASRDownloadUnit,
+  NetVideoUnit;
 
 const
   // The CrispASR VSS installs (CRISPASR_PINNED_VERSION) and the oldest one
@@ -54,6 +64,22 @@ const
   TR_CUDA_BUILT_WITH = '12.8';
   TR_INI_SECTION = 'Transcription';
   TR_INI_LANGUAGE = 'Language';
+  // 1.0.0: the option "Find who speaks" and its voice pack, unzipped in
+  // <folder>\voices: vss_voices.exe, onnxruntime.dll (1.32.0, CPU),
+  // voices_resnet34.onnx (WeSpeaker ResNet34-LM, CC BY 4.0, with its sound
+  // preparation in front: tools\vss_voices of the repository).
+  TR_INI_VOICES = 'FindWhoSpeaks';
+  TR_VOICES_DIR = 'voices';
+  TR_VOICES_EXE = 'vss_voices.exe';
+  TR_VOICES_DLL = 'onnxruntime.dll';
+  TR_VOICES_MODEL = 'voices_resnet34.onnx';
+  TR_VOICES_MODEL_SIZE = 28080943;
+  TR_VOICES_ZIP = 'vss-voices-1.zip';
+  TR_VOICES_URL = 'https://github.com/ChippedW/VisualSubSync_Baguette-files/releases/download/voices-1/' +
+    TR_VOICES_ZIP;
+  TR_VOICES_SHA256 = 'b34ac7c8696351d8440b16b58c5b93d419ac620e87ba1c1d417857a7cffbeae0';
+  TR_VOICES_ZIP_SIZE = 33229283;
+  TR_VOICES_TITLE = 'Voice pack (WeSpeaker ResNet34)';
 
 type
   // The five builds of CrispASR (CRISPASR_VARIANTS, in the same order), and
@@ -126,9 +152,55 @@ type
     StartMs, StopMs : Integer;
   end;
 
+  // 1.0.0: a passage where the engine wrote the same thing again and again,
+  // instead of what is said there
+  TTrLoop = record
+    StartMs : Int64;
+    StopMs : Int64;          // -1: the end of the audio
+    Old : TArray<TTrWord>;   // its words, what was repeated written once
+    // the good words of Old, from the silence before the loop and to the one
+    // after it: they stay if they are not found again
+    Before, After : TArray<TTrWord>;
+    Words : TArray<TTrWord>; // its words once read again
+  end;
+
   TTrCue = record
     StartMs, StopMs : Integer;
     Text : string;
+    // 1.0.0: its words (indexes in the words given to TrMakeCues), and
+    // Dialogue: Text is two lines with dashes already ("- A"#13#10"- B").
+    FirstWord, LastWord : Integer;
+    Dialogue : Boolean;
+    // 1.0.0, a dialogue: where its first reply ends and its second one
+    // starts, and Sure: the two voices are far apart in pitch (TrPitchHz).
+    AStopMs, BStartMs : Integer;
+    Sure : Boolean;
+  end;
+
+  // 1.0.0: words said without a pause of 400 ms and without the end of a
+  // sentence inside: one voice print each (indexes in the words).
+  TTrPhrase = record
+    FirstWord, LastWord : Integer;
+    StartMs, StopMs : Integer;
+  end;
+
+  TTrPrints = TArray<TArray<Single>>; // one voice print per phrase (zeros: none)
+
+  // 1.0.0: what a subtitle needs to stand alone, from the settings in use
+  // (the active preset first), filled by the caller. Find who speaks makes a
+  // dialogue only when one of the two replies cannot stand alone.
+  TTrFitRules = record
+    Active : Boolean;            // False: no such check
+    MinDurationMs : Integer;     // [Misc] SpaceKeyMinimalDuration
+    BlankMs : Integer;           // [Misc] SpaceKeyBlankBetweenSubtitles
+    MaxDurationMs : Integer;     // [Misc] MaximumSubtitleDuration
+    SpeedMode : Integer;         // the Speed check: 1 = RS, 2 = CPS, 3 = both
+    MaxRs : Double;              // the RS level under the one the Speed check reports (SW4: 27)
+    MaxCps : Double;             // [Misc] SpaceKeyCPSTarget
+    SceneChanges : TArray<Integer>; // of the video, in ms, sorted; none if no .scenechange
+    // [WAVDisplay] SceneChangeStartOffset: the safety zone before a scene
+    // change, where a subtitle must not end (the Scene change check)
+    SceneStartOffsetMs : Integer;
   end;
 
   TTrRunResult = (trrOK, trrFailed, trrCancelled, trrTimeout, trrStartFailed);
@@ -178,6 +250,17 @@ function TrDeleteModel(const Folder : string; out ErrorText : string) : Boolean;
 function TrDeleteAll(const Folder : string; out ErrorText : string) : Boolean;
 function TrMadladInstalled(const Folder : string) : Boolean;
 
+// 1.0.0: the voice pack of "Find who speaks" (<folder>\voices).
+function TrVoicesFolder(const Folder : string) : string;
+function TrVoicesExe(const Folder : string) : string;
+function TrVoicesModel(const Folder : string) : string;
+function TrVoicesInstalled(const Folder : string) : Boolean;
+function TrVoicesBytes(const Folder : string) : Int64;
+function TrVoicesUrl : string;
+// Unzips the downloaded pack into <folder>\voices (the old one is replaced).
+function TrInstallVoices(const Folder, ZipFile : string; out ErrorText : string) : Boolean;
+function TrDeleteVoices(const Folder : string; out ErrorText : string) : Boolean;
+
 // This PC -------------------------------------------------------------------
 // Reads only: the processor, the memory, the free disk space, and the NVIDIA
 // cards and driver as nvidia-smi (installed with the NVIDIA driver) gives
@@ -211,35 +294,100 @@ function TrTrackText(const T : TTrAudioTrack) : string;
 // quietest 300 ms within 15 s of the target (so a cut never falls in a
 // word). The engine transcribes them in one run (the model is loaded once)
 // and writes the result of each piece as soon as it is done: VSS can show
-// how far it is. Measured on a 45-minute episode: as many words right as
-// in one piece (4.82 % of the words differ from the official subtitles
-// against 4.86 %), same times.
+// how far it is. As many words right as in one piece, same times.
+// SearchSec: instead of 15 s; Prefix: instead of p.
 function TrSplitAudio(const PcmFile, Dir : string; TargetSec : Integer;
   out Files : TArray<string>; out StartMs : TArray<Int64>; out TotalMs : Int64;
-  out ErrorText : string) : Boolean;
+  out ErrorText : string; SearchSec : Integer = 15; const Prefix : string = 'p') : Boolean;
 
 // Words, subtitles ----------------------------------------------------------
 function TrParseJson(const FileName : string; out Words : TArray<TTrWord>;
-  out ErrorText : string) : Boolean;
+  out ErrorText : string) : Boolean; overload;
+// 1.0.0: the same, without the passage where the engine wrote the same thing
+// again and again (Loops: none or one, see TrTakeOutLoop)
+function TrParseJson(const FileName : string; out Words : TArray<TTrWord>;
+  out Loops : TArray<TTrLoop>; out ErrorText : string) : Boolean; overload;
 // 0.9.6: a word that lasts more than 1.5 s starts too early: the model
-// sometimes stretches the first word after a silence back into it (13 s
-// once). Its start is moved to its end minus 100 ms per letter (0.5 s at
-// least). In the 5 188 words of a 45-minute episode, the longest real word
-// lasted 1.28 s.
+// sometimes stretches the first word after a silence back into it. Its start is moved to its end minus 100 ms per letter (0.5 s at
+// least). Real words are shorter.
 procedure TrFixLongWords(var Words : TArray<TTrWord>);
 function TrMakeCues(const Words : TArray<TTrWord>) : TArray<TTrCue>;
+// 1.0.0, "Find who speaks" (see the top of the unit):
+// the phrases of the words (as the CrispASR gives them, before TrFixLongWords)
+function TrPhrases(const Words : TArray<TTrWord>) : TArray<TTrPhrase>;
+// the prints written by vss_voices.exe, Count lines of numbers
+function TrReadPrints(const FileName : string; Count : Integer; out Prints : TTrPrints;
+  out ErrorText : string) : Boolean;
+// a speaker number per phrase (0..SpeakerCount - 1)
+function TrSpeakers(const Words : TArray<TTrWord>; const Phrases : TArray<TTrPhrase>;
+  const Prints : TTrPrints; out SpeakerCount : Integer) : TArray<Integer>;
+// Can Cues[Index] stand alone? Its end may go up to the next subtitle minus
+// the blank, the maximum duration, and the safety zone of the first scene
+// change after it; it must then last the minimum duration and be no faster
+// than MaxRs (and/or MaxCps). True when Rules is not active.
+function TrStandsAlone(const Cues : TArray<TTrCue>; Index : Integer; const Rules : TTrFitRules) : Boolean;
+// the subtitles with two short replies of two people in a row as one
+// subtitle with dashes, when one of them cannot stand alone (Rules);
+// WordPhrase: the phrase of each word. BothFit: the pairs left apart because
+// both replies stand alone.
+function TrMakeDialogues(const Cues : TArray<TTrCue>; const WordPhrase, PhraseSpeaker : TArray<Integer>;
+  const Prints : TTrPrints; const Rules : TTrFitRules; out Dialogues, BothFit : Integer) : TArray<TTrCue>;
+// The whole step: the phrases of RawWords (the words of Cues, before
+// TrFixLongWords), vss_voices.exe of Folder on Pcm (16 kHz mono s16le) with
+// its files in TmpDir, the speakers, then Cues with the dialogues. False:
+// ErrorText says why (Cues unchanged), or Cancelled.
+function TrFindWhoSpeaks(const Folder, Pcm, TmpDir : string; const RawWords : TArray<TTrWord>;
+  const Rules : TTrFitRules; var Cues : TArray<TTrCue>; CancelEvent : THandle;
+  out SpeakerCount, DialogueCount, BothFitCount : Integer;
+  out Cancelled : Boolean; out ErrorText : string) : Boolean;
+
 // Two lines, cut at the space nearest the middle, past 42 characters.
 function TrBreakLine(const S : string) : string;
+// 1.0.0: the pitch of the voice between StartMs and StopMs of a 16 kHz mono
+// s16le file, in Hz (0: not enough voiced sound), and how many dialogues of
+// Cues are sure (their two voices 7 semitones apart or more).
+function TrPitchHz(Stream : TStream; StartMs, StopMs : Integer) : Double;
+function TrSureCount(const Cues : TArray<TTrCue>) : Integer;
+
+// 1.0.0: the dialogues of Find who speaks, kept next to the VO
+// (<vo>.dialogues, see TrDialogsFile), so that the ones to check can be
+// checked later in "Check the dialogues of the VO": their two replies (times
+// and text), Sure (two voices far apart in pitch) and what was decided.
+type
+  TTrDialogState = (tdsToCheck, tdsTwoPeople, tdsOnePerson);
+  TTrDialogItem = record
+    AStartMs, AStopMs, BStartMs, BStopMs : Integer;
+    Sure : Boolean;
+    State : TTrDialogState;
+    AText, BText : string;
+  end;
+
+function TrDialogsFile(const VOFile : string) : string;
+function TrDialogItems(const Cues : TArray<TTrCue>) : TArray<TTrDialogItem>;
+function TrWriteDialogs(const FileName : string; const Items : TArray<TTrDialogItem>;
+  out ErrorText : string) : Boolean;
+function TrReadDialogs(const FileName : string; out Items : TArray<TTrDialogItem>) : Boolean;
+// to check: not sure and not decided
+function TrDialogsToCheck(const Items : TArray<TTrDialogItem>) : Integer;
+// Rewrites the VO file for Item: OnePerson, the dialogue becomes its two
+// subtitles again; else the two subtitles become the dialogue again. Their
+// text is the one of the VO file now (corrected since, it stays so). False
+// (ErrorText) when the VO file no longer has them at these times.
+function TrApplyDialog(const VOFile : string; const Item : TTrDialogItem; OnePerson : Boolean;
+  out ErrorText : string) : Boolean;
 function TrWriteSrt(const FileName : string; const Cues : TArray<TTrCue>;
   out ErrorText : string) : Boolean;
 
 // Runs a program hidden, in a job object (it ends with VSS). TimeoutMs = 0:
-// no limit. CancelEvent may be 0.
+// no limit. CancelEvent may be 0. Feed: what the program reads on its
+// standard input (a video of a network share, see NetVideoUnit).
 function TrRun(const Exe : string; const Args : array of string; TimeoutMs : Cardinal;
-  CancelEvent : THandle; out ExitCode : Integer; out StdOut, StdErr : string) : TTrRunResult;
+  CancelEvent : THandle; out ExitCode : Integer; out StdOut, StdErr : string;
+  Feed : TNetVideoFeed = nil) : TTrRunResult;
 
 type
-  TTrStep = (tsStarting, tsAudio, tsTranscribe, tsTranscribeCpu, tsSubtitles, tsDone);
+  TTrStep = (tsStarting, tsAudio, tsTranscribe, tsTranscribeCpu, tsAgain, tsSubtitles, tsVoices,
+    tsDone);
 
   TTranscribeThread = class(TThread)
   private
@@ -248,11 +396,14 @@ type
     FCancelEvent : THandle;
     FVideo, FFolder, FLang, FOutFile : string;
     FTrack : Integer;
+    FVoices : Boolean;
     // The pieces of the audio and their result files (set before tsTranscribe)
     FPieceJson : TArray<string>;
     FPieceStartMs : TArray<Int64>;
     FTotalMs : Int64;
+    FFeed : TNetVideoFeed; // while VSS reads the video for ffmpeg
     procedure SetStep(S : TTrStep);
+    procedure SetFeed(F : TNetVideoFeed);
   protected
     procedure Execute; override;
   public
@@ -265,12 +416,30 @@ type
     EngineVariant : TTrVariant;
     UsedGpu : Boolean;       // crispasr said it used a GPU device
     FellBackToCpu : Boolean; // the GPU run failed, the CPU run worked
-    constructor Create(const AVideo, AFolder, ALang, AOutFile : string; ATrack : Integer);
+    TranscribeMs : Int64;    // from the start to the words
+    LoopCount : Integer;     // 1.0.0: the passages read again (see TTrLoop)
+    // 1.0.0, "Find who speaks": done (else VoicesError says why; the VO is
+    // written without dialogues), and what it did.
+    VoicesDone : Boolean;
+    VoicesError : string;
+    VoicesMs : Int64;
+    SpeakerCount, DialogueCount, CueCountBefore, ShortBefore, ShortAfter : Integer;
+    // the pairs left as two subtitles because both replies stand alone
+    BothFitCount : Integer;
+    // the dialogues whose two voices are far apart in pitch (no need to check)
+    SureCount : Integer;
+    // Set before Start: what a subtitle needs to stand alone (TTrFitRules).
+    Fit : TTrFitRules;
+    constructor Create(const AVideo, AFolder, ALang, AOutFile : string; ATrack : Integer;
+      AVoices : Boolean = False);
     destructor Destroy; override;
     function Step : TTrStep;
     // While it transcribes: the audio done (the start of the first piece
     // not done yet) and the whole length.
     procedure GetProgress(out DoneMs, TotalMs : Int64; out PiecesDone, Pieces : Integer);
+    // While it reads the audio of a video on a network share: the part of
+    // the video read, in %; -1 = not known
+    function ReadPercent : Integer;
     procedure Cancel;
   end;
 
@@ -289,7 +458,8 @@ implementation
 
 uses
   System.IOUtils, System.Types, System.JSON, System.Win.Registry, System.Math,
-  System.StrUtils, GlobalUnit, MiscToolsUnit, CrispASRUnit;
+  System.StrUtils, System.Zip, System.Character, System.Generics.Collections, GlobalUnit,
+  MiscToolsUnit, CrispASRUnit;
 
 const
   // CUDA 13 runs on cards of compute capability 7.5 (GeForce RTX 20, 2018)
@@ -608,10 +778,119 @@ begin
     Exit(False);
   if not TrDeleteModel(Folder, ErrorText) then
     Exit(False);
+  if not TrDeleteVoices(Folder, ErrorText) then
+    Exit(False);
   Models := ExtractFileDir(TrModelFile(Folder));
   if DirectoryExists(Models) then
     RemoveDir(Models);
   RemoveDir(Folder);
+end;
+
+//------------------------------------------------------------------------------
+// 1.0.0: the voice pack
+
+const
+  // what the pack holds (deleted by TrDeleteVoices, nothing else)
+  VOICES_FILES : array[0..5] of string = (TR_VOICES_EXE, TR_VOICES_DLL, TR_VOICES_MODEL,
+    'README.txt', 'LICENSE_onnxruntime.txt', 'ThirdPartyNotices_onnxruntime.txt');
+
+function TrVoicesFolder(const Folder : string) : string;
+begin
+  Result := IncludeTrailingPathDelimiter(Folder) + TR_VOICES_DIR;
+end;
+
+function TrVoicesExe(const Folder : string) : string;
+begin
+  Result := IncludeTrailingPathDelimiter(TrVoicesFolder(Folder)) + TR_VOICES_EXE;
+end;
+
+function TrVoicesModel(const Folder : string) : string;
+begin
+  Result := IncludeTrailingPathDelimiter(TrVoicesFolder(Folder)) + TR_VOICES_MODEL;
+end;
+
+function TrVoicesInstalled(const Folder : string) : Boolean;
+begin
+  Result := FileExists(TrVoicesExe(Folder)) and
+    FileExists(IncludeTrailingPathDelimiter(TrVoicesFolder(Folder)) + TR_VOICES_DLL) and
+    (FileSize64(TrVoicesModel(Folder)) = TR_VOICES_MODEL_SIZE);
+end;
+
+function TrVoicesBytes(const Folder : string) : Int64;
+begin
+  Result := TrFolderBytes(TrVoicesFolder(Folder));
+end;
+
+function TrVoicesUrl : string;
+begin
+  if TrTestUrlBase <> '' then
+    Result := TrTestUrlBase + TR_VOICES_ZIP
+  else
+    Result := TR_VOICES_URL;
+end;
+
+function TrInstallVoices(const Folder, ZipFile : string; out ErrorText : string) : Boolean;
+var Dir, F : string;
+    Z : TZipFile;
+    i : Integer;
+begin
+  Result := False;
+  ErrorText := '';
+  Dir := TrVoicesFolder(Folder);
+  if not TrDeleteVoices(Folder, ErrorText) then
+    Exit;
+  if not ForceDirectories(Dir) then
+  begin
+    ErrorText := 'Could not create the folder:' + sLineBreak + Dir;
+    Exit;
+  end;
+  try
+    Z := TZipFile.Create;
+    try
+      Z.Open(ZipFile, zmRead);
+      // only the files of the pack, flat
+      for i := 0 to Z.FileCount - 1 do
+      begin
+        F := Z.FileNames[i];
+        if (Pos('/', F) > 0) or (Pos('\', F) > 0) or (IndexText(F, VOICES_FILES) < 0) then
+          Continue;
+        Z.Extract(i, Dir, False);
+      end;
+      Z.Close;
+    finally
+      Z.Free;
+    end;
+  except
+    on E : Exception do
+    begin
+      ErrorText := 'Could not unzip the voice pack: ' + E.Message;
+      Exit;
+    end;
+  end;
+  Result := TrVoicesInstalled(Folder);
+  if not Result then
+    ErrorText := 'The voice pack is incomplete: download it again.';
+end;
+
+function TrDeleteVoices(const Folder : string; out ErrorText : string) : Boolean;
+var Dir, F : string;
+    i : Integer;
+begin
+  Result := True;
+  ErrorText := '';
+  Dir := TrVoicesFolder(Folder);
+  if not DirectoryExists(Dir) then
+    Exit;
+  for i := Low(VOICES_FILES) to High(VOICES_FILES) do
+  begin
+    F := IncludeTrailingPathDelimiter(Dir) + VOICES_FILES[i];
+    if FileExists(F) and not DeleteFile(F) then
+    begin
+      ErrorText := 'Could not delete ' + F + ' (is it in use?).';
+      Exit(False);
+    end;
+  end;
+  RemoveDir(Dir); // kept if something else is in it
 end;
 
 //------------------------------------------------------------------------------
@@ -735,7 +1014,8 @@ begin
 end;
 
 function TrRun(const Exe : string; const Args : array of string; TimeoutMs : Cardinal;
-  CancelEvent : THandle; out ExitCode : Integer; out StdOut, StdErr : string) : TTrRunResult;
+  CancelEvent : THandle; out ExitCode : Integer; out StdOut, StdErr : string;
+  Feed : TNetVideoFeed = nil) : TTrRunResult;
 var
   SA : TSecurityAttributes;
   OutRead, OutWrite, ErrRead, ErrWrite, NulIn, Job : THandle;
@@ -789,6 +1069,8 @@ begin
     SI.wShowWindow := SW_HIDE;
     if NulIn <> INVALID_HANDLE_VALUE then
       SI.hStdInput := NulIn;
+    if Assigned(Feed) then
+      SI.hStdInput := Feed.StdInput;
     SI.hStdOutput := OutWrite;
     SI.hStdError := ErrWrite;
     FillChar(PI, SizeOf(PI), 0);
@@ -803,6 +1085,11 @@ begin
     Job := CreateKillJob;
     if Job <> 0 then
       TrAssignProcessToJobObject(Job, PI.hProcess);
+    // 1.0.0: hidden, Windows could slow it down a lot (Find who speaks: 7 s
+    // at full speed, 102 s in efficiency mode)
+    FullSpeed(PI.hProcess);
+    if Assigned(Feed) then
+      Feed.Start;
     ResumeThread(PI.hThread);
     CloseHandle(OutWrite); OutWrite := 0;
     CloseHandle(ErrWrite); ErrWrite := 0;
@@ -1336,7 +1623,7 @@ begin
     Exit;
   if TrRun(TrEngineExe(Folder), ['--diagnostics'], 60000, 0, ExitCode, Out, Err) = trrStartFailed then
     Exit;
-  // "[0] gpu    name=CUDA0 desc=NVIDIA GeForce RTX 4090 mem=23036/24563 MiB id=..."
+  // "[0] gpu    name=CUDA0 desc=<name of the card> mem=<free>/<total> MiB id=..."
   // (name=Vulkan0 for the Vulkan build)
   L := TStringList.Create;
   try
@@ -1534,16 +1821,15 @@ type
 
 function TrSplitAudio(const PcmFile, Dir : string; TargetSec : Integer;
   out Files : TArray<string>; out StartMs : TArray<Int64>; out TotalMs : Int64;
-  out ErrorText : string) : Boolean;
+  out ErrorText : string; SearchSec : Integer; const Prefix : string) : Boolean;
 const
   RATE = 16000;
   FRAME = RATE div 100; // 10 ms
   QUIET = 30;           // frames: the 300 ms window
-  SEARCH = 1500;        // frames: 15 s on each side of the target
   MIN_FRAMES = 500;     // frames: never a piece under 5 s
 var Src, Dst : TFileStream;
     NSamples, s, Base : Int64;
-    NF, i, Lo, Hi, Best, T, k : Integer;
+    NF, i, Lo, Hi, Best, T, k, Search : Integer; // Search: frames, on each side of the target
     Pre : TArray<Int64>;
     Buf : TArray<SmallInt>;
     Got, j : Integer;
@@ -1557,6 +1843,7 @@ begin
   StartMs := nil;
   TotalMs := 0;
   ErrorText := '';
+  Search := SearchSec * 100;
   try
     Src := TFileStream.Create(PcmFile, fmOpenRead or fmShareDenyWrite);
     try
@@ -1593,8 +1880,8 @@ begin
       T := TargetSec * 100;
       while Int64(T) * FRAME < NSamples - Int64(TargetSec) * RATE div 2 do
       begin
-        Lo := Max(T - SEARCH, Integer(Cuts[High(Cuts)] div FRAME) + MIN_FRAMES);
-        Hi := Min(T + SEARCH, NF - QUIET);
+        Lo := Max(T - Search, Integer(Cuts[High(Cuts)] div FRAME) + MIN_FRAMES);
+        Hi := Min(T + Search, NF - QUIET);
         Best := -1;
         BestV := 0;
         for i := Lo to Hi - 1 do
@@ -1617,7 +1904,7 @@ begin
       // The pieces
       for k := 0 to High(Cuts) - 1 do
       begin
-        FileName := IncludeTrailingPathDelimiter(Dir) + Format('p%.3d.wav', [k]);
+        FileName := IncludeTrailingPathDelimiter(Dir) + Format('%s%.3d.wav', [Prefix, k]);
         H.Riff := 'RIFF';
         H.Wave := 'WAVE';
         H.Fmt := 'fmt ';
@@ -1652,17 +1939,572 @@ begin
   end;
 end;
 
-function TrParseJson(const FileName : string; out Words : TArray<TTrWord>;
-  out ErrorText : string) : Boolean;
+// 1.0.0: Japanese and Chinese. No space between their words, and a
+// character takes the room of two letters (TrTextLen, for every length rule).
+function TrIsCJK(C : Char) : Boolean;
+begin
+  case Ord(C) of
+    $3000..$30FF, $3400..$4DBF, $4E00..$9FFF, $F900..$FAFF, $FF00..$FFEF: Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+// A Korean character is as wide as a Japanese one, but Korean puts spaces
+// between its words: it counts two letters too.
+function TrTextLen(const S : string) : Integer;
+var i : Integer;
+begin
+  Result := Length(S);
+  for i := 1 to Length(S) do
+    if TrIsCJK(S[i]) or ((Ord(S[i]) >= $AC00) and (Ord(S[i]) <= $D7A3)) or
+       ((Ord(S[i]) >= $1100) and (Ord(S[i]) <= $11FF)) or ((Ord(S[i]) >= $3130) and (Ord(S[i]) <= $318F)) then
+      Inc(Result);
+end;
+
+const
+  // the end of a sentence, and , ; : (also the Japanese and Chinese ones,
+  // and the Arabic ? , ;)
+  TR_SENTENCE_MARKS = '.?!' + #$3002 + #$FF1F + #$FF01 + #$061F;
+  TR_COMMA_MARKS = ',;:' + #$3001 + #$FF0C + #$FF1B + #$FF1A + #$060C + #$061B;
+
+// a mark that goes with the word before it: , . ? ! ... (also the Japanese
+// one, made of middle dots) and closing brackets
+function TrIsClosingMark(C : Char) : Boolean;
+begin
+  Result := (Pos(C, TR_SENTENCE_MARKS + TR_COMMA_MARKS + ')' + #$FF0E + #$2026 + #$30FB +
+    #$300D + #$300F + #$FF09) > 0);
+end;
+
+// The text of the tokens of a piece, with the characters written in several
+// bytes (<0xE5><0xAF><0x82>) put back together, without the start-of-word
+// mark of the tokenizer.
+function TrTokensText(const Tokens : TJSONArray; KeepSpaces : Boolean) : string;
+var Bytes : TBytes;
+    i : Integer;
+    T : string;
+
+  // The bytes as UTF-8. The engine can give a character cut short (two
+  // bytes of three, in Chinese): its bytes are left out, one by one, and the
+  // whole characters after them kept.
+  procedure Flush;
+  var k, n : Integer;
+  begin
+    k := 0;
+    while k < Length(Bytes) do
+    begin
+      case Bytes[k] of
+        $00..$7F : n := 1;
+        $C2..$DF : n := 2;
+        $E0..$EF : n := 3;
+        $F0..$F4 : n := 4;
+      else
+        n := 0;
+      end;
+      if (n > 0) and (k + n <= Length(Bytes)) then
+      try
+        Result := Result + TEncoding.UTF8.GetString(Bytes, k, n);
+        Inc(k, n);
+        Continue;
+      except
+        on EEncodingError do ;
+      end;
+      Inc(k);
+    end;
+    Bytes := nil;
+  end;
+
+begin
+  Result := '';
+  Bytes := nil;
+  for i := 0 to Tokens.Count - 1 do
+  begin
+    if not ((Tokens.Items[i] is TJSONObject) and
+      TJSONObject(Tokens.Items[i]).TryGetValue<string>('text', T)) then
+      Continue;
+    if (Length(T) = 6) and T.StartsWith('<0x') and T.EndsWith('>') and
+       (StrToIntDef('$' + Copy(T, 4, 2), -1) >= 0) then
+      Bytes := Bytes + [Byte(StrToInt('$' + Copy(T, 4, 2)))]
+    else
+    begin
+      Flush;
+      if KeepSpaces then
+        Result := Result + StringReplace(T, #$2581, ' ', [rfReplaceAll])
+      else
+        Result := Result + StringReplace(T, #$2581, '', [rfReplaceAll]);
+    end;
+  end;
+  Flush;
+end;
+
+// 1.0.0: the marks that French and other languages write after a space
+// (debat ?, 50 %). The engine leaves them out of its words.
+const
+  TR_SPACED_MARKS = '?!:;%';
+
+function TrOnlySpacedMarks(const S : string) : Boolean;
+var C : Char;
+begin
+  Result := Trim(S) <> ''; // a mark, not only spaces
+  for C in S do
+    if (Pos(C, TR_SPACED_MARKS) = 0) and not C.IsWhiteSpace then
+      Exit(False);
+end;
+
+// The marks to put back after a word: the engine can write a hundred of them
+// in a row ("! ! ! !"). Not the same mark again after a space, and never more
+// than three.
+function TrTidyMarks(const S : string) : string;
+var i, Count : Integer;
+    Last : Char;
+begin
+  Result := '';
+  Count := 0;
+  Last := #0;
+  for i := 1 to Length(S) do
+    if S[i].IsWhiteSpace then
+    begin
+      if (Result <> '') and not Result[Length(Result)].IsWhiteSpace then
+        Result := Result + ' ';
+    end
+    else if (Count < 3) and ((S[i] <> Last) or not Result[Length(Result)].IsWhiteSpace) then
+    begin
+      Result := Result + S[i];
+      Last := S[i];
+      Inc(Count);
+    end;
+  Result := Trim(Result);
+end;
+
+// 1.0.0: in Japanese and Chinese (CJK), the words of the engine have no
+// commas, full stops, ? or !, and lack the characters written in several
+// bytes (the first one of "sabishii", for instance). They are taken back
+// from the text of the tokens T: a mark goes at the end of the word before
+// it (not the same mark again and again: the engine can write a hundred),
+// up to six characters at the start of the word after it (more is text the
+// engine left out of its words: it stays out). A number cut into one word per
+// digit (4 5) is one word again.
+// In the other languages, only the marks written after a space (? ! : ; %)
+// are taken back, with their space, at the end of the word before them.
+// If the words cannot be found in T, they stay as they are.
+procedure TrTakeBackMarks(var Ws : TArray<TTrWord>; const T : string; CJK : Boolean);
+const
+  MAX_TAKEN = 6;
+var Res : TArray<TTrWord>;
+    i, p, n, Before, Letters : Integer;
+    W, Pending, Gap : string;
+    Wd : TTrWord;
+
+  // a closing mark at the end of the word before: not the same one twice
+  // (an ellipsis, yes), never more than three
+  procedure AddMark(C : Char);
+  var X : string;
+  begin
+    X := Res[n - 1].Text;
+    if (Length(X) >= 3) and TrIsClosingMark(X[Length(X)]) and TrIsClosingMark(X[Length(X) - 1]) and
+       TrIsClosingMark(X[Length(X) - 2]) then
+      Exit;
+    if (X[Length(X)] = C) and (Pos(C, '.' + #$2026 + #$30FB) = 0) then
+      Exit;
+    Res[n - 1].Text := X + C;
+  end;
+
+  // a character the next word lacks (a mark: not the same one twice)
+  procedure AddPending(C : Char);
+  begin
+    if not TrIsClosingMark(C) then
+      Inc(Letters)
+    else if (Pending <> '') and (Pending[Length(Pending)] = C) and (Pos(C, '.' + #$2026 + #$30FB) = 0) then
+      Exit;
+    Pending := Pending + C;
+  end;
+
+  function Found : Boolean;
+  begin
+    Result := Copy(T, p, Length(W)) = W;
+    if Result and not CJK then // where a word starts
+      Result := (p = 1) or T[p - 1].IsWhiteSpace;
+  end;
+
+  procedure AddGap;
+  begin
+    if (n > 0) and TrOnlySpacedMarks(Gap) then
+      if Gap[1].IsWhiteSpace then
+        Res[n - 1].Text := Res[n - 1].Text + ' ' + TrTidyMarks(Gap)
+      else
+        Res[n - 1].Text := Res[n - 1].Text + TrTidyMarks(Gap);
+  end;
+
+begin
+  if Length(Ws) = 0 then
+    Exit;
+  SetLength(Res, Length(Ws));
+  n := 0;
+  p := 1;
+  for i := 0 to High(Ws) do
+  begin
+    W := Ws[i].Text;
+    Pending := '';
+    Letters := 0;
+    Gap := '';
+    Before := p;
+    while (p <= Length(T)) and not Found do
+    begin
+      if not CJK then
+        Gap := Gap + T[p]
+      else if (n > 0) and (Pending = '') and TrIsClosingMark(T[p]) then
+        AddMark(T[p])
+      else if not T[p].IsWhiteSpace then
+        AddPending(T[p]);
+      Inc(p);
+    end;
+    if p > Length(T) then
+      Exit;
+    if not CJK then
+      AddGap;
+    if Letters > MAX_TAKEN then
+      Pending := '';
+    Wd := Ws[i];
+    if CJK and (n > 0) and (p = Before) and CharInSet(W[1], ['0'..'9']) and
+       CharInSet(Res[n - 1].Text[Length(Res[n - 1].Text)], ['0'..'9']) then
+    begin
+      Res[n - 1].Text := Res[n - 1].Text + W;
+      Res[n - 1].StopMs := Wd.StopMs;
+    end
+    else
+    begin
+      Wd.Text := Pending + W;
+      Res[n] := Wd;
+      Inc(n);
+    end;
+    Inc(p, Length(W));
+  end;
+  Gap := Copy(T, p, MaxInt);
+  if not CJK then
+    AddGap
+  else
+  begin
+    // after the last word: its marks, and a few characters it lacks
+    Pending := '';
+    Letters := 0;
+    while p <= Length(T) do
+    begin
+      if (Pending = '') and TrIsClosingMark(T[p]) then
+        AddMark(T[p])
+      else if not T[p].IsWhiteSpace then
+        AddPending(T[p]);
+      Inc(p);
+    end;
+    if Letters <= MAX_TAKEN then
+      Res[n - 1].Text := Res[n - 1].Text + Pending;
+  end;
+  Ws := Copy(Res, 0, n);
+end;
+
+//------------------------------------------------------------------------------
+// 1.0.0: the engine can be caught in a loop (on a scream, a song, a passage in
+// another language): it writes the same letter, word or sentence dozens of
+// times, and not what is said meanwhile, sometimes to the end of the piece.
+// Over a film and videos in 12 languages, what people really repeat stays
+// under 100 letters in a row (a jingle: 84) and under 12 times (a short word
+// of a Chinese film); the loops are longer, or go on for 14 times and more.
+
+// The letters and digits of S, in lower case.
+function TrLetters(const S : string) : string;
+var C : Char;
+begin
+  Result := '';
+  for C in S do
+    if C.IsLetterOrDigit then
+      Result := Result + C.ToLower;
+end;
+
+function TrSentenceEnd(const S : string) : Boolean; forward;
+
+// What N (TrLetters) repeats: at least 4 times in a row and 100 letters in
+// all, or 15 times and 40 letters ("oui, oui, oui"...). First..Last covers all the loops of N, and the smaller repetitions
+// right next to them.
+function TrFindLoop(const N : string; out First, Last : Integer) : Boolean;
+const
+  MAX_UNIT = 150;  // letters: the longest thing repeated
+  MIN_TIMES = 4;
+  MIN_LETTERS = 100;
+  MANY_TIMES = 15;
+  MANY_LETTERS = 40;
+  MIN_SMALL = 8;
+  NEAR = 40;
+type
+  TRun = record
+    First, Last : Integer;
+  end;
+var Small : TArray<TRun>;
+    R : TRun;
+    u, i, j, Len : Integer;
+    Again : Boolean;
+begin
+  First := 0;
+  Last := -1;
+  Small := nil;
+  for u := 1 to Min(MAX_UNIT, Length(N) div MIN_TIMES) do
+  begin
+    i := u + 1;
+    while i <= Length(N) do
+    begin
+      j := i;
+      while (j <= Length(N)) and (N[j] = N[j - u]) do
+        Inc(j);
+      if j - i >= u * (MIN_TIMES - 1) then
+      begin
+        R.First := i - u;
+        R.Last := j - 1;
+        Len := TrTextLen(Copy(N, R.First, R.Last - R.First + 1));
+        if (Len >= MIN_LETTERS) or ((Len >= MANY_LETTERS) and
+          (R.Last - R.First + 1 >= u * MANY_TIMES)) then
+        begin
+          if (First = 0) or (R.First < First) then
+            First := R.First;
+          Last := Max(Last, R.Last);
+        end
+        else if Len >= MIN_SMALL then
+          Small := Small + [R];
+      end;
+      i := j + 1;
+    end;
+  end;
+  Result := First > 0;
+  if not Result then
+    Exit;
+  repeat
+    Again := False;
+    for R in Small do
+      if (R.First <= Last + NEAR) and (R.Last >= First - NEAR) and
+        ((R.First < First) or (R.Last > Last)) then
+      begin
+        First := Min(First, R.First);
+        Last := Max(Last, R.Last);
+        Again := True;
+      end;
+  until not Again;
+end;
+
+// The words Ws[First..Last], what they repeat (4 times or more) written once.
+function TrWithoutRepeats(const Ws : TArray<TTrWord>; First, Last : Integer) : TArray<TTrWord>;
+const
+  MAX_WORDS = 20;
+var T : TArray<string>;
+    i, u, j, Times, BestU, BestTimes : Integer;
+begin
+  Result := nil;
+  SetLength(T, Length(Ws));
+  for i := First to Last do
+    T[i] := TrLetters(Ws[i].Text);
+  i := First;
+  while i <= Last do
+  begin
+    BestU := 0;
+    BestTimes := 0;
+    for u := 1 to MAX_WORDS do
+    begin
+      j := i + u;
+      while (j <= Last) and (T[j] = T[j - u]) do
+        Inc(j);
+      Times := (j - i) div u;
+      if Times >= 4 then
+      begin
+        BestU := u;
+        BestTimes := Times;
+        Break;
+      end;
+    end;
+    if BestU = 0 then
+    begin
+      Result := Result + [Ws[i]];
+      Inc(i);
+    end
+    else
+    begin
+      Result := Result + Copy(Ws, i, BestU);
+      Inc(i, BestU * BestTimes);
+    end;
+  end;
+end;
+
+// Takes the loop out of Words, the words of a piece whose whole text is Text.
+// The passage goes from a silence (or the end of a sentence) before the loop
+// to one after it: the engine leaves out words, all those of a long scream for
+// instance, so the words before and after are the ones that follow each other
+// in Text without a hole, from its start and from its end.
+function TrTakeOutLoop(var Words : TArray<TTrWord>; const Text : string;
+  out Loop : TTrLoop) : Boolean;
+const
+  SILENCE_MS = 250;
+  MAX_BACK = 12;     // words
+  MAX_BACK_MS = 6000;
+var N, W : string;
+    A, B, i, k, p, Slack, Prev, Next : Integer;
+    Found : Boolean;
+begin
+  Loop := Default(TTrLoop);
+  N := TrLetters(Text);
+  Result := TrFindLoop(N, A, B);
+  if not Result then
+    Exit;
+  // the last word before the loop
+  Prev := -1;
+  p := 1;
+  for i := 0 to High(Words) do
+  begin
+    W := TrLetters(Words[i].Text);
+    if W = '' then
+      Continue;
+    Slack := 2;
+    if TrIsCJK(W[1]) then
+      Slack := 6;
+    Found := False;
+    for k := 0 to Slack do
+      if Copy(N, p + k, Length(W)) = W then
+      begin
+        Found := True;
+        p := p + k + Length(W);
+        Break;
+      end;
+    if not Found or (p > A) then
+      Break;
+    Prev := i;
+  end;
+  // the first word after it
+  Next := Length(Words);
+  p := Length(N);
+  for i := High(Words) downto Prev + 1 do
+  begin
+    W := TrLetters(Words[i].Text);
+    if W = '' then
+      Continue;
+    Slack := 2;
+    if TrIsCJK(W[1]) then
+      Slack := 6;
+    Found := False;
+    for k := 0 to Slack do
+      if (p - k - Length(W) >= 0) and (Copy(N, p - k - Length(W) + 1, Length(W)) = W) then
+      begin
+        Found := True;
+        p := p - k - Length(W);
+        Break;
+      end;
+    if not Found or (p < B) then
+      Break;
+    Next := i;
+  end;
+  // from a silence before...
+  if Prev >= 0 then
+  begin
+    Loop.StartMs := Words[Prev].StopMs;
+    if not TrSentenceEnd(Words[Prev].Text) then
+      for k := Prev - 1 downto Max(0, Prev - MAX_BACK) do
+      begin
+        if Words[Prev].StopMs - Words[k + 1].StartMs > MAX_BACK_MS then
+          Break;
+        if (Words[k + 1].StartMs - Words[k].StopMs >= SILENCE_MS) or
+          TrSentenceEnd(Words[k].Text) then
+        begin
+          Loop.StartMs := (Words[k].StopMs + Words[k + 1].StartMs) div 2;
+          Loop.Before := Copy(Words, k + 1, Prev - k);
+          Prev := k;
+          Break;
+        end;
+      end;
+  end;
+  // ...to a silence after
+  Loop.StopMs := -1;
+  if Next < Length(Words) then
+  begin
+    Loop.StopMs := Words[Next].StartMs;
+    for k := Next to Min(High(Words) - 1, Next + MAX_BACK) do
+    begin
+      if Words[k].StopMs - Words[Next].StartMs > MAX_BACK_MS then
+        Break;
+      if (Words[k + 1].StartMs - Words[k].StopMs >= SILENCE_MS) or
+        TrSentenceEnd(Words[k].Text) then
+      begin
+        Loop.StopMs := (Words[k].StopMs + Words[k + 1].StartMs) div 2;
+        Loop.After := Copy(Words, Next, k + 1 - Next);
+        Next := k + 1;
+        Break;
+      end;
+    end;
+    Loop.StopMs := Max(Loop.StopMs, Loop.StartMs);
+  end;
+  Loop.Old := TrWithoutRepeats(Words, Prev + 1, Next - 1);
+  Words := Copy(Words, 0, Prev + 1) + Copy(Words, Next, MaxInt);
+end;
+
+// Puts the words of a passage back among Words, both with the same times.
+procedure TrPutBack(var Words : TArray<TTrWord>; const New : TArray<TTrWord>; AtMs : Int64);
+var i : Integer;
+begin
+  i := 0;
+  while (i < Length(Words)) and (Words[i].StartMs < AtMs) do
+    Inc(i);
+  Words := Copy(Words, 0, i) + New + Copy(Words, i, MaxInt);
+end;
+
+// The good words of the passage, Before and After, go back to its new words
+// where less than half of their letters are found again at the same time.
+procedure TrKeepGoodWords(var Loop : TTrLoop);
+const
+  MARGIN_MS = 500;
+
+  function Lost(const Good : TArray<TTrWord>) : Boolean;
+  var W : TTrWord;
+      Want, Got : Integer;
+  begin
+    Want := 0;
+    for W in Good do
+      Inc(Want, TrTextLen(TrLetters(W.Text)));
+    Got := 0;
+    for W in Loop.Words do
+      if (W.StartMs >= Good[0].StartMs - MARGIN_MS) and
+        (W.StartMs <= Good[High(Good)].StopMs + MARGIN_MS) then
+        Inc(Got, TrTextLen(TrLetters(W.Text)));
+    Result := Got * 2 < Want;
+  end;
+
+var n : Integer;
+begin
+  if (Length(Loop.Before) > 0) and Lost(Loop.Before) then
+  begin
+    n := 0;
+    while (n < Length(Loop.Words)) and
+      (Loop.Words[n].StartMs < Loop.Before[High(Loop.Before)].StopMs) do
+      Inc(n);
+    Loop.Words := Loop.Before + Copy(Loop.Words, n, MaxInt);
+  end;
+  if (Length(Loop.After) > 0) and Lost(Loop.After) then
+  begin
+    n := Length(Loop.Words);
+    while (n > 0) and (Loop.Words[n - 1].StartMs >= Loop.After[0].StartMs) do
+      Dec(n);
+    if (n > 0) and (Loop.Words[n - 1].StopMs > Loop.After[0].StartMs) then
+      Loop.Words[n - 1].StopMs := Loop.After[0].StartMs;
+    Loop.Words := Copy(Loop.Words, 0, n) + Loop.After;
+  end;
+end;
+
+function TrReadJson(const FileName : string; out Words : TArray<TTrWord>;
+  out Text, ErrorText : string) : Boolean;
 var Root : TJSONValue;
     Segs, Ws : TJSONArray;
     Seg, W, Off : TJSONObject;
     i, j : Integer;
     Wd : TTrWord;
     V : TJSONValue;
+    SegWords : TArray<TTrWord>;
+    CJK : Boolean;
+    T : string;
 begin
   Result := False;
   Words := nil;
+  Text := '';
   ErrorText := '';
   if not FileExists(FileName) then
   begin
@@ -1698,9 +2540,16 @@ begin
         Continue;
       Seg := TJSONObject(Segs.Items[i]);
       V := Seg.GetValue('words');
-      if not (V is TJSONArray) then
+      if not (V is TJSONArray) or (TJSONArray(V).Count = 0) then
+      begin
+        // no words, but a text (a long scream): a loop can be in it
+        if Seg.GetValue('tokens') is TJSONArray then
+          Text := Text + TrTokensText(TJSONArray(Seg.GetValue('tokens')), True) + ' ';
         Continue;
+      end;
       Ws := TJSONArray(V);
+      SegWords := nil;
+      CJK := False;
       for j := 0 to Ws.Count - 1 do
       begin
         if not (Ws.Items[j] is TJSONObject) then
@@ -1721,8 +2570,16 @@ begin
           Continue;
         if Wd.StopMs < Wd.StartMs then
           Wd.StopMs := Wd.StartMs;
-        Words := Words + [Wd];
+        CJK := CJK or TrIsCJK(Wd.Text[1]) or TrIsCJK(Wd.Text[Length(Wd.Text)]);
+        SegWords := SegWords + [Wd];
       end;
+      if Seg.GetValue('tokens') is TJSONArray then
+      begin
+        T := TrTokensText(TJSONArray(Seg.GetValue('tokens')), not CJK);
+        Text := Text + T + ' ';
+        TrTakeBackMarks(SegWords, T, CJK);
+      end;
+      Words := Words + SegWords;
     end;
   finally
     Root.Free;
@@ -1730,12 +2587,64 @@ begin
   Result := True;
 end;
 
+function TrParseJson(const FileName : string; out Words : TArray<TTrWord>;
+  out ErrorText : string) : Boolean;
+var Text : string;
+begin
+  Result := TrReadJson(FileName, Words, Text, ErrorText);
+end;
+
+function TrParseJson(const FileName : string; out Words : TArray<TTrWord>;
+  out Loops : TArray<TTrLoop>; out ErrorText : string) : Boolean;
+var Text : string;
+    Loop : TTrLoop;
+begin
+  Loops := nil;
+  Result := TrReadJson(FileName, Words, Text, ErrorText);
+  if Result and TrTakeOutLoop(Words, Text, Loop) then
+    Loops := [Loop];
+end;
+
 function EndsWithAny(const S, Chars : string) : Boolean;
 begin
   Result := (S <> '') and (Pos(S[Length(S)], Chars) > 0);
 end;
 
-// The text of Words[First..Last], the words joined by spaces.
+// 1.0.0: the last word of S, without the quotes, bracket or dash before it.
+function TrLastWord(const S : string) : string;
+begin
+  Result := Copy(S, LastDelimiter(' ', S) + 1, MaxInt);
+  while (Result <> '') and (Pos(Result[1], '"''(-' + #$2018 + #$201C) > 0) do
+    Delete(Result, 1, 1);
+end;
+
+// S ends with a title before a name: Mr. Dr. ... is not the end of a sentence.
+function TrEndsWithTitle(const S : string) : Boolean;
+const
+  TITLES = ' mr. mrs. ms. mx. dr. st. prof. sgt. lt. capt. col. gen. cmdr. det. insp. rev. mt. ft. vs. ';
+begin
+  Result := EndsWithAny(S, '.') and (Pos(' ' + LowerCase(TrLastWord(S)) + ' ', TITLES) > 0);
+end;
+
+// S ends a sentence: . ? ! but not after Mr. Dr. ...
+function TrSentenceEnd(const S : string) : Boolean;
+begin
+  Result := EndsWithAny(S, TR_SENTENCE_MARKS) and not TrEndsWithTitle(S);
+end;
+
+// S ends with a word that goes with the next one (the, to, and, my...), with
+// no punctuation after it.
+function TrEndsWithFunctionWord(const S : string) : Boolean;
+const
+  WORDS = ' a an the to of in on at for with from by into onto about than as and or but nor if ' +
+    'because when while my your our their its i we they he she this these those some any every each no ';
+begin
+  Result := (S <> '') and S[Length(S)].IsLetter and
+    (Pos(' ' + LowerCase(TrLastWord(S)) + ' ', WORDS) > 0);
+end;
+
+// The text of Words[First..Last], the words joined by spaces (none next to
+// a Japanese or Chinese character).
 function JoinWords(const Words : TArray<TTrWord>; First, Last : Integer) : string;
 var i : Integer;
 begin
@@ -1743,12 +2652,14 @@ begin
   for i := First to Last do
     if Result = '' then
       Result := Words[i].Text
+    else if TrIsCJK(Result[Length(Result)]) or TrIsCJK(Words[i].Text[1]) then
+      Result := Result + Words[i].Text
     else
       Result := Result + ' ' + Words[i].Text;
 end;
 
 // Where to cut Words into two subtitles (the second one starts at the index
-// returned, 1..High): after the end of a sentence first, then after , ; :,
+// returned, 1..High): after the end of a sentence first (not Mr. Dr. ...), then after , ; :,
 // then at the longest silence, avoiding a piece of fewer than 12 characters.
 function BestCut(const Words : TArray<TTrWord>) : Integer;
 var i, Score, BestScore : Integer;
@@ -1758,11 +2669,11 @@ begin
   for i := 1 to High(Words) do
   begin
     Score := Words[i].StartMs - Words[i - 1].StopMs;
-    if EndsWithAny(Words[i - 1].Text, '.?!') then
+    if TrSentenceEnd(Words[i - 1].Text) then
       Inc(Score, 3000)
-    else if EndsWithAny(Words[i - 1].Text, ',;:') then
+    else if EndsWithAny(Words[i - 1].Text, TR_COMMA_MARKS) then
       Inc(Score, 1500);
-    if (Length(JoinWords(Words, 0, i - 1)) < 12) or (Length(JoinWords(Words, i, High(Words))) < 12) then
+    if (TrTextLen(JoinWords(Words, 0, i - 1)) < 12) or (TrTextLen(JoinWords(Words, i, High(Words))) < 12) then
       Dec(Score, 800);
     if Score > BestScore then
     begin
@@ -1772,10 +2683,6 @@ begin
   end;
 end;
 
-// 0.9.6: measured on a 45-minute episode against its official VO (825
-// subtitles): 76 % of its starts found within 0.3 s (66 % when a too long
-// subtitle was cut right before the word that did not fit, and a sentence
-// ended a subtitle only past 1 s), no two sentences in one subtitle (113).
 procedure TrFixLongWords(var Words : TArray<TTrWord>);
 const
   LONG_MS = 1500;
@@ -1789,24 +2696,31 @@ end;
 function TrMakeCues(const Words : TArray<TTrWord>) : TArray<TTrCue>;
 const
   GAP_MS = 450;
+  // 1.0.0: after the, to, and, Mr.... a pause up to 1 s does not cut
+  HOLD_MS = 1000;
   MAX_MS = 5500;
   MAX_CHARS = 84;
   COMMA_CHARS = 55;
 var Cur, Both : TArray<TTrWord>;
-    i, Cut : Integer;
+    i, Cut, CurFirst : Integer;
     Last, W : TTrWord;
     Cues : TArray<TTrCue>;
+    GapCut : Boolean;
 
-  procedure Add(const Part : TArray<TTrWord>);
+  // Part: words First.. of Words
+  procedure Add(const Part : TArray<TTrWord>; First : Integer);
   var C : TTrCue;
   begin
     if Length(Part) = 0 then
       Exit;
+    C := Default(TTrCue);
     C.StartMs := Part[0].StartMs;
     C.StopMs := Part[High(Part)].StopMs;
     if C.StopMs <= C.StartMs then
       C.StopMs := C.StartMs + 1;
     C.Text := JoinWords(Part, 0, High(Part));
+    C.FirstWord := First;
+    C.LastWord := First + High(Part);
     Cues := Cues + [C];
   end;
 
@@ -1814,86 +2728,1020 @@ var Cur, Both : TArray<TTrWord>;
   function TooLong(const Part : TArray<TTrWord>) : Boolean;
   begin
     Result := (Length(Part) > 0) and ((W.StopMs - Part[0].StartMs > MAX_MS) or
-      (Length(JoinWords(Part, 0, High(Part))) + 1 + Length(W.Text) > MAX_CHARS));
+      (TrTextLen(JoinWords(Part, 0, High(Part))) + 1 + TrTextLen(W.Text) > MAX_CHARS));
   end;
 
 begin
   Cues := nil;
   Cur := nil;
+  CurFirst := 0;
   for i := 0 to High(Words) do
   begin
     W := Words[i];
     if Length(Cur) > 0 then
     begin
       Last := Cur[High(Cur)];
-      if (W.StartMs - Last.StopMs > GAP_MS) or EndsWithAny(Last.Text, '.?!') or
-         (EndsWithAny(Last.Text, ',;:') and (Length(JoinWords(Cur, 0, High(Cur))) > COMMA_CHARS)) then
+      GapCut := W.StartMs - Last.StopMs > GAP_MS;
+      if GapCut and (TrEndsWithFunctionWord(Last.Text) or TrEndsWithTitle(Last.Text)) and
+         (W.StartMs - Last.StopMs <= HOLD_MS) and not TooLong(Cur) then
+        GapCut := False;
+      if GapCut or TrSentenceEnd(Last.Text) or
+         (EndsWithAny(Last.Text, TR_COMMA_MARKS) and (TrTextLen(JoinWords(Cur, 0, High(Cur))) > COMMA_CHARS)) then
       begin
-        Add(Cur);
+        Add(Cur, CurFirst);
         Cur := nil;
       end
       else if TooLong(Cur) then
       begin
         if Length(Cur) = 1 then
         begin
-          Add(Cur);
+          Add(Cur, CurFirst);
           Cur := nil;
         end
         else
         begin
           Both := Cur + [W];
           Cut := BestCut(Both);
-          Add(Copy(Cur, 0, Cut));
+          Add(Copy(Cur, 0, Cut), CurFirst);
           Cur := Copy(Cur, Cut, MaxInt);
+          Inc(CurFirst, Cut);
           // what is left may still be too long with W
           if TooLong(Cur) then
           begin
-            Add(Cur);
+            Add(Cur, CurFirst);
             Cur := nil;
           end;
         end;
       end;
     end;
+    if Length(Cur) = 0 then
+      CurFirst := i;
     Cur := Cur + [W];
   end;
-  Add(Cur);
+  Add(Cur, CurFirst);
   Result := Cues;
+end;
+
+//------------------------------------------------------------------------------
+// 1.0.0: "Find who speaks"
+
+function TrPhrases(const Words : TArray<TTrWord>) : TArray<TTrPhrase>;
+const
+  PAUSE_MS = 400;
+var i, n : Integer;
+begin
+  Result := nil;
+  n := 0;
+  for i := 0 to High(Words) do
+  begin
+    if (i = 0) or (Words[i].StartMs - Words[i - 1].StopMs >= PAUSE_MS) or
+       TrSentenceEnd(Words[i - 1].Text) then
+    begin
+      SetLength(Result, n + 1);
+      Result[n].FirstWord := i;
+      Result[n].StartMs := Words[i].StartMs;
+      Inc(n);
+    end;
+    Result[n - 1].LastWord := i;
+    Result[n - 1].StopMs := Words[i].StopMs;
+  end;
+end;
+
+function TrReadPrints(const FileName : string; Count : Integer; out Prints : TTrPrints;
+  out ErrorText : string) : Boolean;
+var SL : TStringList;
+    Parts : TArray<string>;
+    FS : TFormatSettings;
+    i, k, Dim : Integer;
+begin
+  Result := False;
+  Prints := nil;
+  ErrorText := '';
+  if not FileExists(FileName) then
+  begin
+    ErrorText := 'vss_voices wrote no result.';
+    Exit;
+  end;
+  FS := TFormatSettings.Invariant;
+  SL := TStringList.Create;
+  try
+    try
+      SL.LoadFromFile(FileName, TEncoding.ASCII);
+      // "device cpu dim 256", then one line per phrase
+      Parts := SL[0].Split([' ']);
+      Dim := 0;
+      if (Length(Parts) = 4) and (Parts[2] = 'dim') then
+        Dim := StrToIntDef(Parts[3], 0);
+      if (Dim <= 0) or (SL.Count - 1 < Count) then
+      begin
+        ErrorText := 'The result of vss_voices is not what VSS expects.';
+        Exit;
+      end;
+      SetLength(Prints, Count);
+      for i := 0 to Count - 1 do
+      begin
+        Parts := SL[i + 1].Split([' ']);
+        if Length(Parts) <> Dim then
+        begin
+          ErrorText := 'The result of vss_voices is not what VSS expects.';
+          Exit;
+        end;
+        SetLength(Prints[i], Dim);
+        for k := 0 to Dim - 1 do
+          Prints[i][k] := StrToFloat(Parts[k], FS);
+      end;
+      Result := True;
+    except
+      on E : Exception do
+        ErrorText := 'Could not read the result of vss_voices: ' + E.Message;
+    end;
+  finally
+    SL.Free;
+  end;
+end;
+
+function Dot(const A, B : TArray<Single>) : Double;
+var k : Integer;
+begin
+  Result := 0;
+  for k := 0 to Min(High(A), High(B)) do
+    Result := Result + A[k] * B[k];
+end;
+
+function HasPrint(const A : TArray<Single>) : Boolean;
+var k : Integer;
+begin
+  for k := 0 to High(A) do
+    if A[k] <> 0 then
+      Exit(True);
+  Result := False;
+end;
+
+// Phrases of 1 s or more are grouped while
+// the two closest groups (average of the cosines) are above JOIN; then every
+// phrase of 200 ms or more goes to the closest group; a phrase that starts
+// less than 1.5 s after the one before and sounds like it (cosine VERIFY or
+// more) keeps its speaker; and the speaker changes only after . ? !
+function TrSpeakers(const Words : TArray<TTrWord>; const Phrases : TArray<TTrPhrase>;
+  const Prints : TTrPrints; out SpeakerCount : Integer) : TArray<Integer>;
+const
+  MIN_MS = 1000;
+  SHORT_MS = 200;
+  JOIN = 0.20;
+  VERIFY = 0.30;
+  VERIFY_GAP_MS = 1500;
+var Idx, Owner : TArray<Integer>;
+    M : TArray<Double>; // n x n
+    Size : TArray<Double>;
+    Alive : TArray<Boolean>;
+    C : TArray<TArray<Double>>;
+    n, i, j, a, b, k, g, Best, Last : Integer;
+    V, BestV, Norm, D : Double;
+    Groups : TArray<Integer>; // the group number of each alive index
+begin
+  SpeakerCount := 0;
+  SetLength(Result, Length(Phrases));
+  for i := 0 to High(Result) do
+    Result[i] := -1;
+  // the phrases that are grouped
+  Idx := nil;
+  for i := 0 to High(Phrases) do
+    if (Phrases[i].StopMs - Phrases[i].StartMs >= MIN_MS) and HasPrint(Prints[i]) then
+      Idx := Idx + [i];
+  n := Length(Idx);
+  if n > 0 then
+  begin
+    SetLength(M, n * n);
+    for a := 0 to n - 1 do
+      for b := 0 to n - 1 do
+        if a = b then
+          M[a * n + b] := -9
+        else
+          M[a * n + b] := Dot(Prints[Idx[a]], Prints[Idx[b]]);
+    SetLength(Size, n);
+    SetLength(Alive, n);
+    SetLength(Owner, n);
+    for a := 0 to n - 1 do
+    begin
+      Size[a] := 1;
+      Alive[a] := True;
+      Owner[a] := a;
+    end;
+    // average linkage: merge the closest two while they are above JOIN
+    while True do
+    begin
+      BestV := -10;
+      Best := -1;
+      for a := 0 to n - 1 do
+        if Alive[a] then
+          for b := a + 1 to n - 1 do
+            if Alive[b] and (M[a * n + b] > BestV) then
+            begin
+              BestV := M[a * n + b];
+              Best := a * n + b;
+            end;
+      if (Best < 0) or (BestV < JOIN) then
+        Break;
+      a := Best div n;
+      b := Best mod n;
+      for k := 0 to n - 1 do
+        M[a * n + k] := (M[a * n + k] * Size[a] + M[b * n + k] * Size[b]) / (Size[a] + Size[b]);
+      for k := 0 to n - 1 do
+        M[k * n + a] := M[a * n + k];
+      M[a * n + a] := -9;
+      Size[a] := Size[a] + Size[b];
+      Alive[b] := False;
+      for k := 0 to n - 1 do
+        if Owner[k] = b then
+          Owner[k] := a;
+    end;
+    // the groups, in the order of their first phrase; their centres
+    SetLength(Groups, n);
+    g := 0;
+    for a := 0 to n - 1 do
+      if Alive[a] then
+      begin
+        Groups[a] := g;
+        Inc(g);
+      end;
+    SpeakerCount := g;
+    SetLength(C, g);
+    for j := 0 to g - 1 do
+      SetLength(C[j], Length(Prints[Idx[0]]));
+    for a := 0 to n - 1 do
+    begin
+      j := Groups[Owner[a]];
+      Result[Idx[a]] := j;
+      for k := 0 to High(C[j]) do
+        C[j][k] := C[j][k] + Prints[Idx[a]][k];
+    end;
+    for j := 0 to g - 1 do
+    begin
+      Norm := 0;
+      for k := 0 to High(C[j]) do
+        Norm := Norm + Sqr(C[j][k]);
+      Norm := Sqrt(Norm);
+      if Norm > 0 then
+        for k := 0 to High(C[j]) do
+          C[j][k] := C[j][k] / Norm;
+    end;
+    // every phrase of SHORT_MS or more: the closest group
+    for i := 0 to High(Phrases) do
+      if (Phrases[i].StopMs - Phrases[i].StartMs >= SHORT_MS) and HasPrint(Prints[i]) then
+      begin
+        Best := 0;
+        BestV := -10;
+        for j := 0 to g - 1 do
+        begin
+          V := 0;
+          for k := 0 to High(C[j]) do
+            V := V + C[j][k] * Prints[i][k];
+          if V > BestV then
+          begin
+            BestV := V;
+            Best := j;
+          end;
+        end;
+        Result[i] := Best;
+      end;
+  end;
+  // the others: the speaker before them (the first one at the start)
+  Last := -1;
+  for i := 0 to High(Result) do
+    if Result[i] < 0 then
+      Result[i] := Last
+    else
+      Last := Result[i];
+  Last := 0;
+  for i := 0 to High(Result) do
+    if Result[i] >= 0 then
+    begin
+      Last := Result[i];
+      Break;
+    end;
+  for i := 0 to High(Result) do
+    if Result[i] < 0 then
+      Result[i] := Last;
+  if SpeakerCount = 0 then
+    SpeakerCount := 1;
+  // a close phrase that sounds like the one before keeps its speaker
+  for i := 1 to High(Phrases) do
+    if (Result[i] <> Result[i - 1]) and
+       (Phrases[i].StartMs - Phrases[i - 1].StopMs < VERIFY_GAP_MS) and
+       HasPrint(Prints[i]) and HasPrint(Prints[i - 1]) then
+    begin
+      D := Dot(Prints[i], Prints[i - 1]);
+      if D >= VERIFY then
+        Result[i] := Result[i - 1];
+    end;
+  // a new speaker only after the end of a sentence
+  for i := 1 to High(Phrases) do
+    if (Result[i] <> Result[i - 1]) and
+       not TrSentenceEnd(Words[Phrases[i - 1].LastWord].Text) then
+      Result[i] := Result[i - 1];
+end;
+
+function TrStandsAlone(const Cues : TArray<TTrCue>; Index : Integer; const Rules : TTrFitRules) : Boolean;
+var C : TTrCue;
+    Limit, Stop, Dur, Len, k : Integer;
+begin
+  Result := True;
+  if not Rules.Active then
+    Exit;
+  C := Cues[Index];
+  Limit := C.StartMs + Rules.MaxDurationMs;
+  if Index < High(Cues) then
+    Limit := Min(Limit, Cues[Index + 1].StartMs - Rules.BlankMs);
+  // a scene change: the reply cannot go past its safety zone, even with
+  // free time after it
+  for k := 0 to High(Rules.SceneChanges) do
+    if Rules.SceneChanges[k] > C.StopMs then
+    begin
+      Limit := Min(Limit, Rules.SceneChanges[k] - Rules.SceneStartOffsetMs);
+      Break;
+    end;
+  Stop := Max(C.StopMs, Limit);
+  Dur := Stop - C.StartMs;
+  Len := TrTextLen(C.Text); // one line: a reply of a dialogue has 40 characters at most
+  Result := Dur >= Rules.MinDurationMs;
+  if Result and (Rules.SpeedMode <> 2) then
+    Result := (Dur > 500) and (Len * 1000 / (Dur - 500) <= Rules.MaxRs);
+  if Result and (Rules.SpeedMode <> 1) then
+    Result := Len * 1000 / Dur <= Rules.MaxCps;
+end;
+
+function TrMakeDialogues(const Cues : TArray<TTrCue>; const WordPhrase, PhraseSpeaker : TArray<Integer>;
+  const Prints : TTrPrints; const Rules : TTrFitRules; out Dialogues, BothFit : Integer) : TArray<TTrCue>;
+const
+  GAP_MS = 1000;     // between the two replies
+  SHORT_CHARS = 20;  // one of the two replies at most
+  FAR = 0.20;        // the two voices: a cosine below this
+  MAX_MS = 5500;
+  MAX_LINE = 40;     // each reply, "- " not counted
+var i, Sa, Sb, Pa, Pb : Integer;
+    A, B, D : TTrCue;
+
+  // the speaker of the cue, -1 if it has two
+  function OneSpeaker(const Cue : TTrCue) : Integer;
+  var w : Integer;
+  begin
+    Result := PhraseSpeaker[WordPhrase[Cue.FirstWord]];
+    for w := Cue.FirstWord + 1 to Cue.LastWord do
+      if PhraseSpeaker[WordPhrase[w]] <> Result then
+        Exit(-1);
+  end;
+
+begin
+  Result := nil;
+  Dialogues := 0;
+  BothFit := 0;
+  i := 0;
+  while i <= High(Cues) do
+  begin
+    A := Cues[i];
+    if i < High(Cues) then
+    begin
+      B := Cues[i + 1];
+      Sa := OneSpeaker(A);
+      Sb := OneSpeaker(B);
+      Pa := WordPhrase[A.LastWord];
+      Pb := WordPhrase[B.FirstWord];
+      if (Sa >= 0) and (Sb >= 0) and (Sa <> Sb) and
+         // two whole sentences
+         ((i = 0) or TrSentenceEnd(Cues[i - 1].Text)) and
+         TrSentenceEnd(A.Text) and TrSentenceEnd(B.Text) and
+         // two clearly different voices
+         HasPrint(Prints[Pa]) and HasPrint(Prints[Pb]) and (Dot(Prints[Pa], Prints[Pb]) < FAR) and
+         // short and close
+         (Min(TrTextLen(A.Text), TrTextLen(B.Text)) <= SHORT_CHARS) and
+         (B.StartMs - A.StopMs <= GAP_MS) and (B.StopMs - A.StartMs <= MAX_MS) and
+         (TrTextLen(A.Text) <= MAX_LINE) and (TrTextLen(B.Text) <= MAX_LINE) then
+      begin
+        // both replies stand alone: two subtitles stay closer to who speaks
+        if Rules.Active and TrStandsAlone(Cues, i, Rules) and TrStandsAlone(Cues, i + 1, Rules) then
+        begin
+          Inc(BothFit);
+          Result := Result + [A];
+          Inc(i);
+          Continue;
+        end;
+        D := A;
+        D.StopMs := B.StopMs;
+        D.AStopMs := A.StopMs;
+        D.BStartMs := B.StartMs;
+        D.LastWord := B.LastWord;
+        D.Text := '- ' + A.Text + #13#10 + '- ' + B.Text;
+        D.Dialogue := True;
+        Result := Result + [D];
+        Inc(Dialogues);
+        Inc(i, 2);
+        Continue;
+      end;
+    end;
+    Result := Result + [A];
+    Inc(i);
+  end;
+end;
+
+function TrFindWhoSpeaks(const Folder, Pcm, TmpDir : string; const RawWords : TArray<TTrWord>;
+  const Rules : TTrFitRules; var Cues : TArray<TTrCue>; CancelEvent : THandle;
+  out SpeakerCount, DialogueCount, BothFitCount : Integer;
+  out Cancelled : Boolean; out ErrorText : string) : Boolean;
+var Phrases : TArray<TTrPhrase>;
+    Prints : TTrPrints;
+    Speakers, WordPhrase : TArray<Integer>;
+    SL : TStringList;
+    PhFile, PrFile, Out, Err : string;
+    i, w, ExitCode : Integer;
+    R : TTrRunResult;
+    PcmStream : TFileStream;
+    Fa, Fb : Double;
+begin
+  Result := False;
+  Cancelled := False;
+  ErrorText := '';
+  SpeakerCount := 0;
+  DialogueCount := 0;
+  BothFitCount := 0;
+  if not TrVoicesInstalled(Folder) then
+  begin
+    ErrorText := 'The voice pack is not installed (Engine and model...).';
+    Exit;
+  end;
+  Phrases := TrPhrases(RawWords);
+  if Length(Phrases) = 0 then
+  begin
+    ErrorText := 'No phrase to measure.';
+    Exit;
+  end;
+  // the phrases of 200 ms or more, 50 ms of margin on each side (samples at
+  // 16 kHz); "0 0": too short, no print
+  PhFile := IncludeTrailingPathDelimiter(TmpDir) + 'phrases.txt';
+  PrFile := IncludeTrailingPathDelimiter(TmpDir) + 'prints.txt';
+  SL := TStringList.Create;
+  try
+    for i := 0 to High(Phrases) do
+      if Phrases[i].StopMs - Phrases[i].StartMs >= 200 then
+        SL.Add(Format('%d %d', [Int64(Max(0, Phrases[i].StartMs - 50)) * 16,
+          Int64(Phrases[i].StopMs + 50) * 16]))
+      else
+        SL.Add('0 0');
+    try
+      SL.SaveToFile(PhFile, TEncoding.ASCII);
+    except
+      on E : Exception do
+      begin
+        ErrorText := 'Could not write ' + PhFile + ': ' + E.Message;
+        Exit;
+      end;
+    end;
+  finally
+    SL.Free;
+  end;
+  R := TrRun(TrVoicesExe(Folder), [TrVoicesModel(Folder), Pcm, PhFile, PrFile, 'cpu'], 0,
+    CancelEvent, ExitCode, Out, Err);
+  if R = trrCancelled then
+  begin
+    Cancelled := True;
+    Exit;
+  end;
+  if R <> trrOK then
+  begin
+    SL := TStringList.Create;
+    try
+      SL.Text := Trim(Err);
+      while SL.Count > 4 do
+        SL.Delete(0);
+      ErrorText := Trim(Format('vss_voices stopped with an error (code %d).', [ExitCode]) +
+        sLineBreak + Trim(SL.Text));
+    finally
+      SL.Free;
+    end;
+    Exit;
+  end;
+  if not TrReadPrints(PrFile, Length(Phrases), Prints, ErrorText) then
+    Exit;
+  Speakers := TrSpeakers(RawWords, Phrases, Prints, SpeakerCount);
+  SetLength(WordPhrase, Length(RawWords));
+  for i := 0 to High(Phrases) do
+    for w := Phrases[i].FirstWord to Phrases[i].LastWord do
+      WordPhrase[w] := i;
+  Cues := TrMakeDialogues(Cues, WordPhrase, Speakers, Prints, Rules, DialogueCount, BothFitCount);
+  // a dialogue is sure when its two voices are 7 semitones apart or more
+  try
+    PcmStream := TFileStream.Create(Pcm, fmOpenRead or fmShareDenyWrite);
+    try
+      for i := 0 to High(Cues) do
+        if Cues[i].Dialogue then
+        begin
+          Fa := TrPitchHz(PcmStream, Cues[i].StartMs, Cues[i].AStopMs);
+          Fb := TrPitchHz(PcmStream, Cues[i].BStartMs, Cues[i].StopMs);
+          Cues[i].Sure := (Fa > 0) and (Fb > 0) and (12 * Abs(Log2(Fa / Fb)) >= 7);
+        end;
+    finally
+      PcmStream.Free;
+    end;
+  except
+    // the audio could not be read: every dialogue stays to check
+  end;
+  Result := True;
+end;
+
+// The median pitch of the 10 ms frames (40 ms long) loud enough (10 % of the
+// loudest one, not silence) and clearly voiced (normalized autocorrelation
+// 0.80 or more between 60 and 400 Hz; the first peak at 90 % of the best one,
+// so that an octave too low is not taken). The sums are of whole numbers,
+// exact in Double: the same as numpy in the study.
+function TrPitchHz(Stream : TStream; StartMs, StopMs : Integer) : Double;
+const
+  N = 640;
+  HOP = 160;
+  LMIN = 40;
+  LMAX = 266;
+  CLARITY = 0.80;
+  ENERGY = 0.10;
+  MIN_FRAMES = 5;
+var Raw : TArray<SmallInt>;
+    X, Rms, F0 : TArray<Double>;
+    V : array[LMIN..LMAX] of Double;
+    P, Count : Int64;
+    Got, s, f, L, k, j, t, Frames : Integer;
+    A2, BB, Num, MaxRms : Double;
+begin
+  Result := 0;
+  if StopMs <= StartMs then
+    Exit;
+  P := Int64(StartMs) * 32;
+  if P >= Stream.Size then
+    Exit;
+  Count := Min(Int64(StopMs - StartMs) * 16 + N + LMAX, (Stream.Size - P) div 2);
+  SetLength(Raw, Count);
+  Stream.Position := P;
+  Got := Stream.Read(Raw[0], Count * 2) div 2;
+  SetLength(X, Got);
+  for t := 0 to Got - 1 do
+    X[t] := Raw[t];
+  // frames at 0, HOP, ... below Got - N - LMAX
+  Frames := 0;
+  if Got - N - LMAX > 0 then
+    Frames := (Got - N - LMAX + HOP - 1) div HOP;
+  if Frames = 0 then
+    Exit;
+  SetLength(Rms, Frames);
+  MaxRms := 0;
+  for f := 0 to Frames - 1 do
+  begin
+    s := f * HOP;
+    A2 := 0;
+    for t := 0 to N - 1 do
+      A2 := A2 + X[s + t] * X[s + t];
+    Rms[f] := Sqrt(A2 / N);
+    if Rms[f] > MaxRms then
+      MaxRms := Rms[f];
+  end;
+  F0 := nil;
+  for f := 0 to Frames - 1 do
+  begin
+    if (Rms[f] < 50) or (Rms[f] < ENERGY * MaxRms) then
+      Continue;
+    s := f * HOP;
+    A2 := 0;
+    for t := 0 to N - 1 do
+      A2 := A2 + X[s + t] * X[s + t];
+    BB := 0;
+    for t := 0 to N - 1 do
+      BB := BB + X[s + LMIN + t] * X[s + LMIN + t];
+    for L := LMIN to LMAX do
+    begin
+      if L > LMIN then
+        BB := BB - X[s + L - 1] * X[s + L - 1] + X[s + L - 1 + N] * X[s + L - 1 + N];
+      Num := 0;
+      for t := 0 to N - 1 do
+        Num := Num + X[s + t] * X[s + L + t];
+      V[L] := Num / (Sqrt(A2 * BB) + 1e-9);
+    end;
+    k := LMIN;
+    for L := LMIN + 1 to LMAX do
+      if V[L] > V[k] then
+        k := L;
+    if V[k] < CLARITY then
+      Continue;
+    j := k;
+    for L := LMIN + 1 to LMAX - 1 do
+      if (V[L] >= 0.9 * V[k]) and (V[L] >= V[L - 1]) and (V[L] >= V[L + 1]) then
+      begin
+        j := L;
+        Break;
+      end;
+    F0 := F0 + [16000 / j];
+  end;
+  if Length(F0) < MIN_FRAMES then
+    Exit;
+  TArray.Sort<Double>(F0);
+  if Odd(Length(F0)) then
+    Result := F0[Length(F0) div 2]
+  else
+    Result := (F0[Length(F0) div 2 - 1] + F0[Length(F0) div 2]) / 2;
+end;
+
+function TrSureCount(const Cues : TArray<TTrCue>) : Integer;
+var i : Integer;
+begin
+  Result := 0;
+  for i := 0 to High(Cues) do
+    if Cues[i].Dialogue and Cues[i].Sure then
+      Inc(Result);
+end;
+
+//------------------------------------------------------------------------------
+// 1.0.0: the dialogues to check
+
+const
+  DIALOGS_HEADER = 'VSS dialogues 1';
+
+function TrDialogsFile(const VOFile : string) : string;
+begin
+  Result := ChangeFileExt(VOFile, '.dialogues');
+end;
+
+function TrDialogItems(const Cues : TArray<TTrCue>) : TArray<TTrDialogItem>;
+var i, p : Integer;
+    It : TTrDialogItem;
+begin
+  Result := nil;
+  for i := 0 to High(Cues) do
+    if Cues[i].Dialogue then
+    begin
+      It := Default(TTrDialogItem);
+      It.AStartMs := Cues[i].StartMs;
+      It.AStopMs := Cues[i].AStopMs;
+      It.BStartMs := Cues[i].BStartMs;
+      It.BStopMs := Cues[i].StopMs;
+      It.Sure := Cues[i].Sure;
+      It.State := tdsToCheck;
+      // "- A"#13#10"- B"
+      p := Pos(#13#10, Cues[i].Text);
+      It.AText := Copy(Cues[i].Text, 3, p - 3);
+      It.BText := Copy(Cues[i].Text, p + 4, MaxInt);
+      Result := Result + [It];
+    end;
+end;
+
+function TrWriteDialogs(const FileName : string; const Items : TArray<TTrDialogItem>;
+  out ErrorText : string) : Boolean;
+var SL : TStringList;
+    i : Integer;
+begin
+  Result := False;
+  ErrorText := '';
+  SL := TStringList.Create;
+  try
+    SL.Add(DIALOGS_HEADER);
+    for i := 0 to High(Items) do
+      SL.Add(Format('%d'#9'%d'#9'%d'#9'%d'#9'%d'#9'%d'#9'%s'#9'%s', [Items[i].AStartMs, Items[i].AStopMs,
+        Items[i].BStartMs, Items[i].BStopMs, Ord(Items[i].Sure), Ord(Items[i].State),
+        StringReplace(Items[i].AText, #9, ' ', [rfReplaceAll]),
+        StringReplace(Items[i].BText, #9, ' ', [rfReplaceAll])]));
+    try
+      SaveLinesToFile(SL, FileName, TEncoding.UTF8);
+      Result := True;
+    except
+      on E : Exception do
+        ErrorText := 'Could not write ' + FileName + ': ' + E.Message;
+    end;
+  finally
+    SL.Free;
+  end;
+end;
+
+function TrReadDialogs(const FileName : string; out Items : TArray<TTrDialogItem>) : Boolean;
+var SL : TStringList;
+    i : Integer;
+    F : TArray<string>;
+    It : TTrDialogItem;
+begin
+  Result := False;
+  Items := nil;
+  if not FileExists(FileName) then
+    Exit;
+  SL := TStringList.Create;
+  try
+    try
+      SL.LoadFromFile(FileName, TEncoding.UTF8);
+    except
+      Exit;
+    end;
+    if (SL.Count = 0) or (Trim(SL[0]) <> DIALOGS_HEADER) then
+      Exit;
+    for i := 1 to SL.Count - 1 do
+    begin
+      F := SL[i].Split([#9]);
+      if Length(F) < 8 then
+        Continue;
+      It := Default(TTrDialogItem);
+      It.AStartMs := StrToIntDef(F[0], -1);
+      It.AStopMs := StrToIntDef(F[1], -1);
+      It.BStartMs := StrToIntDef(F[2], -1);
+      It.BStopMs := StrToIntDef(F[3], -1);
+      It.Sure := F[4] = '1';
+      It.State := TTrDialogState(EnsureRange(StrToIntDef(F[5], 0), 0, 2));
+      It.AText := F[6];
+      It.BText := F[7];
+      if (It.AStartMs < 0) or (It.AStopMs < 0) or (It.BStartMs < 0) or (It.BStopMs < 0) then
+        Continue;
+      Items := Items + [It];
+    end;
+    Result := True;
+  finally
+    SL.Free;
+  end;
+end;
+
+function TrDialogsToCheck(const Items : TArray<TTrDialogItem>) : Integer;
+var i : Integer;
+begin
+  Result := 0;
+  for i := 0 to High(Items) do
+    if not Items[i].Sure and (Items[i].State = tdsToCheck) then
+      Inc(Result);
+end;
+
+type
+  TTrSrtBlock = record
+    StartMs, StopMs : Integer;
+    Lines : TArray<string>;
+  end;
+
+// The subtitles of an SRT file as VSS writes them (number, times, text).
+function TrReadSrtBlocks(const FileName : string; out Blocks : TArray<TTrSrtBlock>;
+  out ErrorText : string) : Boolean;
+var SL : TStringList;
+    i, p : Integer;
+    B : TTrSrtBlock;
+    T : string;
+begin
+  Result := False;
+  Blocks := nil;
+  ErrorText := '';
+  SL := TStringList.Create;
+  try
+    try
+      SL.LoadFromFile(FileName, TEncoding.UTF8);
+    except
+      on E : Exception do
+      begin
+        ErrorText := 'Could not read ' + FileName + ': ' + E.Message;
+        Exit;
+      end;
+    end;
+    i := 0;
+    while i < SL.Count do
+    begin
+      if Trim(SL[i]) = '' then
+      begin
+        Inc(i);
+        Continue;
+      end;
+      // the number, then the times
+      if i + 1 >= SL.Count then
+        Break;
+      T := SL[i + 1];
+      p := Pos(' --> ', T);
+      if p = 0 then
+      begin
+        ErrorText := 'The VO file is not an SRT file as VSS writes it (line ' + IntToStr(i + 2) + ').';
+        Exit;
+      end;
+      B := Default(TTrSrtBlock);
+      B.StartMs := TimeStringToMs(Trim(Copy(T, 1, p - 1)));
+      B.StopMs := TimeStringToMs(Trim(Copy(T, p + 5, MaxInt)));
+      Inc(i, 2);
+      while (i < SL.Count) and (Trim(SL[i]) <> '') do
+      begin
+        B.Lines := B.Lines + [SL[i]];
+        Inc(i);
+      end;
+      Blocks := Blocks + [B];
+    end;
+    Result := True;
+  finally
+    SL.Free;
+  end;
+end;
+
+function TrWriteSrtBlocks(const FileName : string; const Blocks : TArray<TTrSrtBlock>;
+  out ErrorText : string) : Boolean;
+var SL : TStringList;
+    i, j : Integer;
+begin
+  Result := False;
+  ErrorText := '';
+  SL := TStringList.Create;
+  try
+    for i := 0 to High(Blocks) do
+    begin
+      SL.Add(IntToStr(i + 1));
+      SL.Add(TimeMsToString(Blocks[i].StartMs, ',') + ' --> ' + TimeMsToString(Blocks[i].StopMs, ','));
+      for j := 0 to High(Blocks[i].Lines) do
+        SL.Add(Blocks[i].Lines[j]);
+      SL.Add('');
+    end;
+    try
+      SaveLinesToFile(SL, FileName, TEncoding.UTF8);
+      Result := True;
+    except
+      on E : Exception do
+        ErrorText := 'Could not write ' + FileName + ': ' + E.Message;
+    end;
+  finally
+    SL.Free;
+  end;
+end;
+
+function TrApplyDialog(const VOFile : string; const Item : TTrDialogItem; OnePerson : Boolean;
+  out ErrorText : string) : Boolean;
+var Blocks, NewBlocks : TArray<TTrSrtBlock>;
+    A, B, D : TTrSrtBlock;
+    i, iDlg, iTwo : Integer;
+
+  // The reply on one line: as VSS wrote it, or its lines now put together.
+  function OneLine(const Lines : TArray<string>; const Written : string) : string;
+  var k : Integer;
+  begin
+    if string.Join(#13#10, Lines) = TrBreakLine(Written) then
+      Exit(Written);
+    Result := '';
+    for k := 0 to High(Lines) do
+      if (Result <> '') and (Lines[k] <> '') and
+         not (TrIsCJK(Result[Length(Result)]) and TrIsCJK(Lines[k][1])) then
+        Result := Result + ' ' + Lines[k]
+      else
+        Result := Result + Lines[k];
+  end;
+
+begin
+  Result := False;
+  if not TrReadSrtBlocks(VOFile, Blocks, ErrorText) then
+    Exit;
+  // already as wanted (the VO was written, not the list of the dialogues)
+  iDlg := -1;
+  iTwo := -1;
+  for i := 0 to High(Blocks) do
+    if (Blocks[i].StartMs = Item.AStartMs) and (Blocks[i].StopMs = Item.BStopMs) then
+      iDlg := i
+    else if (i < High(Blocks)) and (Blocks[i].StartMs = Item.AStartMs) and
+       (Blocks[i].StopMs = Item.AStopMs) and (Blocks[i + 1].StartMs = Item.BStartMs) and
+       (Blocks[i + 1].StopMs = Item.BStopMs) then
+      iTwo := i;
+  if (OnePerson and (iDlg < 0) and (iTwo >= 0)) or
+     (not OnePerson and (iTwo < 0) and (iDlg >= 0)) then
+    Exit(True);
+  if OnePerson then
+  begin
+    // the dialogue -> its two subtitles
+    for i := 0 to High(Blocks) do
+      if (Blocks[i].StartMs = Item.AStartMs) and (Blocks[i].StopMs = Item.BStopMs) and
+         (Length(Blocks[i].Lines) = 2) and (Copy(Blocks[i].Lines[0], 1, 2) = '- ') and
+         (Copy(Blocks[i].Lines[1], 1, 2) = '- ') then
+      begin
+        A := Default(TTrSrtBlock);
+        A.StartMs := Item.AStartMs;
+        A.StopMs := Item.AStopMs;
+        A.Lines := TrBreakLine(Copy(Blocks[i].Lines[0], 3, MaxInt)).Split([#13#10]);
+        B := Default(TTrSrtBlock);
+        B.StartMs := Item.BStartMs;
+        B.StopMs := Item.BStopMs;
+        B.Lines := TrBreakLine(Copy(Blocks[i].Lines[1], 3, MaxInt)).Split([#13#10]);
+        NewBlocks := Copy(Blocks, 0, i) + [A, B] + Copy(Blocks, i + 1, MaxInt);
+        Result := TrWriteSrtBlocks(VOFile, NewBlocks, ErrorText);
+        Exit;
+      end;
+  end
+  else
+  begin
+    // the two subtitles -> the dialogue
+    for i := 0 to High(Blocks) - 1 do
+      if (Blocks[i].StartMs = Item.AStartMs) and (Blocks[i].StopMs = Item.AStopMs) and
+         (Blocks[i + 1].StartMs = Item.BStartMs) and (Blocks[i + 1].StopMs = Item.BStopMs) then
+      begin
+        D := Default(TTrSrtBlock);
+        D.StartMs := Item.AStartMs;
+        D.StopMs := Item.BStopMs;
+        D.Lines := ['- ' + OneLine(Blocks[i].Lines, Item.AText), '- ' + OneLine(Blocks[i + 1].Lines, Item.BText)];
+        NewBlocks := Copy(Blocks, 0, i) + [D] + Copy(Blocks, i + 2, MaxInt);
+        Result := TrWriteSrtBlocks(VOFile, NewBlocks, ErrorText);
+        Exit;
+      end;
+  end;
+  ErrorText := Format('The VO file no longer has this dialogue as VSS wrote it (at %s): its times or ' +
+    'its dashes were changed since. Nothing was changed.', [TimeMsToString(Item.AStartMs, ',')]);
 end;
 
 // Two lines past 42 characters, cut at a space near the middle: one where
 // both lines have 42 characters or fewer, after . ? ! or , ; : if there is
-// one close enough.
+// one close enough, not after the, to, and, my... or Mr. Dr. ... if there is
+// another one close enough (1.0.0).
+// 1.0.0: in Japanese or Chinese, a line can also be cut between two
+// characters (At: the first one of the second line): after a comma, a full stop, ? or !, before
+// an opening bracket, or between a kana and a kanji or katakana (where a
+// word starts, most of the time). In Chinese (no kana in the line), between
+// any two characters. In Japanese, between two other characters if there is
+// no better place (Weak). Never before a mark, a small kana or the long vowel
+// mark.
+function TrCJKBreak(const S : string; At : Integer; out Weak : Boolean) : Boolean;
+var A, B : Char;
+
+  function IsHiragana(C : Char) : Boolean;
+  begin
+    Result := (Ord(C) >= $3041) and (Ord(C) <= $309F);
+  end;
+
+  function IsKanjiOrKatakana(C : Char) : Boolean;
+  begin
+    Result := ((Ord(C) >= $4E00) and (Ord(C) <= $9FFF)) or ((Ord(C) >= $3400) and (Ord(C) <= $4DBF)) or
+      ((Ord(C) >= $30A1) and (Ord(C) <= $30FA));
+  end;
+
+  function HasKana : Boolean;
+  var C : Char;
+  begin
+    Result := False;
+    for C in S do
+      if (Ord(C) >= $3041) and (Ord(C) <= $30FA) and (C <> #$30FB) then
+        Exit(True);
+  end;
+
+begin
+  Result := False;
+  Weak := False;
+  if (At < 2) or (At > Length(S)) then
+    Exit;
+  A := S[At - 1];
+  B := S[At];
+  if not (TrIsCJK(A) or TrIsCJK(B)) or (A = ' ') or (B = ' ') then
+    Exit;
+  if TrIsClosingMark(B) or (B = #$30FC) or
+     (Pos(B, #$3041#$3043#$3045#$3047#$3049#$3063#$3083#$3085#$3087#$308E +
+       #$30A1#$30A3#$30A5#$30A7#$30A9#$30C3#$30E3#$30E5#$30E7#$30EE) > 0) then
+    Exit;
+  // Chinese (no kana in the line): between any two characters
+  Result := TrIsClosingMark(A) or (B = #$300C) or (B = #$300E) or (B = #$FF08) or
+    (IsHiragana(A) and IsKanjiOrKatakana(B)) or
+    (TrIsCJK(A) and TrIsCJK(B) and (A <> #$300C) and (A <> #$300E) and (A <> #$FF08) and not HasKana);
+  // Japanese: between two other characters if there is no better place
+  if not Result and TrIsCJK(A) and TrIsCJK(B) and (A <> #$300C) and (A <> #$300E) and (A <> #$FF08) and
+     (Pos(A, #$3063#$30C3) = 0) then // not after a small tsu (in the middle of a word)
+  begin
+    Result := True;
+    Weak := True;
+  end;
+end;
+
 function TrBreakLine(const S : string) : string;
-var i, Best, Mid, Score, BestScore, LA, LB : Integer;
+var i, Best, BestSkip, Mid, Score, BestScore, LA, LB, Skip : Integer;
     A : string;
+    Weak : Boolean;
 begin
   Result := S;
-  if Length(S) <= 42 then
+  if TrTextLen(S) <= 42 then
     Exit;
-  Mid := Length(S) div 2;
+  Mid := TrTextLen(S) div 2;
   Best := 0;
+  BestSkip := 0;
   BestScore := MaxInt;
   for i := 2 to Length(S) - 1 do
-    if S[i] = ' ' then
+  begin
+    if (S[i] = ' ') and (Pos(S[i + 1], TR_SPACED_MARKS) > 0) then
+      Continue // not before ? ! : ; % (French)
+    else if S[i] = ' ' then
+      Skip := 1 // the space goes
+    else if TrCJKBreak(S, i, Weak) then
+      Skip := 0
+    else
+      Continue;
+    A := TrimRight(Copy(S, 1, i - 1));
+    LA := TrTextLen(A);
+    LB := TrTextLen(TrimLeft(Copy(S, i + Skip, MaxInt)));
+    Score := Abs(TrTextLen(Copy(S, 1, i - 1)) - Mid); // the space counted from 0
+    if (LA > 42) or (LB > 42) then
+      Inc(Score, 100);
+    if TrSentenceEnd(A) then
+      Dec(Score, 12)
+    else if EndsWithAny(A, TR_COMMA_MARKS) then
+      Dec(Score, 6);
+    if TrEndsWithFunctionWord(A) or TrEndsWithTitle(A) then
+      Inc(Score, 10);
+    if (Skip = 0) and Weak then
+      Inc(Score, 50); // only when no other place gives two lines short enough
+    if Score < BestScore then
     begin
-      A := TrimRight(Copy(S, 1, i - 1));
-      LA := Length(A);
-      LB := Length(TrimLeft(Copy(S, i + 1, MaxInt)));
-      Score := Abs(i - 1 - Mid); // i - 1: the space counted from 0
-      if (LA > 42) or (LB > 42) then
-        Inc(Score, 100);
-      if EndsWithAny(A, '.?!') then
-        Dec(Score, 12)
-      else if EndsWithAny(A, ',;:') then
-        Dec(Score, 6);
-      if Score < BestScore then
-      begin
-        BestScore := Score;
-        Best := i;
-      end;
+      BestScore := Score;
+      Best := i;
+      BestSkip := Skip;
     end;
+  end;
   if Best > 0 then
-    Result := TrimRight(Copy(S, 1, Best - 1)) + #13#10 + TrimLeft(Copy(S, Best + 1, MaxInt));
+    Result := TrimRight(Copy(S, 1, Best - 1)) + #13#10 + TrimLeft(Copy(S, Best + BestSkip, MaxInt));
 end;
 
 function TrWriteSrt(const FileName : string; const Cues : TArray<TTrCue>;
@@ -1909,11 +3757,14 @@ begin
     begin
       SL.Add(IntToStr(i + 1));
       SL.Add(TimeMsToString(Cues[i].StartMs, ',') + ' --> ' + TimeMsToString(Cues[i].StopMs, ','));
-      SL.Add(TrBreakLine(Cues[i].Text));
+      if Cues[i].Dialogue then
+        SL.Add(Cues[i].Text) // two lines with dashes already
+      else
+        SL.Add(TrBreakLine(Cues[i].Text));
       SL.Add('');
     end;
     try
-      SL.SaveToFile(FileName, TEncoding.UTF8);
+      SaveLinesToFile(SL, FileName, TEncoding.UTF8);
       Result := True;
     except
       on E : Exception do
@@ -1928,8 +3779,9 @@ end;
 // The thread
 
 constructor TTranscribeThread.Create(const AVideo, AFolder, ALang, AOutFile : string;
-  ATrack : Integer);
+  ATrack : Integer; AVoices : Boolean);
 begin
+  FVoices := AVoices;
   inherited Create(True);
   FreeOnTerminate := False;
   FLock := TCriticalSection.Create;
@@ -1955,6 +3807,29 @@ begin
   FLock.Enter;
   try
     FStep := S;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TTranscribeThread.SetFeed(F : TNetVideoFeed);
+begin
+  FLock.Enter;
+  try
+    FFeed := F;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TTranscribeThread.ReadPercent : Integer;
+begin
+  FLock.Enter;
+  try
+    if Assigned(FFeed) then
+      Result := FFeed.Percent
+    else
+      Result := -1;
   finally
     FLock.Leave;
   end;
@@ -2000,15 +3875,21 @@ procedure TTranscribeThread.Execute;
 const
   PIECE_SEC = 120; // 60 s lost a whole sentence at a cut; 120 s did not
 var Tmp, Pcm, Out, Err : string;
-    ExitCode, k, j : Integer;
+    ExitCode, k : Integer;
     R : TTrRunResult;
-    Words, PieceWords : TArray<TTrWord>;
+    Feed : TNetVideoFeed;
+    Direct : Boolean;
+    Words, PieceWords, RawWords : TArray<TTrWord>;
     Cues : TArray<TTrCue>;
     Files : TArray<string>;
     Starts : TArray<Int64>;
+    Loops, PieceLoops : TArray<TTrLoop>;
     TotalMs : Int64;
+    StartTick : UInt64;
+    DialogItems : TArray<TTrDialogItem>;
+    DlgError : string;
 
-  function RunEngine(NoGpu : Boolean) : TTrRunResult;
+  function RunEngine(const Wavs : TArray<string>; NoGpu : Boolean) : TTrRunResult;
   var Args : TArray<string>;
       i : Integer;
   begin
@@ -2021,10 +3902,10 @@ var Tmp, Pcm, Out, Err : string;
     Args := Args + ['-t', IntToStr(Max(1, Min(MAX_CPU_THREADS, CPUCount)))];
     if NoGpu then
       Args := Args + ['--no-gpu'];
-    for i := 0 to High(Files) do
-      if FileExists(FPieceJson[i]) then
-        DeleteFile(FPieceJson[i]);
-    Args := Args + Files;
+    for i := 0 to High(Wavs) do
+      if FileExists(ChangeFileExt(Wavs[i], '.json')) then
+        DeleteFile(ChangeFileExt(Wavs[i], '.json'));
+    Args := Args + Wavs;
     Result := TrRun(TrEngineExe(FFolder), Args, 0, FCancelEvent, ExitCode, Out, Err);
   end;
 
@@ -2044,10 +3925,179 @@ var Tmp, Pcm, Out, Err : string;
     Result := Trim(Result);
   end;
 
+  function ShortCues(const C : TArray<TTrCue>) : Integer;
+  var i : Integer;
+  begin
+    Result := 0;
+    for i := 0 to High(C) do
+      if C[i].StopMs - C[i].StartMs < 1000 then
+        Inc(Result);
+  end;
+
+  // The times of the words and loops of a piece, from the start of the video.
+  procedure MoveTimes(var Ws : TArray<TTrWord>; var Ls : TArray<TTrLoop>; FromMs, EndMs : Int64);
+
+    procedure MoveWords(var W : TArray<TTrWord>; Ms : Integer);
+    var m : Integer;
+    begin
+      for m := 0 to High(W) do
+      begin
+        Inc(W[m].StartMs, Ms);
+        Inc(W[m].StopMs, Ms);
+      end;
+    end;
+
+  var i : Integer;
+  begin
+    MoveWords(Ws, Integer(FromMs));
+    for i := 0 to High(Ls) do
+    begin
+      Inc(Ls[i].StartMs, FromMs);
+      if Ls[i].StopMs < 0 then
+        Ls[i].StopMs := EndMs
+      else
+        Inc(Ls[i].StopMs, FromMs);
+      MoveWords(Ls[i].Old, Integer(FromMs));
+      MoveWords(Ls[i].Before, Integer(FromMs));
+      MoveWords(Ls[i].After, Integer(FromMs));
+    end;
+  end;
+
+  // The audio from StartMs to StopMs, in a file of its own.
+  function TakeAudio(StartMs, StopMs : Int64; const FileName : string) : Boolean;
+  const
+    BYTES_PER_MS = 32;
+  var Src, Dst : TFileStream;
+      First, Count : Int64;
+  begin
+    Src := TFileStream.Create(Pcm, fmOpenRead or fmShareDenyWrite);
+    try
+      First := Min(StartMs * BYTES_PER_MS, Src.Size);
+      Count := Min(StopMs * BYTES_PER_MS, Src.Size) - First;
+      Result := Count >= 500 * BYTES_PER_MS;
+      if not Result then
+        Exit;
+      Dst := TFileStream.Create(FileName, fmCreate);
+      try
+        Src.Position := First;
+        Dst.CopyFrom(Src, Count);
+      finally
+        Dst.Free;
+      end;
+    finally
+      Src.Free;
+    end;
+  end;
+
+  // 1.0.0: gives the passages of Ls to the engine again, in short pieces (a
+  // loop stays in its piece, and most do not come back); what still loops, once
+  // more in shorter ones. What cannot be read again, or still loops then,
+  // keeps its old words, the repetition written once. One run of the engine
+  // each time, for all the passages. False: cancelled.
+  function ReadAgain(var Ls : TArray<TTrLoop>; Pass : Integer) : Boolean;
+  const
+    PASSES = 2;
+    TARGET_SEC : array[1..PASSES] of Integer = (22, 10);
+    SEARCH_SEC : array[1..PASSES] of Integer = (6, 3);
+  var Wavs, LoopWavs : TArray<string>;
+      WavStart, WavStop, LoopStarts : TArray<Int64>;
+      WavLoop, SubLoop : TArray<Integer>;
+      Subs, WavLoops : TArray<TTrLoop>;
+      Ws : TArray<TTrWord>;
+      Ran : TTrRunResult;
+      i, k, m : Integer;
+      Ms : Int64;
+      Part, Ignored : string;
+      Bad : TArray<Boolean>;
+  begin
+    Result := True;
+    Wavs := nil;
+    WavStart := nil;
+    WavStop := nil;
+    WavLoop := nil;
+    Subs := nil;
+    SubLoop := nil;
+    SetLength(Bad, Length(Ls));
+    for i := 0 to High(Ls) do
+    begin
+      Ls[i].Words := nil;
+      Part := IncludeTrailingPathDelimiter(Tmp) + Format('again%d_%d', [Pass, i]);
+      Bad[i] := not TakeAudio(Ls[i].StartMs, Ls[i].StopMs, Part + '.pcm') or
+        not TrSplitAudio(Part + '.pcm', Tmp, TARGET_SEC[Pass], LoopWavs, LoopStarts, Ms, Ignored,
+          SEARCH_SEC[Pass], ExtractFileName(Part) + '_');
+      if Bad[i] then
+        Continue;
+      for m := 0 to High(LoopWavs) do
+      begin
+        Wavs := Wavs + [LoopWavs[m]];
+        WavLoop := WavLoop + [i];
+        WavStart := WavStart + [Ls[i].StartMs + LoopStarts[m]];
+        if m < High(LoopWavs) then
+          WavStop := WavStop + [Ls[i].StartMs + LoopStarts[m + 1]]
+        else
+          WavStop := WavStop + [Ls[i].StopMs];
+      end;
+    end;
+    if Length(Wavs) > 0 then
+    begin
+      Ran := RunEngine(Wavs, FellBackToCpu);
+      if Ran = trrCancelled then
+        Exit(False);
+      for i := 0 to High(Wavs) do
+      begin
+        m := WavLoop[i];
+        if (Ran <> trrOK) or
+          not TrParseJson(ChangeFileExt(Wavs[i], '.json'), Ws, WavLoops, Ignored) then
+        begin
+          Bad[m] := True;
+          Continue;
+        end;
+        MoveTimes(Ws, WavLoops, WavStart[i], WavStop[i]);
+        Ls[m].Words := Ls[m].Words + Ws;
+        for k := 0 to High(WavLoops) do
+        begin
+          Subs := Subs + [WavLoops[k]];
+          SubLoop := SubLoop + [m];
+        end;
+      end;
+    end;
+    if Length(Subs) > 0 then
+    begin
+      if Pass < PASSES then
+      begin
+        if not ReadAgain(Subs, Pass + 1) then
+          Exit(False);
+      end
+      else
+        for i := 0 to High(Subs) do
+          Subs[i].Words := Subs[i].Old;
+      for i := 0 to High(Subs) do
+        TrPutBack(Ls[SubLoop[i]].Words, Subs[i].Words, Subs[i].StartMs);
+    end;
+    for i := 0 to High(Ls) do
+      if Bad[i] then
+        Ls[i].Words := Ls[i].Old
+      else
+        TrKeepGoodWords(Ls[i]);
+  end;
+
+  // "Find who speaks": False with VoicesError set (the VO is then written
+  // without dialogues), or Cancelled.
+  function FindWhoSpeaks : Boolean;
+  var T0 : UInt64;
+  begin
+    SetStep(tsVoices);
+    T0 := GetTickCount64;
+    Result := TrFindWhoSpeaks(FFolder, Pcm, Tmp, RawWords, Fit, Cues, FCancelEvent, SpeakerCount,
+      DialogueCount, BothFitCount, Cancelled, VoicesError);
+    VoicesMs := Int64(GetTickCount64 - T0);
+  end;
+
 begin
   Succeeded := False;
   Cancelled := False;
   ErrorText := '';
+  StartTick := GetTickCount64;
   EngineVariant := TrInstalledVariant(FFolder);
   Tmp := IncludeTrailingPathDelimiter(TPath.GetTempPath) +
     Format('vss_transcribe_%d_%d', [GetCurrentProcessId, GetTickCount]);
@@ -2079,9 +4129,32 @@ begin
 
       // 1. The audio, 16 kHz mono 16-bit, cut into pieces
       SetStep(tsAudio);
-      R := TrRun(TrFFmpegExe, ['-v', 'error', '-y', '-i', FVideo, '-map',
-        Format('0:a:%d', [FTrack]), '-ac', '1', '-ar', '16000', '-f', 's16le', '-acodec',
-        'pcm_s16le', Pcm], 0, FCancelEvent, ExitCode, Out, Err);
+      // 1.0.0: from a network share, VSS reads the video for ffmpeg (faster,
+      // see NetVideoUnit); when it fails, ffmpeg reads it itself as before.
+      Direct := not NetVideoWanted(FVideo);
+      if not Direct then
+      begin
+        Feed := nil;
+        try
+          try
+            Feed := TNetVideoFeed.Create(FVideo, FTrack);
+            SetFeed(Feed);
+            R := TrRun(TrFFmpegExe, ['-v', 'error', '-y', '-i', 'pipe:0', '-map',
+              Format('0:a:%d', [FTrack]), '-ac', '1', '-ar', '16000', '-f', 's16le', '-acodec',
+              'pcm_s16le', Pcm], 0, FCancelEvent, ExitCode, Out, Err, Feed);
+            Direct := (R <> trrCancelled) and ((R <> trrOK) or Feed.Failed);
+          except
+            Direct := True;
+          end;
+        finally
+          SetFeed(nil);
+          Feed.Free;
+        end;
+      end;
+      if Direct then
+        R := TrRun(TrFFmpegExe, ['-v', 'error', '-y', '-i', FVideo, '-map',
+          Format('0:a:%d', [FTrack]), '-ac', '1', '-ar', '16000', '-f', 's16le', '-acodec',
+          'pcm_s16le', Pcm], 0, FCancelEvent, ExitCode, Out, Err);
       if R = trrCancelled then
       begin
         Cancelled := True;
@@ -2098,7 +4171,6 @@ begin
         k := PIECE_SEC;
       if not TrSplitAudio(Pcm, Tmp, k, Files, Starts, TotalMs, ErrorText) then
         Exit;
-      DeleteFile(Pcm);
       FLock.Enter;
       try
         SetLength(FPieceJson, Length(Files));
@@ -2112,7 +4184,7 @@ begin
 
       // 2. The transcription; a failed GPU run is run again on the CPU
       SetStep(tsTranscribe);
-      R := RunEngine(False);
+      R := RunEngine(Files, False);
       if R = trrCancelled then
       begin
         Cancelled := True;
@@ -2123,7 +4195,7 @@ begin
       if (R <> trrOK) and TrVariantIsGpu(EngineVariant) then
       begin
         SetStep(tsTranscribeCpu);
-        R := RunEngine(True);
+        R := RunEngine(Files, True);
         if R = trrCancelled then
         begin
           Cancelled := True;
@@ -2142,17 +4214,33 @@ begin
       // 3. The subtitles
       SetStep(tsSubtitles);
       Words := nil;
+      Loops := nil;
       for k := 0 to High(Files) do
       begin
-        if not TrParseJson(FPieceJson[k], PieceWords, ErrorText) then
+        if not TrParseJson(FPieceJson[k], PieceWords, PieceLoops, ErrorText) then
           Exit;
-        for j := 0 to High(PieceWords) do
-        begin
-          Inc(PieceWords[j].StartMs, Integer(Starts[k]));
-          Inc(PieceWords[j].StopMs, Integer(Starts[k]));
-        end;
+        if k < High(Files) then
+          MoveTimes(PieceWords, PieceLoops, Starts[k], Starts[k + 1])
+        else
+          MoveTimes(PieceWords, PieceLoops, Starts[k], TotalMs);
         Words := Words + PieceWords;
+        Loops := Loops + PieceLoops;
       end;
+      // 1.0.0: what the engine repeated again and again is read again
+      LoopCount := Length(Loops);
+      if LoopCount > 0 then
+      begin
+        SetStep(tsAgain);
+        if not ReadAgain(Loops, 1) then
+        begin
+          Cancelled := True;
+          Exit;
+        end;
+        for k := 0 to High(Loops) do
+          TrPutBack(Words, Loops[k].Words, Loops[k].StartMs);
+        SetStep(tsSubtitles);
+      end;
+      RawWords := Copy(Words); // the phrases: the times as CrispASR gives them
       TrFixLongWords(Words);
       WordCount := Length(Words);
       if WordCount = 0 then
@@ -2161,9 +4249,27 @@ begin
         Exit;
       end;
       Cues := TrMakeCues(Words);
+      TranscribeMs := Int64(GetTickCount64 - StartTick);
+      CueCountBefore := Length(Cues);
+      ShortBefore := ShortCues(Cues);
+      if FVoices then
+      begin
+        VoicesDone := FindWhoSpeaks;
+        if Cancelled then
+          Exit;
+      end;
+      ShortAfter := ShortCues(Cues);
       CueCount := Length(Cues);
+      SureCount := TrSureCount(Cues);
       if not TrWriteSrt(FOutFile, Cues, ErrorText) then
         Exit;
+      // 1.0.0: the dialogues, to check them later (an older file of the same
+      // VO is replaced, or deleted when there is no dialogue now)
+      DialogItems := TrDialogItems(Cues);
+      if Length(DialogItems) > 0 then
+        TrWriteDialogs(TrDialogsFile(FOutFile), DialogItems, DlgError)
+      else if FileExists(TrDialogsFile(FOutFile)) then
+        System.SysUtils.DeleteFile(TrDialogsFile(FOutFile));
       Succeeded := True;
     except
       on E : Exception do

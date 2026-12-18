@@ -25,7 +25,7 @@ unit MiscToolsUnit;
 
 interface
 
-uses Classes, SysUtils, Graphics, Types, Richedit, TntCompatUnit, StdCtrls;
+uses Classes, SysUtils, Graphics, Types, Richedit, TntCompatUnit, StdCtrls, IniFiles;
 
 type
   TFileVersion = class
@@ -177,7 +177,25 @@ const
   // writes to it - see the implementation for details.
   procedure EnsureUnicodeIniFile(const Filename : WideString);
 
+  // FIX (1.0.0): writes a file also when another program, or the device that
+  // shares the folder (a NAS, a media player), keeps it open - see the
+  // implementation. Raises EFCreateError when it cannot be written.
+  procedure SaveStreamToFile(Src : TCustomMemoryStream; const Filename : string);
+  procedure SaveAndFreeStream(Src : TCustomMemoryStream; const Filename : string);
+  procedure SaveLinesToFile(Lines : TStrings; const Filename : string; Encoding : TEncoding);
+
 type
+  // FIX (1.0.0): the project file (.vssprj), read in one go and written in one
+  // go by Save - see the implementation. Not saved without Save.
+  TProjectIni = class(TMemIniFile)
+  private
+    FPath : string;
+    FLoaded : TBytes;
+  public
+    constructor CreateFor(const AFilename : string);
+    procedure Save;
+  end;
+
   MyTTntStringList = class(TTntStringList)
   public
     LastFileCharSet: TTntStreamCharSet;
@@ -2181,6 +2199,164 @@ begin
     then Result := StrPas(LangName);
   end;
   Result := AnsiUpperCase(Copy(Result, 1, 2));
+end;
+
+// -----------------------------------------------------------------------------
+
+// FIX (1.0.0): TFileStream.Create(fmCreate) wants the file for itself: it
+// failed ("being used by another process") as soon as anything had the file
+// open, even only to read it. Some devices that share a folder keep the files
+// open long after they were written: a file VSS had made there could not be
+// saved again. Now:
+//  1. as before, the file for VSS alone;
+//  2. if others only read it, written in place. Never when another program
+//     has it open to write in it: one would undo what the other wrote;
+//  3. tried again for 2 seconds (a program that has it only for a moment).
+// The text is made in memory first: the file is only touched to write it.
+procedure SaveStreamToFile(Src : TCustomMemoryStream; const Filename : string);
+const
+  TRY_MS = 2000;
+
+  // 0, or the error of Windows
+  function WriteTo(const AName : string; Share, Disposition : DWORD) : DWORD;
+  var hFile : THandle;
+      P : PByte;
+      Left : Int64;
+      Done : DWORD;
+  begin
+    Result := 0;
+    hFile := CreateFileW(PWideChar(WideString(AName)), GENERIC_WRITE, Share, nil, Disposition,
+      FILE_ATTRIBUTE_NORMAL, 0);
+    if hFile = INVALID_HANDLE_VALUE then
+      Exit(GetLastError);
+    try
+      // emptied first: refused here, the file is still whole
+      if not SetEndOfFile(hFile) then
+        Exit(GetLastError);
+      P := Src.Memory;
+      Left := Src.Size;
+      while Left > 0 do
+      begin
+        if not WriteFile(hFile, P^, DWORD(Left), Done, nil) then
+          Exit(GetLastError);
+        if Done = 0 then
+          Exit(ERROR_WRITE_FAULT);
+        Inc(P, Done);
+        Dec(Left, Done);
+      end;
+    finally
+      CloseHandle(hFile);
+    end;
+  end;
+
+  function IsHeld(Err : DWORD) : Boolean;
+  begin
+    Result := (Err = ERROR_SHARING_VIOLATION) or (Err = ERROR_LOCK_VIOLATION) or
+      (Err = ERROR_USER_MAPPED_FILE);
+  end;
+
+var Err : DWORD;
+    StartTick : UInt64;
+begin
+  StartTick := GetTickCount64;
+  repeat
+    Err := WriteTo(Filename, 0, CREATE_ALWAYS);
+    if IsHeld(Err) then
+      Err := WriteTo(Filename, FILE_SHARE_READ or FILE_SHARE_DELETE, OPEN_EXISTING);
+    if Err = 0 then
+      Exit;
+    if not IsHeld(Err) then
+      Break;
+    Sleep(100);
+  until GetTickCount64 - StartTick >= TRY_MS;
+  if IsHeld(Err) then
+    raise EFCreateError.CreateFmt('Cannot write the file "%s": another program, or the device that ' +
+      'shares the folder, keeps it open.', [Filename])
+  else
+    raise EFCreateError.CreateFmt('Cannot create file "%s". %s', [Filename, SysErrorMessage(Err)]);
+end;
+
+procedure SaveAndFreeStream(Src : TCustomMemoryStream; const Filename : string);
+begin
+  try
+    SaveStreamToFile(Src, Filename);
+  finally
+    Src.Free;
+  end;
+end;
+
+procedure SaveLinesToFile(Lines : TStrings; const Filename : string; Encoding : TEncoding);
+var MS : TMemoryStream;
+begin
+  MS := TMemoryStream.Create;
+  try
+    Lines.SaveToStream(MS, Encoding);
+    SaveStreamToFile(MS, Filename);
+  finally
+    MS.Free;
+  end;
+end;
+
+// -----------------------------------------------------------------------------
+
+// FIX (1.0.0): TIniFile writes through Windows (WritePrivateProfileString),
+// which reads the whole file and writes it again for each key: about 25 times
+// for one save of the project. On a folder shared by some devices, the file
+// could be gone for one of these times: Windows made a new one, with only the
+// last keys (no video, no subtitles: "Can't open WAV file"). Here: read once,
+// changed in memory, written once, with the keys VSS does not know kept.
+constructor TProjectIni.CreateFor(const AFilename : string);
+var Stream : TFileStream;
+    Encoding : TEncoding;
+    Lines : TStringList;
+    Skip : Integer;
+begin
+  inherited Create('');
+  // full path with "\": "C:/folder/x.vssprj" works too
+  FPath := ExpandFileName(StringReplace(AFilename, '/', '\', [rfReplaceAll]));
+  if not FileExists(FPath) then
+    Exit;
+  // Cannot be read: the exception goes up, so that Save never replaces a
+  // project that could not be read
+  Stream := TFileStream.Create(FPath, fmOpenRead or fmShareDenyNone);
+  try
+    SetLength(FLoaded, Stream.Size);
+    if Length(FLoaded) > 0 then
+      Stream.ReadBuffer(FLoaded[0], Length(FLoaded));
+  finally
+    Stream.Free;
+  end;
+  Encoding := nil;
+  Skip := TEncoding.GetBufferEncoding(FLoaded, Encoding, TEncoding.ANSI);
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Encoding.GetString(FLoaded, Skip, Length(FLoaded) - Skip);
+    SetStrings(Lines);
+  finally
+    Lines.Free;
+  end;
+end;
+
+// UTF-16 with its BOM, as EnsureUnicodeIniFile: the older versions read it.
+procedure TProjectIni.Save;
+var Lines : TStringList;
+    MS : TMemoryStream;
+begin
+  Lines := TStringList.Create;
+  MS := TMemoryStream.Create;
+  try
+    GetStrings(Lines);
+    Lines.SaveToStream(MS, TEncoding.Unicode);
+    if FileExists(FPath) and (MS.Size = Length(FLoaded)) and
+      CompareMem(MS.Memory, Pointer(FLoaded), MS.Size) then
+      Exit; // nothing changed
+    SaveStreamToFile(MS, FPath);
+    SetLength(FLoaded, MS.Size);
+    Move(MS.Memory^, FLoaded[0], MS.Size);
+  finally
+    MS.Free;
+    Lines.Free;
+  end;
 end;
 
 // -----------------------------------------------------------------------------
