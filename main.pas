@@ -1537,6 +1537,9 @@ type
     procedure LoadSettings;
     procedure ShowPreferences(TabSheet : TTntTabSheet);
     procedure LoadVideoSceneChange;
+    function LoadSceneChangeFile(const FileName : WideString; var SCArray : TIntegerDynArray;
+      AlwaysWarn : Boolean) : Boolean;
+    procedure SaveSceneChangeFile(const FileName : WideString; var SCArray : TIntegerDynArray);
     // FEATURE: precise scene change extraction for an open project, and the
     // fixed-interval keyframe (WEB-DL) check - see their implementation.
     procedure CreateExtractPreciseSCMenuItems;
@@ -6407,6 +6410,70 @@ const
     'ffmpeg: faster, but it also marks some camera moves and flashes. ' +
     'The highlighted button is the method chosen in the Preferences.';
 
+// FIX (1.0.0): the .scenechange of the project that could not be read when it
+// was loaded ('' = none). VSS does not write to it then: it would replace the
+// scene changes of the file with an empty list.
+var
+  g_SceneChangeUnreadable : WideString = '';
+
+// FIX (1.0.0): a .scenechange that exists but cannot be read (for example
+// still held by the device that shares the folder) made an "Application
+// Error" in the middle of the opening of the project, and the rest of the
+// project was not loaded. Now the project opens without scene changes and a
+// message says why (after the loading). AlwaysWarn: False = no second
+// message for the same file.
+function TMainForm.LoadSceneChangeFile(const FileName : WideString; var SCArray : TIntegerDynArray;
+  AlwaysWarn : Boolean) : Boolean;
+var ErrorText, Msg : WideString;
+begin
+  Result := TryLoadSceneChange(FileName, SCArray, ErrorText);
+  if Result then
+  begin
+    if WideSameText(g_SceneChangeUnreadable, FileName) then
+      g_SceneChangeUnreadable := '';
+    Exit;
+  end;
+  if AlwaysWarn or (not WideSameText(g_SceneChangeUnreadable, FileName)) then
+  begin
+    Msg := 'The scene change file could not be read:' + #13#10 + FileName + #13#10#13#10 +
+      ErrorText + #13#10#13#10 +
+      'The project is opened without scene changes, and VSS will not write to this file. ' +
+      'Open the project again once the file can be read (for example when the program or ' +
+      'the device that keeps it open lets it go).';
+    TThread.ForceQueue(nil,
+      procedure
+      begin
+        if not Application.Terminated then
+          MessageBoxW(Handle, PWideChar(Msg), PWideChar(WideString('Scene changes')),
+            MB_OK or MB_ICONWARNING);
+      end);
+  end;
+  g_SceneChangeUnreadable := FileName;
+end;
+
+// FIX (1.0.0): saving the scene changes after a change by hand. Not when the
+// file could not be read (see g_SceneChangeUnreadable), and a message instead
+// of an "Application Error" when it cannot be written.
+procedure TMainForm.SaveSceneChangeFile(const FileName : WideString; var SCArray : TIntegerDynArray);
+begin
+  if not WideFileExists(FileName) then
+    Exit;
+  if WideSameText(g_SceneChangeUnreadable, FileName) then
+  begin
+    ShowStatusBarMessage('Scene changes not saved: their file could not be read when the project was opened.');
+    Exit;
+  end;
+  try
+    SaveSceneChange(FileName, SCArray);
+  except
+    on E : Exception do
+      MessageBoxW(Handle, PWideChar(WideString('The scene change file could not be saved:' + #13#10 +
+        FileName + #13#10#13#10 + E.Message + #13#10#13#10 +
+        'The change is kept in VSS until the project is closed.')),
+        PWideChar(WideString('Scene changes')), MB_OK or MB_ICONWARNING);
+  end;
+end;
+
 procedure TMainForm.LoadVideoSceneChange;
 var SceneChangeFileName : WideString;
     SCArray :TIntegerDynArray;
@@ -6425,7 +6492,7 @@ begin
   
   if WideFileExists(SceneChangeFileName) then
   begin
-    LoadSceneChange(SceneChangeFileName, SCArray);
+    LoadSceneChangeFile(SceneChangeFileName, SCArray, True);
     // FIX: a .scenechange made earlier from the keyframes (by VSS 2,
     // Enhanced, Spirit or an earlier version of this one) was loaded without
     // any check: with WEB-DL keyframes every 2.002 s, all its markers are
@@ -6445,7 +6512,12 @@ begin
     // Extract scene change
     ShowStatusBarMessage('Extracting keyframes...');
     ExtractSceneChange(CurrentProject.VideoSource, SCArray);
-    SaveSceneChange(SceneChangeFileName, SCArray);
+    try
+      SaveSceneChange(SceneChangeFileName, SCArray);
+    except
+      on E : Exception do // FIX (1.0.0): no "Application Error" in the middle of the loading
+        ShowStatusBarMessage('The scene change file could not be saved: ' + E.Message);
+    end;
     // FEATURE: only right after building them from the keyframes (i.e. once
     // per video - from then on the .scenechange file exists).
     Unreliable := AreKeyframesUnreliable(SCArray, UnreliableReason);
@@ -8973,7 +9045,7 @@ begin
       g_GlobalContext.WavAverageBytePerSecond := WAVDisplayer.GetWAVAverageBytePerSecond;
       //update schene-change
       SceneChangeFileName := WideChangeFileExt(CurrentProject.VideoSource, '.scenechange');
-      LoadSceneChange(SceneChangeFileName, SCArray);
+      LoadSceneChangeFile(SceneChangeFileName, SCArray, False);
       WAVDisplayer.SetSceneChangeList(SCArray);
       g_SceneChangeWrapper.SetSceneChangeList(SCArray);
     finally
@@ -18598,10 +18670,7 @@ begin
   WAVDisplayer.UpdateView([uvfRange]);
   SceneChangeFileName := WideChangeFileExt(CurrentProject.VideoSource,
     '.scenechange');
-  if WideFileExists(SceneChangeFileName) then
-  begin
-    SaveSceneChange(SceneChangeFileName, SCArray);
-  end;
+  SaveSceneChangeFile(SceneChangeFileName, SCArray);
 end;
 
 function TMainForm.DeleteSceneChange(StartTimeMs, StopTimeMs : Integer) : TIntegerDynArray;
@@ -18614,10 +18683,7 @@ begin
   WAVDisplayer.UpdateView([uvfRange]);
   SceneChangeFileName := WideChangeFileExt(CurrentProject.VideoSource,
     '.scenechange');
-  if WideFileExists(SceneChangeFileName) then
-  begin
-    SaveSceneChange(SceneChangeFileName, SCArray);
-  end;
+  SaveSceneChangeFile(SceneChangeFileName, SCArray);
 end;
 
 procedure TMainForm.ActionDeleteSceneChangeExecute(Sender: TObject);
@@ -25170,7 +25236,7 @@ function TMainForm.TranscribeFitRules(const Video, PresetName : WideString) : TT
 const
   RS_HIGH : array[0..5] of Double = (1e9, 35, 31, 27, 23, 20.05); // Common.getRsFromHighLevel
 var SCArray : TIntegerDynArray;
-    ScFile, PresetPath : WideString;
+    ScFile, PresetPath, ScError : WideString;
     Level, IntervalMs, i : Integer;
     Ini : TMemIniFile;
 begin
@@ -25214,7 +25280,8 @@ begin
     ScFile := WideChangeFileExt(Video, '.scenechange');
     if WideFileExists(ScFile) then
     begin
-      LoadSceneChange(ScFile, SCArray);
+      if not TryLoadSceneChange(ScFile, SCArray, ScError) then // FIX (1.0.0)
+        SCArray := nil;
       if not HasFixedKeyframeInterval(SCArray, IntervalMs) then
       begin
         SetLength(Result.SceneChanges, Length(SCArray));

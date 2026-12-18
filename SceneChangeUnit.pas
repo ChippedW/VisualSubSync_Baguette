@@ -7,6 +7,8 @@ uses Types;
 procedure ExtractSceneChange(Filename : WideString; var SCArray : TIntegerDynArray);
 procedure SaveSceneChange(Filename : WideString; var SCArray : TIntegerDynArray);
 procedure LoadSceneChange(Filename : WideString; var SCArray : TIntegerDynArray);
+function TryLoadSceneChange(const Filename : WideString; var SCArray : TIntegerDynArray;
+  out ErrorText : WideString) : Boolean;
 
 implementation
 
@@ -20,13 +22,18 @@ var SceneChangeSL : TTntStringList;
     I : Integer;
 begin
   SceneChangeSL := TTntStringList.Create;
-  SceneChangeSL.Add('SceneChangeFormatVersion=1');
-  for I := Low(SCArray) to High(SCArray) do
-  begin
-    SceneChangeSL.Add(TimeMsToString(SCArray[I]));
+  try
+    SceneChangeSL.Add('SceneChangeFormatVersion=1');
+    for I := Low(SCArray) to High(SCArray) do
+    begin
+      SceneChangeSL.Add(TimeMsToString(SCArray[I]));
+    end;
+    // FIX (1.0.0): SaveToFile wanted the file for VSS alone; same writing as
+    // the other files now (see SaveStreamToFile). Same content (ASCII, CRLF).
+    SaveLinesToFile(SceneChangeSL, Filename, TEncoding.ASCII);
+  finally
+    SceneChangeSL.Free;
   end;
-  SceneChangeSL.SaveToFile(Filename);
-  SceneChangeSL.Free;
 end;
 
 // -----------------------------------------------------------------------------
@@ -38,6 +45,7 @@ begin
   if WideFileExists(Filename) then
   begin
     SceneChangeSL := TTntStringList.Create;
+    try
     SceneChangeSL.LoadFromFile(Filename);
     if (SceneChangeSL.Count > 0) and (SceneChangeSL.Names[0] = 'SceneChangeFormatVersion') then
     begin
@@ -54,8 +62,33 @@ begin
         end;
       end;
     end;
-    SceneChangeSL.Free;
+    finally
+      SceneChangeSL.Free;
+    end;
   end
+end;
+
+// FIX (1.0.0): a .scenechange that exists but cannot be read (for example
+// still held by the device that shares the folder) raised an exception in
+// the middle of the opening of the project: "Application Error", and the
+// rest of the project was not loaded. False and the error instead; SCArray
+// is then empty.
+function TryLoadSceneChange(const Filename : WideString; var SCArray : TIntegerDynArray;
+  out ErrorText : WideString) : Boolean;
+begin
+  ErrorText := '';
+  SetLength(SCArray, 0);
+  try
+    LoadSceneChange(Filename, SCArray);
+    Result := True;
+  except
+    on E : Exception do
+    begin
+      SetLength(SCArray, 0);
+      ErrorText := E.Message;
+      Result := False;
+    end;
+  end;
 end;
 
 // -----------------------------------------------------------------------------
