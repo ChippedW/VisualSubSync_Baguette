@@ -8,25 +8,26 @@ Version française : [CHANGELOG_FR.md](CHANGELOG_FR.md).
 
 ### New features
 
-- **Keep only some languages when transcribing**: when a video mixes several languages, *Transcribe the audio into a VO* can now keep only the ones you want. The option is under the small arrow *▸ Keep only some languages (optional)*: tick the languages to keep, and the other languages of the video if you know them. Nothing is lost: the removed lines are saved next to the VO, in a file ending in `.removed.srt`.
-  - The transcription sometimes gets the language wrong right where it changes. Those lines are kept, and you can check them in *Edit → Check the languages of the VO...* with the **Keep** and **Take out** buttons. *Take out* also removes the project's subtitle at that place.
-  - If your subtitles were made from an older VO, VSS offers after the transcription to remove the ones that no longer have any VO under them, and to add empty subtitles for the new lines. *Edit → Undo* cancels this.
-  - VSS finds the language of each line from its words, with fastText LID-176 (65.9 MB, downloaded once from the window). It takes about one extra second for a film.
-  - Results: on 13 videos in two languages (6 h 20), 10 lines out of 2,571 were lost and 179 had to be checked. On 8 videos in three languages (1 h 15), 7 lines out of 1,127 were lost. On a 1 h 50 film in French and Italian, none were lost.
-- **The VO at the top of the video**: with *View → Show the VO on the video (at the top)*, the VO appears at the top of the picture and your subtitles at the bottom, as soon as your subtitles have text. Before that, the VO is shown at the bottom, as before.
+- **Transcribe only some languages**: for a video where several languages are spoken, *Transcribe the audio into a VO* can keep only the languages you want. Open *▸ Keep only some languages (optional)* and tick the languages to keep. Ticking the other languages spoken in the video too gives fewer mistakes. The lines taken out are not deleted: they are saved in a file next to the VO, ending in `.removed.srt`.
+  - Where the video changes language, the transcription can get the language wrong. So VSS keeps the subtitle just before and just after each change, and lists them in *Edit → Check the languages of the VO...*: listen to each one, then click **Keep** to keep it or **Take out** to remove it. *Take out* also removes the project's subtitle at the same place.
+  - You can also choose *2 subtitles on each side*: VSS then keeps 2 subtitles on each side of the change. Fewer lines are taken out by mistake, but there are twice as many to check.
+  - If the project already has subtitles made on an older VO, VSS then offers to delete the ones that fall on a removed line, and to add empty subtitles for the new lines of the VO. *Edit → Undo* cancels this.
+  - To find the language of each line, VSS uses the fastText LID-176 model (65.9 MB), downloaded once from the window. It adds about one second for a film.
+  - In tests, with the other languages of the video ticked: on 13 videos in two languages (6 h 20 in all, 2,571 lines), 10 lines were taken out by mistake and 179 had to be checked with 1 subtitle on each side. With 2, only 3 were taken out by mistake, but 352 had to be checked. On 8 videos in three languages (1 h 15, 1,127 lines): 7 taken out by mistake and 137 to check with 1, 4 and 270 with 2. On a 1 h 50 film in French and Italian, no line was taken out by mistake.
+- **The VO at the top of the video**: a new option, *View → Show the VO on the video (at the top)*. When it is ticked, the VO is shown at the top of the picture and the project's subtitles at the bottom. As long as no subtitle has text, the VO is shown at the bottom, as before, whether the option is ticked or not.
 
 ### Improvements
 
-- **The check windows no longer block VSS**: while checking dialogues or languages, you can still use the waveform and the subtitle list.
-- **Play starts one second before the line** and ends half a second after it, so short words are easier to hear. It also selects the project's subtitle at that place, in the list and on the waveform, without changing the zoom: the waveform just scrolls to it. Clicking a line in the list does the same without playing it.
-- **Shorter and clearer texts** in the transcription window, the check windows and their messages.
+- **The check windows no longer block VSS**: while checking dialogues or languages, you can use the waveform and the subtitle list.
+- **Play starts one second before the line** and stops half a second after it, so short words are easier to hear. It also selects the project's subtitle at that place, in the list and on the waveform, without changing the zoom. Clicking a line in the window does the same without playing it.
+- **Shorter and clearer texts** in the transcription window and the check windows.
 
 ### Bug fixes
 
-- A VO transcribed from *Project Properties* or *New Project* did not offer to check the dialogues and the languages. It now does, after *OK*.
-- The waveform kept showing the old VO after a new transcription or after removing a line, until you zoomed or scrolled.
-- The video did not show added or removed lines until the next Play. It is now updated straight away.
-- In a project with only empty subtitles, the video showed the VO only inside those subtitles. It now shows the whole VO.
+- After a VO transcribed from *Project Properties* or *New Project*, VSS did not offer to check the dialogues and the languages. It now does, after *OK*.
+- After a new transcription or a removed line, the waveform still showed the old VO until the next zoom or scroll.
+- Added or deleted subtitles only showed on the video at the next Play. They now show straight away.
+- In a project with only empty subtitles, the video showed the VO only on those subtitles. It now shows the whole VO.
 
 ## [1.0.1 beta]
 

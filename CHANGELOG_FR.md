@@ -8,25 +8,26 @@ English version: [CHANGELOG.md](CHANGELOG.md).
 
 ### Nouveautés
 
-- **Ne garder que certaines langues à la transcription** : quand une vidéo mélange plusieurs langues, *Transcribe the audio into a VO* peut maintenant ne garder que celles qu'on veut. L'option se trouve sous la petite flèche *▸ Keep only some languages (optional)* : on coche les langues à garder, et les autres langues de la vidéo si on les connaît. Rien n'est perdu : les lignes enlevées sont enregistrées à côté de la VO, dans un fichier qui finit par `.removed.srt`.
-  - La transcription se trompe parfois de langue juste au moment où elle change. Ces lignes sont donc gardées, et on peut les vérifier dans *Edit → Check the languages of the VO...* avec les boutons **Keep** et **Take out**. *Take out* enlève aussi le sous-titre du projet au même endroit.
-  - Si les sous-titres ont été faits à partir d'une ancienne VO, VSS propose après la transcription d'enlever ceux qui n'ont plus de VO en dessous, et d'ajouter des sous-titres vides pour les nouvelles lignes. *Edit → Undo* annule.
-  - VSS reconnaît la langue de chaque ligne d'après ses mots, avec fastText LID-176 (65,9 Mo, téléchargé une seule fois depuis la fenêtre). Cela prend environ une seconde de plus pour un film.
-  - Résultats : sur 13 vidéos en deux langues (6 h 20), 10 lignes sur 2 571 ont été perdues et 179 étaient à vérifier. Sur 8 vidéos en trois langues (1 h 15), 7 lignes sur 1 127 ont été perdues. Sur un film d'1 h 50 en français et en italien, aucune.
-- **La VO en haut de la vidéo** : avec *View → Show the VO on the video (at the top)*, la VO s'affiche en haut de l'image et les sous-titres en bas, dès que les sous-titres ont du texte. Avant cela, la VO s'affiche en bas, comme avant.
+- **Ne transcrire que certaines langues** : pour une vidéo où l'on parle plusieurs langues, *Transcribe the audio into a VO* peut ne garder que les langues voulues. Il suffit d'ouvrir *▸ Keep only some languages (optional)* et de cocher les langues à garder. Cocher aussi les autres langues parlées dans la vidéo donne moins d'erreurs. Les lignes retirées ne sont pas effacées : elles sont enregistrées dans un fichier à côté de la VO, qui finit par `.removed.srt`.
+  - Là où la vidéo change de langue, la transcription peut se tromper de langue. VSS garde donc le sous-titre juste avant et juste après chaque changement, et les liste dans *Edit → Check the languages of the VO...* : on écoute chaque ligne, puis on clique sur **Keep** pour la garder ou sur **Take out** pour la retirer. *Take out* retire aussi le sous-titre du projet au même endroit.
+  - On peut aussi choisir *2 subtitles on each side* : VSS garde alors 2 sous-titres de chaque côté du changement. Moins de lignes sont retirées à tort, mais il y en a deux fois plus à vérifier.
+  - Si le projet a déjà des sous-titres faits sur une ancienne VO, VSS propose ensuite de supprimer ceux qui tombent sur une ligne retirée, et d'ajouter des sous-titres vides pour les nouvelles lignes de la VO. *Edit → Undo* annule.
+  - Pour reconnaître la langue de chaque ligne, VSS utilise le modèle fastText LID-176 (65,9 Mo), téléchargé une seule fois depuis la fenêtre. Cela ajoute environ une seconde pour un film.
+  - En test, avec les autres langues de la vidéo cochées : sur 13 vidéos en deux langues (6 h 20 en tout, 2 571 lignes), 10 lignes ont été retirées à tort et 179 étaient à vérifier avec 1 sous-titre de chaque côté. Avec 2, il n'y en avait plus que 3 retirées à tort, mais 352 à vérifier. Sur 8 vidéos en trois langues (1 h 15, 1 127 lignes) : 7 retirées à tort et 137 à vérifier avec 1, 4 et 270 avec 2. Sur un film d'1 h 50 en français et en italien, aucune ligne n'a été retirée à tort.
+- **La VO en haut de la vidéo** : nouvelle option *View → Show the VO on the video (at the top)*. Quand elle est cochée, la VO s'affiche en haut de l'image et les sous-titres du projet en bas. Tant qu'aucun sous-titre n'a de texte, la VO s'affiche en bas, comme avant, que l'option soit cochée ou non.
 
 ### Améliorations
 
-- **Les fenêtres de vérification ne bloquent plus VSS** : pendant qu'on vérifie les dialogues ou les langues, on peut toujours se servir de la forme d'onde et de la liste des sous-titres.
-- **Play commence une seconde avant la ligne** et s'arrête une demi-seconde après, pour mieux entendre les mots courts. Il sélectionne aussi le sous-titre du projet à cet endroit, dans la liste et sur la forme d'onde, sans changer le zoom : la forme d'onde se déplace simplement jusqu'à lui. Un clic sur une ligne de la liste fait la même chose, sans la jouer.
-- **Des textes plus courts et plus clairs** dans la fenêtre de transcription, les fenêtres de vérification et leurs messages.
+- **Les fenêtres de vérification ne bloquent plus VSS** : pendant qu'on vérifie les dialogues ou les langues, on peut se servir de la forme d'onde et de la liste des sous-titres.
+- **Play part une seconde avant la ligne** et s'arrête une demi-seconde après : les mots courts s'entendent mieux. Il sélectionne aussi le sous-titre du projet à cet endroit, dans la liste et sur la forme d'onde, sans changer le zoom. Un clic sur une ligne de la fenêtre fait la même chose, sans lancer la lecture.
+- **Des textes plus courts et plus clairs** dans la fenêtre de transcription et les fenêtres de vérification.
 
 ### Corrections de bugs
 
-- Une VO transcrite depuis *Project Properties* ou *New Project* ne proposait pas de vérifier les dialogues et les langues. C'est maintenant le cas, après *OK*.
-- La forme d'onde affichait encore l'ancienne VO après une nouvelle transcription ou une ligne enlevée, jusqu'à ce qu'on zoome ou qu'on fasse défiler.
-- La vidéo ne montrait les lignes ajoutées ou enlevées qu'au Play suivant. Elle se met maintenant à jour tout de suite.
-- Dans un projet qui n'a que des sous-titres vides, la vidéo ne montrait la VO que pendant ces sous-titres. Elle montre maintenant toute la VO.
+- Après une VO transcrite depuis *Project Properties* ou *New Project*, VSS ne proposait pas de vérifier les dialogues et les langues. Il le propose maintenant, après *OK*.
+- Après une nouvelle transcription ou une ligne retirée, la forme d'onde montrait encore l'ancienne VO jusqu'au prochain zoom ou défilement.
+- Les sous-titres ajoutés ou supprimés n'apparaissaient sur la vidéo qu'au Play suivant. Ils apparaissent maintenant tout de suite.
+- Dans un projet qui n'a que des sous-titres vides, la vidéo ne montrait la VO que sur ces sous-titres. Elle montre maintenant toute la VO.
 
 ## [1.0.1 bêta]
 
