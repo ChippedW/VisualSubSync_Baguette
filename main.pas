@@ -341,8 +341,10 @@ type
     ActionPaste: TTntAction;
     ActionPasteAtCursor: TTntAction;
     ActionToggleVO: TTntAction;
+    ActionVOAtTop: TTntAction;
     N25: TTntMenuItem;
     MenuItemShowHideReferenceVO: TTntMenuItem;
+    MenuItemVOAtTop: TTntMenuItem;
     ActionShowHideSubs: TTntAction;
     MenuShowHideSubtitles: TTntMenuItem;
     ActionTranslationTemplate: TTntAction;
@@ -805,6 +807,7 @@ type
     procedure ActionPasteUpdate(Sender: TObject);
     procedure ActionPasteAtCursorExecute(Sender: TObject);
     procedure ActionToggleVOExecute(Sender: TObject);
+    procedure ActionVOAtTopExecute(Sender: TObject);
     procedure ActionShowHideSubsExecute(Sender: TObject);
     procedure ActionTranslationTemplateExecute(Sender: TObject);
     //procedure bttFastSmartWavCursorClick(Sender: TObject);
@@ -943,6 +946,7 @@ type
     // FEATURE (0.9.6): Edit > Transcribe the audio into a VO...
     MenuItemTranscribe : TTntMenuItem;
     MenuItemCheckDialogs : TTntMenuItem; // 1.0.0
+    MenuItemCheckLanguages : TTntMenuItem; // 1.0.2
     MenuItemSubsFromVO : TTntMenuItem; // 1.0.1
     // Fork: AI tab additions, created in code (see CreateAIControls).
     ComboBoxAITask : TComboBox;
@@ -992,6 +996,17 @@ type
     ButtonAITranscribe : TTntButton;
     FTranscribing : Boolean;
     FSubsFromVOTimer : TTimer; // see OfferSubsFromVO
+    // 1.0.2: the languages check after a transcription is open: the next
+    // question (the dialogues) comes when it is closed
+    FVOChecksChain : Boolean;
+    FVOAtTop : Boolean;
+    FProjectVOPending : Boolean; // see ActionProjectPropertiesExecute
+    // 1.0.2: the subtitles of the project taken out with a subtitle of the
+    // languages check (Take out), put back by Keep: the times of the VO
+    // subtitle ("start-stop"), then the subtitle
+    FTakenKey : TArray<string>;
+    FTakenStart, FTakenStop : TArray<Integer>;
+    FTakenText : TArray<WideString>;
     FAISdhCheckedFile : WideString;
     // FIX (0.9.4): the subtitle file is Greek ANSI (found from its bytes):
     // saved in Greek (1253) whatever the language of the project
@@ -1676,6 +1691,7 @@ type
     function AITranscribeBlock : WideString;
     procedure ActionTranscribeClick(Sender : TObject);
     procedure ActionCheckDialogsClick(Sender : TObject);
+    procedure ActionCheckLanguagesClick(Sender : TObject);
     procedure MenuItemEditOpen(Sender : TObject);
     function VOHasDialogsToCheck : Boolean;
     // 1.0.0: what a subtitle needs to stand alone for "Find who speaks",
@@ -1722,12 +1738,23 @@ type
       DefBtn : TMsgDlgBtn) : Integer;
     function AddSubsFromVO(Translator : TTranslator) : Integer;
     procedure OfferSubsFromVO;
+    function AskVOChecks(const OutFile, Head : string) : Boolean;
+    procedure AskProjectVOChecks;
+    procedure AskDialogsCheck(const OutFile, Head : string);
+    procedure StartLanguagesCheck(const OnClosed : TProc);
+    procedure PlayCheckedVO(StartMs, StopMs : Integer; DoPlay : Boolean);
+    function SubsOnlyUnder(const Starts, Stops : TArray<Integer>) : TArray<Integer>;
+    procedure DeleteSubsByIndex(const Idx : TArray<Integer>);
+    function AskTakeOutRemovedSubs(const OutFile, Head : string) : Boolean;
+    procedure LangSubChanged(StartMs, StopMs : Integer; const VOText : string; Remove : Boolean);
     procedure SubsFromVOTimer(Sender : TObject);
     function CanMakeSubsFromVO : Boolean;
     procedure AskSubsFromVO;
     procedure ActionSubsFromVOClick(Sender : TObject);
     function PreviewSubtitleFile : WideString;
     function ShowsVOOnEmptyLines : Boolean;
+    function ShowsVOAtTop : Boolean;
+    function ProjectHasNoText : Boolean;
     function WritePreviewSubtitles : WideString;
     procedure GoToSubtitleAt(StartMs, StopMs : Integer);
     // Fork: the same, from the project window (no project open yet, maybe).
@@ -3443,6 +3470,7 @@ end;
 //------------------------------------------------------------------------------
 
 procedure TMainForm.ApplyMiscSettings;
+var IniFile : TIniFile;
 begin
   WAVDisplayer.SceneChangeEnabled := ConfigObject.ShowSceneChange;
   WAVDisplayer.SceneChangeStartOffset := ConfigObject.SceneChangeStartOffset;
@@ -3466,6 +3494,15 @@ begin
   g_VSSCoreWrapper.SetMaximumDuration(ConfigObject.MaximumSubtitleDuration);
 
   MenuItemShowHideSceneChange.Checked := ConfigObject.ShowSceneChange;
+
+  // 1.0.2: View > Show the VO on the video (at the top)
+  IniFile := TIniFile.Create(GetIniFilename);
+  try
+    FVOAtTop := IniFile.ReadBool('Video', 'VOAtTop', False);
+  finally
+    IniFile.Free;
+  end;
+  MenuItemVOAtTop.Checked := FVOAtTop;
 
   // Quick & Smart & Silent Zone Panels
   PageQuickSmartSilentZonePanels.Visible := ConfigObject.QuickSmartSilentZonePanels;
@@ -5327,6 +5364,8 @@ end;
 
 procedure TMainForm.LoadVO(Filename: WideString);
 begin
+  // 1.0.2: a check window of another VO is closed (it is not modal any more)
+  TrCloseVOChecks(Filename);
   g_WebRWSynchro.BeginWrite;
   try
     vtvSubsList.BeginUpdate;
@@ -5338,6 +5377,11 @@ begin
   end;
   FullSortTreeAndSubList;
   vtvSubsList.Repaint;
+  // FIX (1.0.2): the waveform kept showing the VO before until something
+  // else redrew it (seen once the check windows no longer block VSS)
+  WAVDisplayer.UpdateView([uvfRange]);
+  // and the video shows the new VO (1.0.2)
+  UpdateSubtitleForPreview(True);
   if Assigned(vtvSubsList.FocusedNode) then
     UpdateMemoVO(vtvSubsList.GetNodeData(vtvSubsList.FocusedNode));
   // 1.0.0: no subtitle in the project: the video shows the VO (see PreviewSubtitleFile)
@@ -6441,9 +6485,8 @@ begin
   begin
     Msg := 'The scene change file could not be read:' + #13#10 + FileName + #13#10#13#10 +
       ErrorText + #13#10#13#10 +
-      'The project is opened without scene changes, and VSS will not write to this file. ' +
-      'Open the project again once the file can be read (for example when the program or ' +
-      'the device that keeps it open lets it go).';
+      'The project opens without scene changes, and VSS will not write to this file. Open the ' +
+      'project again once the file can be read.';
     TThread.ForceQueue(nil,
       procedure
       begin
@@ -6742,12 +6785,19 @@ begin
   MenuItemEdit.Insert(MenuItemEdit.IndexOf(MenuItemTranscribe) + 1, MenuItemCheckDialogs);
   // only for a VO transcribed with Find who speaks (see MenuItemEditOpen)
   MenuItemCheckDialogs.Visible := False;
+  // FEATURE (1.0.2): the subtitles kept by "Keep only some languages" next to a
+  // change of language, to check (shown the same way)
+  MenuItemCheckLanguages := TTntMenuItem.Create(Self);
+  MenuItemCheckLanguages.Caption := 'Check the languages of the VO...';
+  MenuItemCheckLanguages.OnClick := ActionCheckLanguagesClick;
+  MenuItemEdit.Insert(MenuItemEdit.IndexOf(MenuItemCheckDialogs) + 1, MenuItemCheckLanguages);
+  MenuItemCheckLanguages.Visible := False;
   // FEATURE (1.0.1): under them, the question asked after a transcription
   // (Subtitles from the VO), whenever it is wanted
   MenuItemSubsFromVO := TTntMenuItem.Create(Self);
   MenuItemSubsFromVO.Caption := 'Make the subtitles from the VO...';
   MenuItemSubsFromVO.OnClick := ActionSubsFromVOClick;
-  MenuItemEdit.Insert(MenuItemEdit.IndexOf(MenuItemCheckDialogs) + 1, MenuItemSubsFromVO);
+  MenuItemEdit.Insert(MenuItemEdit.IndexOf(MenuItemCheckLanguages) + 1, MenuItemSubsFromVO);
   MenuItemEdit.OnClick := MenuItemEditOpen;
   // FEATURE: File > Current settings... (see GetCurrentSettings), under the
   // presets.
@@ -8548,6 +8598,7 @@ begin
       SaveSubtitles(CurrentProject.SubtitlesFile, '', CurrentProject.IsUTF8, False, nil, False);
     end;
 
+    AskProjectVOChecks;
     if ProjectForm.chkLaunchTraslateActionOnCreate.checked then
       ActionTranslationTemplateExecute(self)
     else
@@ -8835,6 +8886,10 @@ begin
   ProjectForm.ConfigureInModifyProjectMode(CurrentProject);
   if (ProjectForm.ShowModal = mrOK) then
   begin
+    // 1.0.2: a VO transcribed in this window: "Make the subtitles from the
+    // VO" waits for its checks (AskProjectVOChecks), so that the subtitles
+    // are made from the lines kept only
+    FProjectVOPending := ProjectForm.TranscribedVO <> '';
     g_WebRWSynchro.BeginWrite;
 
     try
@@ -9074,6 +9129,7 @@ begin
     // FEATURE (0.9.4): a VO SDH given and no VO: offers to make the VO
     if SdhHasChanged and (CurrentProject.SubtitlesVOSdh <> '') then
       OfferVOFromSdh;
+    AskProjectVOChecks;
   end;
 end;
 
@@ -10933,6 +10989,14 @@ procedure TMainForm.CloseProject;
 var EmptyArray : TIntegerDynArray;
 begin
   DiagLog('CloseProject');
+  // 1.0.2: the check windows of the VO are not modal any more
+  TrCloseVOChecks('');
+  FVOChecksChain := False;
+  FProjectVOPending := False;
+  FTakenKey := nil;
+  FTakenStart := nil;
+  FTakenStop := nil;
+  FTakenText := nil;
   TimerAutoScrollSub.Enabled := False;
   // FIX: the proposals of the AI checks stayed after the project was closed:
   // another project showed them, on its own subtitles. A run still going on
@@ -16945,10 +17009,50 @@ end;
 function TMainForm.PreviewSubtitleFile : WideString;
 begin
   Result := CurrentProject.SubtitlesFile;
-  if (WAVDisplayer.RangeList.Count = 0) and AIProjectHasVO then
+  if ProjectHasNoText and AIProjectHasVO then
     Result := CurrentProject.SubtitlesVO
-  else if (Trim(CurrentProject.SubtitlesFile) <> '') and ShowsVOOnEmptyLines then
+  else if (Trim(CurrentProject.SubtitlesFile) <> '') and (ShowsVOOnEmptyLines or ShowsVOAtTop) then
     Result := WritePreviewSubtitles;
+end;
+
+// 1.0.2: no subtitle, or only empty ones (made from the VO, not yet
+// translated): the video shows the whole VO, also where the project has no
+// subtitle in front of it (a VO transcribed again after the subtitles were made).
+function TMainForm.ProjectHasNoText : Boolean;
+var i : Integer;
+begin
+  Result := True;
+  for i := 0 to WAVDisplayer.RangeList.Count - 1 do
+    if Trim(TSubtitleRange(WAVDisplayer.RangeList[i]).Text) <> '' then
+      Exit(False);
+end;
+
+// 1.0.2: View > Show the VO on the video (at the top), with subtitles that
+// have text. A project with no text yet shows the VO as before, in the empty
+// subtitles at the bottom.
+function TMainForm.ShowsVOAtTop : Boolean;
+var i : Integer;
+begin
+  Result := False;
+  if not FVOAtTop or (WAVDisplayer.RangeListVO.Count = 0) then
+    Exit;
+  for i := 0 to WAVDisplayer.RangeList.Count - 1 do
+    if Trim(TSubtitleRange(WAVDisplayer.RangeList[i]).Text) <> '' then
+      Exit(True);
+end;
+
+procedure TMainForm.ActionVOAtTopExecute(Sender: TObject);
+var IniFile : TIniFile;
+begin
+  FVOAtTop := not FVOAtTop;
+  MenuItemVOAtTop.Checked := FVOAtTop;
+  IniFile := TIniFile.Create(GetIniFilename);
+  try
+    IniFile.WriteBool('Video', 'VOAtTop', FVOAtTop);
+  finally
+    IniFile.Free;
+  end;
+  UpdateSubtitleForPreview(True);
 end;
 
 // 1.0.0: the project has empty subtitles and a VO that is shown.
@@ -16967,7 +17071,7 @@ end;
 // (temporary folder), and returns its name. An empty subtitle shows what the
 // VO says during its time; the subtitles of the project do not change.
 function TMainForm.WritePreviewSubtitles : WideString;
-var FillVO : Boolean;
+var FillVO, AtTop : Boolean;
     Ext, VOText, S : WideString;
     MS : TMemoryStream;
     Bytes : TBytes;
@@ -16998,7 +17102,8 @@ begin
   end;
 
   Ext := WideLowerCase(WideExtractFileExt(Result));
-  FillVO := ((Ext = '.srt') or (Ext = '.ass') or (Ext = '.ssa')) and ShowsVOOnEmptyLines;
+  AtTop := ((Ext = '.srt') or (Ext = '.ass') or (Ext = '.ssa')) and ShowsVOAtTop;
+  FillVO := ((Ext = '.srt') or (Ext = '.ass') or (Ext = '.ssa')) and (ShowsVOOnEmptyLines or AtTop);
   // with the VO, always in UTF-8: the VO may not fit in the ANSI code page
   SaveSubtitles(Result, '', CurrentProject.IsUTF8 or FillVO, True, nil, False);
   if not FillVO then
@@ -17012,6 +17117,39 @@ begin
     begin
       Add('');
       Add('[Events]');
+    end;
+    if AtTop then
+    begin
+      // every line of the VO, at the top; the empty subtitles stay empty
+      for j := 0 to WAVDisplayer.RangeListVO.Count - 1 do
+      begin
+        VO := WAVDisplayer.RangeListVO[j];
+        VOText := Trim(TSubtitleRange(VO).Text);
+        if VOText = '' then
+          Continue;
+        if (Ext = '.srt') then
+        begin
+          Add('1');
+          Add(TimeMsToString(VO.StartTime, ',') + ' --> ' + TimeMsToString(VO.StopTime, ','));
+          Add('{\an8}' + VOText);
+          Add('');
+        end
+        else
+        begin
+          if (Ext = '.ass') then
+            S := '0,'
+          else
+            S := 'Marked=0,';
+          if (Ext = '.ass') then
+            VOText := '{\an8}' + StringReplace(ConvertSRTToSSA(VOText), #13#10, '\N', [rfReplaceAll])
+          else
+            VOText := '{\a6}' + StringReplace(ConvertSRTToSSA(VOText), #13#10, '\N', [rfReplaceAll]);
+          Add('Dialogue: ' + S + TimeMsToSSAString(VO.StartTime) + ',' + TimeMsToSSAString(VO.StopTime) + ',' +
+            TSubtitleRange(WAVDisplayer.RangeList[0]).Style + ',,0000,0000,0000,,' + VOText);
+        end;
+      end;
+      SaveStreamToFile(MS, Result);
+      Exit;
     end;
     First := 0;
     for i := 0 to WAVDisplayer.RangeList.Count - 1 do
@@ -17072,7 +17210,7 @@ begin
   begin
     if (VideoRenderer.IsPlaying or VideoRenderer.IsPaused or ForceUpdate) then
     begin
-      if (WAVDisplayer.RangeList.Count = 0) and AIProjectHasVO then
+      if ProjectHasNoText and AIProjectHasVO then
         VideoRenderer.SetSubtitleFilename(PreviewSubtitleFile)
       else
         VideoRenderer.SetSubtitleFilename(WritePreviewSubtitles);
@@ -20127,6 +20265,7 @@ begin
   UpdateDurationWithSubOnly;
   WAVDisplayer.UpdateView([uvfRange]);
   vtvSubsList.Repaint;
+  UpdateSubtitleForPreview(True); // 1.0.2: the video shows them at once
 end;
 
 // 1.0.0: a project that just got its VO and has no subtitle: offers to make
@@ -20145,8 +20284,8 @@ end;
 
 procedure TMainForm.SubsFromVOTimer(Sender : TObject);
 begin
-  if not IsWindowEnabled(Handle) then
-    Exit; // a window is open in front: later
+  if not IsWindowEnabled(Handle) or FVOChecksChain or FProjectVOPending or TrVOChecksOpen then
+    Exit; // a window is open in front, or a check of the VO: later
   FSubsFromVOTimer.Enabled := False;
   if CanMakeSubsFromVO then
     AskSubsFromVO;
@@ -20173,20 +20312,18 @@ var Msg : WideString;
     ToCheck : Integer;
     Translator : TTranslator;
 begin
-  Msg := Format('The project has no subtitles yet, and its VO has %d. Make the subtitles from the VO, ' +
-    'one for each, with the same times?' + #13#10#13#10 +
+  Msg := Format('The project has no subtitles yet. Make %d subtitles from the VO, with the same times?' + #13#10#13#10 +
     'Empty lines: to translate, by hand or with the AI.' + #13#10 +
-    'Text of the VO: to write over it, or for subtitles in the language of the VO.' + #13#10#13#10 +
-    'The VO is not changed. Later: Edit > Make the subtitles from the VO..., or File > ' +
-    'Translate..., "Missing only".',
+    'Text of the VO: to correct it, or for subtitles in the same language.' + #13#10#13#10 +
+    'Later: Edit > Make the subtitles from the VO...',
     [WAVDisplayer.RangeListVO.Count]);
   ToCheck := 0;
   if TrReadDialogs(TrDialogsFile(CurrentProject.SubtitlesVO), Items) then
     ToCheck := TrDialogsToCheck(Items);
   if ToCheck > 0 then
-    Msg := Msg + #13#10#13#10 + Format('%d dialogues of the VO are still to check (Edit > Check the ' +
-      'dialogues of the VO...). Check them first, this question comes back then: the subtitles ' +
-      'do not follow the VO afterwards.',
+    Msg := Msg + #13#10#13#10 + Format('%d dialogues of the VO still need checking. Check them first (Edit > Check the dialogues of ' +
+      'the VO...), because the subtitles will not follow later changes to the VO. This question ' +
+      'will come back afterwards.',
       [ToCheck]);
   case AskTwoWays(Msg, 'Subtitles from the VO', 'Empty lines', 'Text of the VO', 'No', mbYes) of
     1: Translator := TTranslatorEmpty.Create;
@@ -25133,8 +25270,6 @@ end;
 procedure TMainForm.ActionTranscribeClick(Sender : TObject);
 var Why : WideString;
     OutFile, Msg : string;
-    Items : TArray<TTrDialogItem>;
-    ToCheck : Integer;
 begin
   Why := AITranscribeBlock;
   if Why <> '' then
@@ -25155,6 +25290,12 @@ begin
   try
     if not TranscribeToVO(CurrentProject.VideoSource, OutFile, Msg) then
       Exit;
+    // 1.0.2: a check window of the VO (not modal) may have the same file
+    TrCloseVOChecks('');
+    FTakenKey := nil;
+    FTakenStart := nil;
+    FTakenStop := nil;
+    FTakenText := nil;
     CurrentProject.SubtitlesVO := OutFile;
     // 1.0.0: a project created without a VO keeps it hidden (ShowVO=0): the
     // column and the box of the VO stayed hidden after the transcription
@@ -25167,19 +25308,344 @@ begin
     FTranscribing := False;
     UpdateAIVOState;
   end;
-  // 1.0.0: the dialogues of Find who speaks to check, now if wanted
+  if not AskVOChecks(OutFile, Msg + #13#10#13#10 + 'It is now the VO of the project.' + #13#10#13#10) then
+    MessageBoxW(Handle, PWideChar(WideString(Msg + #13#10#13#10 + 'It is now the VO of the project.')),
+      PWideChar(WideString('Transcribe the audio')), MB_OK or MB_ICONINFORMATION);
+  OfferSubsFromVO;
+end;
+
+// After a transcription: the subtitles of "Keep only some languages" (1.0.2)
+// and the dialogues of Find who speaks (1.0.0) to check, now if wanted.
+// Head comes before the first question. False: nothing to check, nothing asked.
+// 1.0.2: also after a VO transcribed in Project Properties or New Project.
+function TMainForm.AskVOChecks(const OutFile, Head : string) : Boolean;
+var Items : TArray<TTrDialogItem>;
+    ToCheck, LangToCheck : Integer;
+    H : string;
+begin
+  H := Head;
+  // 1.0.2: the subtitles of the project left with no VO under them
+  Result := AskTakeOutRemovedSubs(OutFile, H);
+  if Result then
+    H := '';
   if not TrReadDialogs(TrDialogsFile(OutFile), Items) then
     Items := nil;
   ToCheck := TrDialogsToCheck(Items);
-  if ToCheck = 0 then
-    MessageBoxW(Handle, PWideChar(WideString(Msg + #13#10#13#10 + 'It is now the VO of the project.')),
-      PWideChar(WideString('Transcribe the audio')), MB_OK or MB_ICONINFORMATION)
-  else if MessageBoxW(Handle, PWideChar(WideString(Msg + #13#10#13#10 + 'It is now the VO of the project.' +
-    #13#10#13#10 + Format('Check the %d dialogues to check now? (Later: Edit > Check the dialogues ' +
-    'of the VO...)', [ToCheck]))), PWideChar(WideString('Transcribe the audio')),
-    MB_YESNO or MB_ICONQUESTION) = IDYES then
+  LangToCheck := VOLanguagesToCheck(OutFile);
+  if (ToCheck = 0) and (LangToCheck = 0) then
+    Exit;
+  Result := True;
+  if LangToCheck > 0 then
+  begin
+    if MessageBoxW(Handle, PWideChar(WideString(H + Format('%d lines next to a change of language need checking. Check them now? (You can also do it ' +
+      'later: Edit > Check the languages of the VO...)', [LangToCheck]))),
+      PWideChar(WideString('Transcribe the audio')), MB_YESNO or MB_ICONQUESTION) = IDYES then
+    begin
+      // 1.0.2: the window does not block VSS: the dialogues are asked once it is closed
+      FVOChecksChain := True;
+      StartLanguagesCheck(
+        procedure
+        begin
+          FVOChecksChain := False;
+          if (CurrentProject.Filename <> '') and SameText(CurrentProject.SubtitlesVO, OutFile) then
+            AskDialogsCheck(OutFile, '');
+        end);
+      if not TrVOChecksOpen then
+        FVOChecksChain := False;
+      Exit;
+    end;
+    H := '';
+  end;
+  AskDialogsCheck(OutFile, H);
+end;
+
+procedure TMainForm.AskDialogsCheck(const OutFile, Head : string);
+var Items : TArray<TTrDialogItem>;
+    ToCheck : Integer;
+begin
+  if not TrReadDialogs(TrDialogsFile(OutFile), Items) then
+    Items := nil;
+  ToCheck := TrDialogsToCheck(Items);
+  if (ToCheck > 0) and (MessageBoxW(Handle, PWideChar(WideString(Head + Format('%d dialogues need checking. Check them now? (You can also do it later: Edit > Check the ' +
+    'dialogues of the VO...)', [ToCheck]))),
+    PWideChar(WideString('Transcribe the audio')), MB_YESNO or MB_ICONQUESTION) = IDYES) then
     ActionCheckDialogsClick(nil);
-  OfferSubsFromVO;
+end;
+
+// 1.0.2: Play of the check windows (and a line clicked in their list): goes
+// to the subtitle of the project there, selected in the list and on the
+// waveform as a click on it would, and plays from 1 s before to 0.5 s after
+// (a short word with what is around it). The zoom never changes: the view
+// only moves to show the line. With no subtitle of the project there, the
+// times of the line are selected. DoPlay False: shown, not played.
+procedure TMainForm.PlayCheckedVO(StartMs, StopMs : Integer; DoPlay : Boolean);
+var A, B, Page, i, Best, BestLen, Len : Integer;
+    Node : PVirtualNode;
+begin
+  if WAVDisplayer.Length <= 0 then
+    Exit;
+  A := Max(0, StartMs - 1000);
+  B := Min(WAVDisplayer.Length, StopMs + 500);
+  Page := WAVDisplayer.PageSize;
+  if B - A > Page then
+    WAVDisplayer.SetPositionMs(A)
+  else if (A < WAVDisplayer.Position) or (B > WAVDisplayer.Position + Page) then
+    WAVDisplayer.SetPositionMs((StartMs + StopMs) div 2 - Page div 2);
+  // the subtitle of the project that covers the line most
+  Best := -1;
+  BestLen := 0;
+  for i := 0 to WAVDisplayer.RangeList.Count - 1 do
+  begin
+    Len := Min(WAVDisplayer.RangeList[i].StopTime, StopMs) - Max(WAVDisplayer.RangeList[i].StartTime, StartMs);
+    if Len > BestLen then
+    begin
+      BestLen := Len;
+      Best := i;
+    end;
+  end;
+  if Best >= 0 then
+  begin
+    Node := TSubtitleRange(WAVDisplayer.RangeList[Best]).Node;
+    vtvSubsList.FocusedNode := Node;
+    vtvSubsList.ClearSelection;
+    vtvSubsList.Selected[Node] := True;
+    vtvSubsList.ScrollIntoView(Node, True);
+    vtvSubsList.Repaint;
+    WAVDisplayer.SelectedRange := WAVDisplayer.RangeList[Best];
+  end
+  else
+  begin
+    WAVDisplayer.SelectedRange := nil;
+    WAVDisplayer.Selection.StartTime := StartMs;
+    WAVDisplayer.Selection.StopTime := StopMs;
+    if Assigned(WAVDisplayer.OnSelectionChange) then
+      WAVDisplayer.OnSelectionChange(WAVDisplayer);
+  end;
+  // the video gets the subtitles as they are now (lines added or taken out)
+  UpdateSubtitleForPreview(VideoPreviewNeedSubtitleUpdate);
+  if DoPlay then
+  begin
+    WAVDisplayer.SetCursorPos(A);
+    WAVDisplayer.PlayRange(A, B);
+  end
+  else
+    WAVDisplayer.SetCursorPos(StartMs);
+  WAVDisplayer.UpdateView([uvfSelection, uvfCursor, uvfPosition, uvfRange]);
+end;
+
+// 1.0.2: the subtitles of the project mostly under the given times (half of
+// their length at least) and no longer under the VO (less than half)
+function TMainForm.SubsOnlyUnder(const Starts, Stops : TArray<Integer>) : TArray<Integer>;
+var i, j, D, InGiven, InVO : Integer;
+    R : TRange;
+begin
+  Result := nil;
+  for i := 0 to WAVDisplayer.RangeList.Count - 1 do
+  begin
+    R := WAVDisplayer.RangeList[i];
+    D := R.StopTime - R.StartTime;
+    if D <= 0 then
+      Continue;
+    InGiven := 0;
+    for j := 0 to High(Starts) do
+      Inc(InGiven, Max(0, Min(R.StopTime, Stops[j]) - Max(R.StartTime, Starts[j])));
+    if InGiven * 2 < D then
+      Continue;
+    InVO := 0;
+    for j := 0 to WAVDisplayer.RangeListVO.Count - 1 do
+      Inc(InVO, Max(0, Min(R.StopTime, WAVDisplayer.RangeListVO[j].StopTime) -
+        Max(R.StartTime, WAVDisplayer.RangeListVO[j].StartTime)));
+    if InVO * 2 >= D then
+      Continue;
+    Result := Result + [i];
+  end;
+end;
+
+procedure TMainForm.DeleteSubsByIndex(const Idx : TArray<Integer>);
+var UndoableDeleteTask : TUndoableDeleteTask;
+    i : Integer;
+begin
+  if Length(Idx) = 0 then
+    Exit;
+  UndoableDeleteTask := TUndoableDeleteTask.Create;
+  UndoableDeleteTask.SetCapacity(Length(Idx));
+  for i := 0 to High(Idx) do
+    UndoableDeleteTask.AddSubtitleIndex(Idx[i]);
+  UndoableDeleteTask.DoTask;
+  PushUndoableTask(UndoableDeleteTask);
+  UpdateSubtitleForPreview(True);
+end;
+
+// 1.0.2: after a transcription, the subtitles of the project made from another
+// VO no longer match the new one. Two kinds, asked together:
+// - with "Keep only some languages", those left where the new VO has nothing
+//   (the lines taken out, in <vo>.removed.srt): taken out;
+// - while the project is translated from the VO (it has empty lines), the
+//   lines of the new VO with no subtitle in front of them (AddSubsFromVO):
+//   added as empty lines, so that each line to check is in the list too.
+// True: asked.
+function TMainForm.AskTakeOutRemovedSubs(const OutFile, Head : string) : Boolean;
+var RemovedFile, Err, Msg : string;
+    Blocks : TArray<TTrSrtBlock>;
+    Starts, Stops, Idx : TArray<Integer>;
+    i, j, k, Missing : Integer;
+    HasEmpty, InIdx : Boolean;
+    Translator : TTranslator;
+begin
+  Result := False;
+  if WAVDisplayer.RangeList.Count = 0 then
+    Exit; // no subtitle: the question "Make the subtitles from the VO" comes later
+  Idx := nil;
+  RemovedFile := ChangeFileExt(OutFile, '') + '.removed.srt';
+  if FileExists(RemovedFile) and TrReadSrtBlocks(RemovedFile, Blocks, Err) and (Length(Blocks) > 0) then
+  begin
+    SetLength(Starts, Length(Blocks));
+    SetLength(Stops, Length(Blocks));
+    for i := 0 to High(Blocks) do
+    begin
+      Starts[i] := Blocks[i].StartMs;
+      Stops[i] := Blocks[i].StopMs;
+    end;
+    Idx := SubsOnlyUnder(Starts, Stops);
+  end;
+  HasEmpty := False;
+  for i := 0 to WAVDisplayer.RangeList.Count - 1 do
+    if Trim(TSubtitleRange(WAVDisplayer.RangeList[i]).Text) = '' then
+    begin
+      HasEmpty := True;
+      Break;
+    end;
+  // as AddSubsFromVO counts them, once the first ones are taken out
+  Missing := 0;
+  if HasEmpty then
+    for i := 0 to WAVDisplayer.RangeListVO.Count - 1 do
+    begin
+      k := WAVDisplayer.RangeList.GetRangeIdxAt(WAVDisplayer.RangeListVO[i].GetMiddle);
+      InIdx := False;
+      for j := 0 to High(Idx) do
+        if Idx[j] = k then
+          InIdx := True;
+      if (k = -1) or InIdx then
+        Inc(Missing);
+    end;
+  if (Length(Idx) = 0) and (Missing = 0) then
+    Exit;
+  Result := True;
+  Msg := Head + 'Your subtitles do not match the new VO:' + #13#10;
+  if Length(Idx) > 0 then
+    Msg := Msg + Format('- %d subtitles are where the new VO has nothing (lines of a removed language, saved in %s).', [Length(Idx), ExtractFileName(RemovedFile)]) + #13#10;
+  if Missing > 0 then
+    Msg := Msg + Format('- %d lines of the new VO have no subtitle.', [Missing]) + #13#10;
+  Msg := Msg + #13#10;
+  if (Length(Idx) > 0) and (Missing > 0) then
+    Msg := Msg + Format('Remove the %d subtitles and add %d empty ones? (Edit > Undo twice cancels this.)', [Length(Idx), Missing])
+  else if Length(Idx) > 0 then
+    Msg := Msg + Format('Remove these %d subtitles? (Edit > Undo puts them back.)', [Length(Idx)])
+  else
+    Msg := Msg + Format('Add %d empty subtitles for them? (Edit > Undo removes them.)', [Missing]);
+  if MessageBoxW(Handle, PWideChar(WideString(Msg)), PWideChar(WideString('Transcribe the audio')),
+    MB_YESNO or MB_ICONQUESTION) <> IDYES then
+    Exit;
+  DeleteSubsByIndex(Idx);
+  if Missing > 0 then
+  begin
+    Translator := TTranslatorEmpty.Create;
+    try
+      AddSubsFromVO(Translator);
+    finally
+      Translator.Free;
+    end;
+  end;
+end;
+
+// 1.0.2: Take out / Keep in the languages check: the subtitle of the project
+// under it goes with it. One with its own text (not empty, not the text of the
+// VO) is taken out only if wanted.
+procedure TMainForm.LangSubChanged(StartMs, StopMs : Integer; const VOText : string; Remove : Boolean);
+  function Flat(const T : string) : string;
+  begin
+    Result := Trim(StringReplace(StringReplace(T, #13#10, ' ', [rfReplaceAll]), #10, ' ', [rfReplaceAll]));
+  end;
+var Idx, ToDelete : TArray<Integer>;
+    i, k : Integer;
+    Key : string;
+    Sub : TSubtitleRange;
+    Found : Boolean;
+    UndoableAddTask : TUndoableAddTask;
+begin
+  if CurrentProject.Filename = '' then
+    Exit;
+  Key := Format('%d-%d', [StartMs, StopMs]);
+  if Remove then
+  begin
+    Idx := SubsOnlyUnder([StartMs], [StopMs]);
+    ToDelete := nil;
+    for i := 0 to High(Idx) do
+    begin
+      Sub := TSubtitleRange(WAVDisplayer.RangeList[Idx[i]]);
+      if (Flat(Sub.Text) <> '') and not SameText(Flat(Sub.Text), Flat(VOText)) then
+        if MessageBoxW(Handle, PWideChar(WideString(Format('Your subtitle at %s has its own text:', [TimeMsToString(Sub.StartTime, ',')]) + #13#10#13#10 + Sub.Text + #13#10#13#10 +
+          'Remove it too? (Edit > Undo puts it back.)')),
+          PWideChar(WideString('Check the languages of the VO')), MB_YESNO or MB_ICONQUESTION) <> IDYES then
+          Continue;
+      ToDelete := ToDelete + [Idx[i]];
+      FTakenKey := FTakenKey + [Key];
+      FTakenStart := FTakenStart + [Sub.StartTime];
+      FTakenStop := FTakenStop + [Sub.StopTime];
+      FTakenText := FTakenText + [Sub.Text];
+    end;
+    DeleteSubsByIndex(ToDelete);
+  end
+  else
+  begin
+    i := 0;
+    while i <= High(FTakenKey) do
+      if FTakenKey[i] = Key then
+      begin
+        Found := False;
+        for k := 0 to WAVDisplayer.RangeList.Count - 1 do
+          if (WAVDisplayer.RangeList[k].StartTime = FTakenStart[i]) and
+             (WAVDisplayer.RangeList[k].StopTime = FTakenStop[i]) then
+            Found := True;
+        if not Found then
+        begin
+          UndoableAddTask := TUndoableAddTask.Create;
+          UndoableAddTask.SetTime(FTakenStart[i], FTakenStop[i]);
+          UndoableAddTask.SetAutoSelect(False);
+          UndoableAddTask.SetText(FTakenText[i]);
+          UndoableAddTask.DoTask;
+          PushUndoableTask(UndoableAddTask);
+        end;
+        Delete(FTakenKey, i, 1);
+        Delete(FTakenStart, i, 1);
+        Delete(FTakenStop, i, 1);
+        Delete(FTakenText, i, 1);
+      end
+      else
+        Inc(i);
+    UpdateSubtitleForPreview(True);
+  end;
+end;
+
+// 1.0.2: the VO transcribed in Project Properties or New Project (Transcribe)
+// is the VO of the project after OK: the same questions as after Edit > Transcribe
+procedure TMainForm.AskProjectVOChecks;
+begin
+  FProjectVOPending := False;
+  if (ProjectForm.TranscribedVO <> '') and Assigned(CurrentProject) and
+     SameText(ProjectForm.TranscribedVO, CurrentProject.SubtitlesVO) then
+  begin
+    // the file may have the name of the VO before: loaded again, and a check
+    // window (not modal) of it closed
+    TrCloseVOChecks('');
+    FTakenKey := nil;
+    FTakenStart := nil;
+    FTakenStop := nil;
+    FTakenText := nil;
+    LoadVO(CurrentProject.SubtitlesVO);
+    AskVOChecks(CurrentProject.SubtitlesVO, 'The transcribed VO is now the VO of the project.' + #13#10#13#10);
+  end;
+  ProjectForm.TranscribedVO := '';
 end;
 
 // 1.0.0: Edit > Check the dialogues of the VO... (CheckVODialogues): the
@@ -25202,6 +25668,12 @@ end;
 procedure TMainForm.MenuItemEditOpen(Sender : TObject);
 begin
   MenuItemCheckDialogs.Visible := VOHasDialogsToCheck;
+  // 1.0.2: the same for "Keep only some languages" (<VO>.languages)
+  try
+    MenuItemCheckLanguages.Visible := AIProjectHasVO and VOHasLanguagesToCheck(CurrentProject.SubtitlesVO);
+  except
+    MenuItemCheckLanguages.Visible := False;
+  end;
   // 1.0.1: greyed when the subtitles are not empty: never over them
   MenuItemSubsFromVO.Enabled := CanMakeSubsFromVO;
 end;
@@ -25237,14 +25709,9 @@ begin
     Exit;
   end;
   CheckVODialogues(CurrentProject.SubtitlesVO,
-    procedure(StartMs, StopMs : Integer)
+    procedure(StartMs, StopMs : Integer; DoPlay : Boolean)
     begin
-      if WAVDisplayer.Length > 0 then
-      begin
-        GoToSubtitleAt(StartMs, StopMs);
-        WAVDisplayer.SetCursorPos(StartMs);
-        WAVDisplayer.PlayRange(StartMs, StopMs);
-      end;
+      PlayCheckedVO(StartMs, StopMs, DoPlay);
     end,
     // at once: the list, the waveform and the video show the change
     procedure
@@ -25252,6 +25719,40 @@ begin
       LoadVO(CurrentProject.SubtitlesVO);
     end);
   OfferSubsFromVO;
+end;
+
+// 1.0.2: Edit > Check the languages of the VO... (CheckVOLanguages): the
+// subtitles that "Keep only some languages" kept next to a change of language.
+procedure TMainForm.ActionCheckLanguagesClick(Sender : TObject);
+begin
+  StartLanguagesCheck(nil);
+  // from the menu; after a transcription, ActionTranscribeClick asks it
+  if Sender <> nil then
+    OfferSubsFromVO;
+end;
+
+procedure TMainForm.StartLanguagesCheck(const OnClosed : TProc);
+begin
+  if not AIProjectHasVO then
+  begin
+    MessageBoxW(Handle, PWideChar(WideString('The project has no VO.')),
+      PWideChar(WideString('Check the languages of the VO')), MB_OK or MB_ICONINFORMATION);
+    Exit;
+  end;
+  CheckVOLanguages(CurrentProject.SubtitlesVO,
+    procedure(StartMs, StopMs : Integer; DoPlay : Boolean)
+    begin
+      PlayCheckedVO(StartMs, StopMs, DoPlay);
+    end,
+    procedure
+    begin
+      LoadVO(CurrentProject.SubtitlesVO);
+    end,
+    procedure(StartMs, StopMs : Integer; const VOText : string; Remove : Boolean)
+    begin
+      LangSubChanged(StartMs, StopMs, VOText, Remove);
+    end,
+    OnClosed);
 end;
 
 // 1.0.0: Find who speaks makes a dialogue only when one of the two replies

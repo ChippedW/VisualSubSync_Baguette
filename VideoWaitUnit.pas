@@ -71,8 +71,7 @@ uses Classes, System.Hash, Forms, Controls, StdCtrls, ExtCtrls, ActiveX, MediaIn
 
 const
   QUIET_MS = 400; // no window for less than that
-  WAIT_TEXT = 'Reading the video... This can take a while when it is on a network drive ' +
-    'or on a disk that was asleep.';
+  WAIT_TEXT = 'Reading the video... (slower on a network drive or a disk that was asleep)';
 
 type
   IDone = interface

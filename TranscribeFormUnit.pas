@@ -35,20 +35,46 @@ function TranscribeVideoToVO(const IniFilename, Video : string; const Presets : 
 // the VO file; Accept all keeps the ones left as they are. VOChanged: the VO
 // file was rewritten (load it again).
 type
-  TTrPlayProc = reference to procedure(StartMs, StopMs : Integer);
+  // 1.0.2: DoPlay False: only shows it on the waveform (a line selected in the list)
+  TTrPlayProc = reference to procedure(StartMs, StopMs : Integer; DoPlay : Boolean);
+  // 1.0.2: a subtitle of "Keep only some languages" taken out of the VO
+  // (Remove) or put back: the subtitle of the project under it goes with it
+  TTrLangSubProc = reference to procedure(StartMs, StopMs : Integer; const VOText : string; Remove : Boolean);
 
-procedure CheckVODialogues(const VOFile : string; const Play : TTrPlayProc; const VOChanged : TProc);
+// 1.0.2: the two check windows no longer block VSS: the waveform can be
+// clicked and played around while one is open. OnClosed: called once the
+// window is closed (the next question after a transcription). Already open on
+// this VO: brought to the front (OnClosed not called).
+procedure CheckVODialogues(const VOFile : string; const Play : TTrPlayProc; const VOChanged : TProc;
+  const OnClosed : TProc = nil);
+
+// 1.0.2: "Check the languages of the VO": the subtitles that "Keep only one
+// language" kept next to a change of language (<vo>.languages). Keep (green)
+// keeps one in the VO, Take out (red) takes it out of the VO file (Keep puts
+// it back). Play and VOChanged: as for CheckVODialogues.
+procedure CheckVOLanguages(const VOFile : string; const Play : TTrPlayProc; const VOChanged : TProc;
+  const SubChanged : TTrLangSubProc = nil; const OnClosed : TProc = nil);
+// 1.0.2: one of the two check windows is open.
+function TrVOChecksOpen : Boolean;
+// 1.0.2: closes the check windows of another VO than VOFile ('': all of them),
+// when the project is closed or gets another VO.
+procedure TrCloseVOChecks(const VOFile : string = '');
+// The VO has subtitles of "Keep only some languages" listed (to check or not).
+function VOHasLanguagesToCheck(const VOFile : string) : Boolean;
+// How many of them are still to check.
+function VOLanguagesToCheck(const VOFile : string) : Integer;
 
 implementation
 
 uses
-  Winapi.ShellAPI, System.IniFiles, System.Math, System.StrUtils, Vcl.Themes, Vcl.Dialogs,
+  Winapi.ShellAPI, System.IniFiles, System.Math, System.StrUtils, Vcl.Themes, Vcl.Dialogs, Vcl.Buttons,
   GlobalUnit, MiscToolsUnit, CrispASRUnit, CrispASRDownloadUnit,
-  CrispASRDownloadFormUnit, CrispASRVariantFormUnit, CrispASRSettingsFormUnit;
+  CrispASRDownloadFormUnit, CrispASRVariantFormUnit, CrispASRSettingsFormUnit, TranscribeLangUnit;
 
 const
   CAPTION_TR = 'Transcribe the audio';
   CAPTION_DLG = 'Check the dialogues of the VO';
+  CAPTION_LANG = 'Check the languages of the VO';
 
 //------------------------------------------------------------------------------
 // Helpers
@@ -87,6 +113,12 @@ begin
     Result := StyleServices.GetSystemColor(clGrayText)
   else
     Result := clGrayText;
+end;
+
+// 1.0.2: a label that opens something (the arrow of Keep only some languages)
+function LinkColor : TColor;
+begin
+  if CrispIsDarkTheme then Result := $00FFB060 else Result := clHotLight;
 end;
 
 function GoodColor : TColor;
@@ -191,6 +223,35 @@ begin
   Result.OnClick := OnClick;
 end;
 
+// 1.0.2: the language finder of "Keep only some languages", into the models
+// folder. True when it is there.
+function TrDownloadLid(Wnd : HWND; const Folder : string) : Boolean;
+var Dir, Err : string;
+begin
+  Result := TrLidInstalled(Folder);
+  if Result then
+    Exit;
+  if not Ask(Wnd, 'Download the language finder of "Keep only some languages":' + sLineBreak +
+    TR_LID_TITLE + ', ' + TR_LID_NAME + ', ' + TrFormatSize(TR_LID_SIZE) + sLineBreak +
+    'from huggingface.co/cstr/fasttext-lid176-GGUF (its SHA-256 checksum is checked). Made by ' +
+    'Facebook, CC BY-SA 3.0 license.' + sLineBreak + sLineBreak + 'Download it now?') then
+    Exit;
+  Dir := ExtractFileDir(TrLidModelFile(Folder));
+  if not ForceDirectories(Dir) then
+  begin
+    Info(Wnd, 'Could not create the folder:' + sLineBreak + Dir, MB_ICONERROR);
+    Exit;
+  end;
+  case TCrispASRDownloadForm.Run(TR_LID_TITLE + ' - ' + TR_LID_NAME + ' (' + TrFormatSize(TR_LID_SIZE) + ')',
+    TrLidUrl, TrLidModelFile(Folder), TR_LID_SHA256, Err) of
+    cdoOK:
+      Result := TrLidInstalled(Folder);
+    cdoFailed:
+      Info(Wnd, TrDownloadFailText('the language finder (' + TrFormatSize(TR_LID_SIZE) + ')', TrLidUrl, Err),
+        MB_ICONERROR);
+  end;
+end;
+
 //------------------------------------------------------------------------------
 // Engine and model window
 
@@ -254,24 +315,21 @@ begin
   Dl := 'Download: ' + TrFormatSize(TrVariantZipSize(V));
   case V of
     tvCuda :
-      Result := 'NVIDIA card of the GeForce GTX 10 series (2016) or newer, 4 GB of video ' +
-        'memory, a driver for CUDA 12. About 20 seconds for a 45-minute episode (recent ' +
-        'high-end card). ' + Dl + ' (about 1.1 GB once unpacked).';
+      Result := 'For NVIDIA GeForce GTX 10 cards (2016) or newer, with 4 GB of video memory and a CUDA 12 ' +
+        'driver. About 20 s for a 45-minute episode on a recent high-end card. ' + Dl + ' (about 1.1 GB once unpacked).';
     tvCuda13 :
-      Result := 'NVIDIA card of the GeForce RTX 20 series (2018) or newer, 4 GB of video ' +
-        'memory, a driver for CUDA 13 (version 580 or newer). As fast as CUDA 12, the same text. ' + Dl +
+      Result := 'For NVIDIA GeForce RTX 20 cards (2018) or newer, with 4 GB of video memory and driver 580 ' +
+        'or newer. Same speed and same text as CUDA 12. ' + Dl +
         ' (about 790 MB once unpacked).';
     tvVulkan :
-      Result := 'A graphics card of any brand with 4 GB of its own memory, through Vulkan ' +
-        '(installed with the driver of the card). About 1 minute for a 45-minute episode on a recent high-end card, slower than CUDA on the same card. ' + Dl +
+      Result := 'For any graphics card with 4 GB of its own memory (Vulkan comes with its driver). About 1 ' +
+        'min for a 45-minute episode on a recent high-end card, so slower than CUDA. ' + Dl +
         ' (about 100 MB once unpacked).';
     tvCpu :
-      Result := 'Any PC whose processor has AVX2 (most PCs since 2013-2015). About 6 minutes ' +
-        'for a 45-minute episode on a recent 8-core processor, longer on a ' +
-        'smaller one; about 4.5 GB of memory. ' + Dl + ' (about 23 MB once unpacked).';
+      Result := 'For any processor with AVX2 (most PCs since 2013-2015). About 6 min for a 45-minute episode ' +
+        'on a recent 8-core processor, using 4.5 GB of memory. ' + Dl + ' (about 23 MB once unpacked).';
     tvCpuLegacy :
-      Result := 'For an older processor, without AVX2. Much slower: about 1 h 15 min for a 45-minute ' +
-        'episode on a recent 8-core processor, 13 times the CPU one. ' + Dl +
+      Result := 'For older processors without AVX2. Much slower: about 1 h 15 for a 45-minute episode. ' + Dl +
         ' (about 21 MB once unpacked).';
   else
     Result := '';
@@ -319,9 +377,8 @@ begin
     end;
     S := S + TR_LANGUAGES[i].Name;
   end;
-  S := S + '. In English: fewer than 3 words out of 100 wrong; songs come out wrong, and so do ' +
-    'passages in another language than the one chosen (Automatic is for a video in several ' +
-    'languages). The VO it makes is a draft to read again.';
+  S := S + '. In English, fewer than 3 words in 100 are wrong. Songs come out wrong, and so do passages ' +
+    'in a language you did not choose. Treat the VO as a draft and read it again.';
   L := AddLabel(Self, Px(12), Y, FW, S);
   Inc(Y, L.Height + Px(8));
 
@@ -1009,18 +1066,40 @@ type
     lblPresetCap, lblPresetNote : TLabel;
     btnSetup, btnStart, btnCancel : TButton;
     FVoicesWanted : Boolean; // the box as the user left it (ini)
+    // 1.0.2: "Keep only some languages", behind a small arrow: closed unless
+    // it is on, so that it is there without getting in the way
+    lblKeepHead, lblKeepHint, lblKeepLangs, lblOthers, lblOthersNote, lblMargin,
+      lblMarginNote, lblLid : TLabel;
+    pnlKeep, pnlBottom : TPanel;
+    cbKeep : TCheckBox;
+    cbKeepLangs : array[Low(TR_LANGUAGES)..High(TR_LANGUAGES)] of TCheckBox;
+    cbOthers : array[Low(TR_LANGUAGES)..High(TR_LANGUAGES)] of TCheckBox;
+    rbMargin1, rbMargin2 : TRadioButton;
+    btnLid : TButton;
     procedure BuildControls;
+    procedure BuildKeepPanel(const Ini : TIniFile);
+    procedure Relayout;
     procedure RefreshState;
+    procedure RefreshKeep;
     procedure LangChange(Sender : TObject);
     procedure TrackChange(Sender : TObject);
     procedure SetupClick(Sender : TObject);
     procedure VoicesChange(Sender : TObject);
+    procedure KeepHeadClick(Sender : TObject);
+    procedure KeepChange(Sender : TObject);
+    procedure LidClick(Sender : TObject);
   public
     function LangCode : string;
     function OutFile : string;
     function FindWhoSpeaks : Boolean;
     // '' (no preset: the settings in use)
     function PresetName : string;
+    // 1.0.2: the languages kept, codes with commas ('' = all kept), the
+    // other languages ticked, the subtitles kept on each side of a change
+    function KeepLang : string;
+    function KeepTicked : string;
+    function OtherLangs : TArray<string>;
+    function KeepMargin : Integer;
   end;
 
 // "SW4_UK_FR" (the name without .ini), or what is used without a preset
@@ -1066,10 +1145,73 @@ begin
     Result := 'en';
 end;
 
-// "mul": the code of the files and players for several languages
+// the languages ticked to keep, the option on or not (kept in the ini)
+function TTrStartForm.KeepTicked : string;
+var i : Integer;
+begin
+  Result := '';
+  for i := Low(cbKeepLangs) to High(cbKeepLangs) do
+    if cbKeepLangs[i].Checked then
+    begin
+      if Result <> '' then
+        Result := Result + ',';
+      Result := Result + TR_LANGUAGES[i].Code;
+    end;
+end;
+
+function TTrStartForm.KeepLang : string;
+begin
+  Result := '';
+  if cbKeep.Checked then
+    Result := KeepTicked;
+end;
+
+function TTrStartForm.OtherLangs : TArray<string>;
+var i : Integer;
+begin
+  Result := nil;
+  for i := Low(cbOthers) to High(cbOthers) do
+    if cbOthers[i].Checked and not cbKeepLangs[i].Checked then
+      Result := Result + [TR_LANGUAGES[i].Code];
+end;
+
+// "French", "French and Italian", "French, Italian and English"
+function TrLanguageNames(const Codes : string) : string;
+var L : TArray<string>;
+    i, k : Integer;
+begin
+  Result := '';
+  L := Codes.Split([',']);
+  for i := 0 to High(L) do
+  begin
+    k := TrLanguageIndex(L[i]);
+    if k < 0 then
+      Continue;
+    if Result <> '' then
+      if i = High(L) then
+        Result := Result + ' and '
+      else
+        Result := Result + ', ';
+    Result := Result + TR_LANGUAGES[k].Name;
+  end;
+end;
+
+function TTrStartForm.KeepMargin : Integer;
+begin
+  if rbMargin2.Checked then
+    Result := 2
+  else
+    Result := 1;
+end;
+
+// "mul": the code of the files and players for several languages; 1.0.2:
+// with "Keep only some languages", the codes of the languages kept (fr+it)
 function TTrStartForm.OutFile : string;
 begin
-  if LangCode = TR_LANG_AUTO then
+  if KeepLang <> '' then
+    Result := ChangeFileExt(FVideo, '') + '.' + StringReplace(KeepLang, ',', '+', [rfReplaceAll]) +
+      '.transcribed.srt'
+  else if LangCode = TR_LANG_AUTO then
     Result := ChangeFileExt(FVideo, '') + '.mul.transcribed.srt'
   else
     Result := ChangeFileExt(FVideo, '') + '.' + LangCode + '.transcribed.srt';
@@ -1108,10 +1250,8 @@ begin
     cbLang.ItemIndex := TrLanguageIndex('en') + 1;
   cbLang.OnChange := LangChange;
   Inc(Y, Px(28));
-  L := AddLabel(Self, Px(12) + LW, Y, FW - LW, 'The model knows these 14 languages only. For ' +
-    'a video in several of them, choose Automatic: each sentence comes out in the language spoken. ' +
-    'For a video in one language, choose that language: in Automatic, a hard passage, such as ' +
-    'shouting, can come out in another language.');
+  L := AddLabel(Self, Px(12) + LW, Y, FW - LW, 'The model knows these 14 languages. If the video uses several of them, choose Automatic. If ' +
+    'it uses only one, choose it: in Automatic, shouting can come out in another language.');
   SetLabelColor(L, GreyColor);
   Inc(Y, L.Height + Px(8));
   L := AddLabel(Self, Px(12), Y + Px(3), LW, 'Audio track:');
@@ -1158,36 +1298,243 @@ begin
       cbPreset.ItemIndex := i;
   Inc(Y, Px(27));
   if FPresetActive then
-    L := AddLabel(Self, Px(30), Y, FW - Px(18), 'The preset loaded is chosen first. Its minimum ' +
-      'duration, blank, maximum duration, speed and scene change zone say when a reply stands alone.')
+    L := AddLabel(Self, Px(30), Y, FW - Px(18), 'The loaded preset is selected. Its timing rules decide when a reply can stand on its own.')
   else
-    L := AddLabel(Self, Px(30), Y, FW - Px(18), 'No preset is loaded: SW4 is chosen by default. ' +
-      'Its minimum duration, blank, maximum duration, speed and scene change zone say when a ' +
-      'reply stands alone.');
+    L := AddLabel(Self, Px(30), Y, FW - Px(18), 'No preset is loaded, so SW4 is selected. Its timing rules decide when a reply can stand on ' +
+      'its own.');
   lblPresetNote := L;
   SetLabelColor(lblPresetNote, GreyColor);
-  Inc(Y, lblPresetNote.Height + Px(8));
-  lblEngine := AddLabel(Self, Px(12), Y, FW - Px(160), 'X' + sLineBreak + 'X');
-  btnSetup := AddButton(Self, 'Engine and model...', Px(150), SetupClick);
+  Inc(Y, lblPresetNote.Height + Px(10));
+  // 1.0.2: "Keep only some languages": a small arrow opens it
+  lblKeepHead := AddLabel(Self, Px(12), Y, Px(230), 'X');
+  lblKeepHead.AutoSize := True;
+  lblKeepHead.WordWrap := False;
+  lblKeepHead.Cursor := crHandPoint;
+  lblKeepHead.OnClick := KeepHeadClick;
+  SetLabelColor(lblKeepHead, LinkColor);
+  lblKeepHead.Font.Style := [fsBold];
+  lblKeepHint := AddLabel(Self, Px(12) + Px(240), Y, FW - Px(240), 'For a video in several ' +
+    'languages: keep one or more.');
+  SetLabelColor(lblKeepHint, GreyColor);
+  lblKeepHint.Cursor := crHandPoint;
+  lblKeepHint.OnClick := KeepHeadClick;
+  Inc(Y, Max(lblKeepHead.Height, lblKeepHint.Height) + Px(6));
+  pnlKeep := TPanel.Create(Self);
+  pnlKeep.Parent := Self;
+  pnlKeep.BevelOuter := bvNone;
+  pnlKeep.ParentBackground := True;
+  pnlKeep.SetBounds(0, Y, ClientWidth, 10);
+  pnlBottom := TPanel.Create(Self);
+  pnlBottom.Parent := Self;
+  pnlBottom.BevelOuter := bvNone;
+  pnlBottom.ParentBackground := True;
+  pnlBottom.SetBounds(0, Y, ClientWidth, 10);
+  Ini := TIniFile.Create(FIniFilename);
+  try
+    BuildKeepPanel(Ini);
+  finally
+    Ini.Free;
+  end;
+  Y := Px(4);
+  lblEngine := AddLabel(pnlBottom, Px(12), Y, FW - Px(160), 'X' + sLineBreak + 'X');
+  btnSetup := AddButton(pnlBottom, 'Engine and model...', Px(150), SetupClick);
   btnSetup.SetBounds(Px(12) + FW - Px(150), Y, Px(150), Px(25));
   Inc(Y, Max(lblEngine.Height, Px(25)) + Px(6));
-  lblTime := AddLabel(Self, Px(12), Y, FW, 'X' + sLineBreak + 'X');
+  lblTime := AddLabel(pnlBottom, Px(12), Y, FW, 'X' + sLineBreak + 'X');
   SetLabelColor(lblTime, GreyColor);
   Inc(Y, lblTime.Height + Px(6));
-  lblOut := AddLabel(Self, Px(12), Y, FW, 'X' + sLineBreak + 'X' + sLineBreak + 'X');
+  lblOut := AddLabel(pnlBottom, Px(12), Y, FW, 'X' + sLineBreak + 'X' + sLineBreak + 'X' + sLineBreak + 'X');
   Inc(Y, lblOut.Height + Px(10));
-  btnCancel := AddButton(Self, 'Cancel', Px(90), nil);
+  btnCancel := AddButton(pnlBottom, 'Cancel', Px(90), nil);
   btnCancel.SetBounds(Px(12) + FW - Px(90), Y, Px(90), Px(25));
   btnCancel.ModalResult := mrCancel;
   btnCancel.Cancel := True;
-  btnStart := AddButton(Self, 'Transcribe', Px(110), nil);
+  btnStart := AddButton(pnlBottom, 'Transcribe', Px(110), nil);
   btnStart.SetBounds(btnCancel.Left - Px(116), Y, Px(110), Px(25));
   btnStart.ModalResult := mrOk;
   btnStart.Default := True;
   Inc(Y, Px(25) + Px(12));
-  ClientHeight := Y;
-  FitScreen;
+  pnlBottom.Height := Y;
+  Relayout;
   RefreshState;
+end;
+
+// 1.0.2: the languages to keep, the other languages of the video, and the
+// subtitles kept around each change of language (1 by default, or 2)
+procedure TTrStartForm.BuildKeepPanel(const Ini : TIniFile);
+var Y, Y0, i, Col, ColW : Integer;
+    Last : string;
+    Kept, Others : TArray<string>;
+begin
+  Y := 0;
+  cbKeep := TCheckBox.Create(Self);
+  cbKeep.Parent := pnlKeep;
+  cbKeep.Caption := 'Keep only the subtitles in the languages ticked, take out the others';
+  cbKeep.SetBounds(Px(30), Y, FW - Px(18), Px(19));
+  cbKeep.Checked := Ini.ReadBool(TR_INI_SECTION, TR_INI_KEEP_ON, False);
+  cbKeep.OnClick := KeepChange;
+  Inc(Y, Px(24));
+  // two lists side by side: to keep, and the other languages of the video
+  ColW := (FW - Px(18)) div 4;
+  lblKeepLangs := AddLabel(pnlKeep, Px(30), Y, 2 * ColW - Px(6), 'To keep:');
+  lblOthers := AddLabel(pnlKeep, Px(30) + 2 * ColW, Y, 2 * ColW - Px(6), 'Also spoken in the video (optional):');
+  Inc(Y, Max(lblKeepLangs.Height, lblOthers.Height) + Px(4));
+  Kept := Ini.ReadString(TR_INI_SECTION, TR_INI_KEEP_LANG, '').Split([',']);
+  Last := '';
+  for i := 0 to High(Kept) do
+    if TrLanguageIndex(Kept[i]) >= 0 then
+      Last := Kept[i];
+  if Last = '' then
+    Kept := [Ini.ReadString(TR_INI_SECTION, TR_INI_LANGUAGE, 'en')];
+  Others := Ini.ReadString(TR_INI_SECTION, TR_INI_OTHER_LANGS, '').Split([',']);
+  Y0 := Y;
+  for i := Low(TR_LANGUAGES) to High(TR_LANGUAGES) do
+  begin
+    Col := (i - Low(TR_LANGUAGES)) mod 2;
+    Y := Y0 + ((i - Low(TR_LANGUAGES)) div 2) * Px(21);
+    cbKeepLangs[i] := TCheckBox.Create(Self);
+    cbKeepLangs[i].Parent := pnlKeep;
+    cbKeepLangs[i].Caption := TR_LANGUAGES[i].Name;
+    cbKeepLangs[i].SetBounds(Px(30) + Col * ColW, Y, ColW - Px(6), Px(19));
+    cbKeepLangs[i].Checked := IndexStr(TR_LANGUAGES[i].Code, Kept) >= 0;
+    cbKeepLangs[i].OnClick := KeepChange;
+    cbOthers[i] := TCheckBox.Create(Self);
+    cbOthers[i].Parent := pnlKeep;
+    cbOthers[i].Caption := TR_LANGUAGES[i].Name;
+    cbOthers[i].SetBounds(Px(30) + (2 + Col) * ColW, Y, ColW - Px(6), Px(19));
+    cbOthers[i].Checked := IndexStr(TR_LANGUAGES[i].Code, Others) >= 0;
+    cbOthers[i].OnClick := KeepChange;
+  end;
+  Y := Y0 + ((High(TR_LANGUAGES) - Low(TR_LANGUAGES)) div 2 + 1) * Px(21) + Px(2);
+  lblOthersNote := AddLabel(pnlKeep, Px(30), Y, FW - Px(18), 'VSS finds the language of each subtitle from its words. Ticking the other languages of the ' +
+    'video gives fewer mistakes. To remove just one language, tick all the others as languages ' +
+    'to keep.');
+  SetLabelColor(lblOthersNote, GreyColor);
+  Inc(Y, lblOthersNote.Height + Px(8));
+  lblMargin := AddLabel(pnlKeep, Px(30), Y, FW - Px(18), 'When the language changes, the subtitles around the change may get the wrong language. VSS ' +
+    'keeps them and lists them for you to check (Edit > Check the languages of the VO...):');
+  Inc(Y, lblMargin.Height + Px(4));
+  rbMargin1 := TRadioButton.Create(Self);
+  rbMargin1.Parent := pnlKeep;
+  rbMargin1.Caption := '1 subtitle on each side of a change (default)';
+  rbMargin1.SetBounds(Px(30), Y, FW - Px(18), Px(19));
+  Inc(Y, Px(21));
+  rbMargin2 := TRadioButton.Create(Self);
+  rbMargin2.Parent := pnlKeep;
+  rbMargin2.Caption := '2 subtitles on each side: fewer lines lost, but more to check';
+  rbMargin2.SetBounds(Px(30), Y, FW - Px(18), Px(19));
+  if Ini.ReadInteger(TR_INI_SECTION, TR_INI_KEEP_MARGIN, 1) = 2 then
+    rbMargin2.Checked := True
+  else
+    rbMargin1.Checked := True;
+  Inc(Y, Px(23));
+  lblMarginNote := AddLabel(pnlKeep, Px(48), Y, FW - Px(36), 'On 21 test videos (7 h 35), 1 subtitle lost 17 lines out of 3,698 and left 316 to check; 2 ' +
+    'subtitles lost 7 lines and left 622 to check.');
+  SetLabelColor(lblMarginNote, GreyColor);
+  Inc(Y, lblMarginNote.Height + Px(8));
+  lblLid := AddLabel(pnlKeep, Px(30), Y, FW - Px(18) - Px(160), 'X' + sLineBreak + 'X');
+  btnLid := AddButton(pnlKeep, 'Download', Px(150), LidClick);
+  btnLid.SetBounds(Px(12) + FW - Px(150), Y, Px(150), Px(25));
+  Inc(Y, Max(lblLid.Height, Px(25)) + Px(10));
+  pnlKeep.Height := Y;
+  // open when it is on: never on without being seen
+  pnlKeep.Visible := cbKeep.Checked;
+  if cbKeep.Checked then
+    cbLang.ItemIndex := 0;
+end;
+
+// the part below the arrow under it, open or closed
+procedure TTrStartForm.Relayout;
+var WA : TRect;
+    H : Integer;
+begin
+  VertScrollBar.Position := 0;
+  if pnlKeep.Visible then
+    lblKeepHead.Caption := #$25BE' Keep only some languages (optional)'
+  else
+    lblKeepHead.Caption := #$25B8' Keep only some languages (optional)';
+  pnlBottom.Top := pnlKeep.Top + IfThen(pnlKeep.Visible, pnlKeep.Height, 0);
+  H := pnlBottom.Top + pnlBottom.Height;
+  if Assigned(Application.MainForm) then
+    WA := Application.MainForm.Monitor.WorkareaRect
+  else
+    WA := Screen.WorkAreaRect;
+  if AutoScroll then
+  begin
+    // already scrolling (a small screen): as tall as it can be
+    VertScrollBar.Range := H;
+    ClientHeight := Min(H, WA.Height - (Height - ClientHeight));
+  end
+  else
+  begin
+    ClientHeight := H;
+    FitScreen;
+    if AutoScroll then
+      VertScrollBar.Range := H;
+  end;
+end;
+
+procedure TTrStartForm.KeepHeadClick(Sender : TObject);
+begin
+  pnlKeep.Visible := not pnlKeep.Visible;
+  Relayout;
+  if pnlKeep.Visible and cbKeep.CanFocus then
+    cbKeep.SetFocus;
+end;
+
+procedure TTrStartForm.KeepChange(Sender : TObject);
+begin
+  // the option transcribes in Automatic
+  if (Sender = cbKeep) and cbKeep.Checked and (cbLang.ItemIndex <> 0) then
+  begin
+    cbLang.ItemIndex := 0;
+    LangChange(nil);
+    Exit;
+  end;
+  RefreshState;
+end;
+
+procedure TTrStartForm.LidClick(Sender : TObject);
+begin
+  TrDownloadLid(Handle, TrFolder(FIniFilename));
+  RefreshState;
+end;
+
+procedure TTrStartForm.RefreshKeep;
+var On : Boolean;
+    i : Integer;
+    Folder : string;
+begin
+  On := cbKeep.Checked;
+  lblKeepLangs.Enabled := On;
+  lblOthers.Enabled := On;
+  for i := Low(cbOthers) to High(cbOthers) do
+  begin
+    cbKeepLangs[i].Enabled := On;
+    // a language kept is a language of the video already
+    cbOthers[i].Enabled := On and not cbKeepLangs[i].Checked;
+  end;
+  lblMargin.Enabled := On;
+  rbMargin1.Enabled := On;
+  rbMargin2.Enabled := On;
+  Folder := TrFolder(FIniFilename);
+  if TrLidInstalled(Folder) then
+  begin
+    SetText(lblLid, 'Language finder: ' + TR_LID_TITLE + ', ' + TrFormatSize(TR_LID_SIZE) + '. Ready.');
+    SetLabelColor(lblLid, GoodColor);
+    btnLid.Visible := False;
+  end
+  else
+  begin
+    SetText(lblLid, 'Needs the language finder (' + TR_LID_TITLE + ', ' + TrFormatSize(TR_LID_SIZE) +
+      ', once).');
+    if On then
+      SetLabelColor(lblLid, WarnColor)
+    else
+      SetLabelColor(lblLid, GreyColor);
+    btnLid.Visible := True;
+    btnLid.Caption := 'Download (' + TrFormatSize(TR_LID_SIZE) + ')';
+  end;
 end;
 
 procedure TTrStartForm.RefreshState;
@@ -1247,9 +1594,7 @@ begin
     cbVoices.Checked := FVoicesWanted;
     cbPreset.Enabled := cbVoices.Checked;
     lblPresetCap.Enabled := cbPreset.Enabled;
-    lblVoices.Caption := 'Voice prints on the processor: about 8 s (recent) to 1 min 30 (2 slow ' +
-      'cores) more for 45 min of video. Only if a reply is too short or too fast alone (preset). ' +
-      'Read them again.';
+    lblVoices.Caption := 'This adds 8 s to 1 min 30 for a 45-minute video. Check the dialogues afterwards.';
   end
   else
   begin
@@ -1260,14 +1605,24 @@ begin
     lblVoices.Caption := 'Needs the voice pack (' + TrFormatSize(TR_VOICES_ZIP_SIZE) +
       ', once): "Engine and model...".';
   end;
-  lblOut.Caption := 'The VO is written next to the video, then becomes the VO of the project:' +
-    sLineBreak + ExtractFileName(OutFile);
-  btnStart.Enabled := Ready and (cbTrack.ItemIndex >= 0);
+  RefreshKeep;
+  S := 'The VO is written next to the video, then becomes the VO of the project:' + sLineBreak +
+    ExtractFileName(OutFile);
+  if KeepLang <> '' then
+    S := S + sLineBreak + 'The subtitles taken out are saved next to it, in a file ending in .removed.srt.'
+  else if cbKeep.Checked then
+    S := S + sLineBreak + 'Tick at least one language to keep.';
+  lblOut.Caption := S;
+  btnStart.Enabled := Ready and (cbTrack.ItemIndex >= 0) and
+    (not cbKeep.Checked or ((KeepLang <> '') and TrLidInstalled(Folder)));
 end;
 
 procedure TTrStartForm.LangChange(Sender : TObject);
 var i : Integer;
 begin
+  // 1.0.2: "Keep only some languages" transcribes in Automatic
+  if (LangCode <> TR_LANG_AUTO) and cbKeep.Checked then
+    cbKeep.Checked := False;
   // The track in that language, unless one was picked by hand.
   if not FTrackChosen then
   begin
@@ -1397,9 +1752,10 @@ begin
       else
         S := 'Transcribing on the processor (this takes a while)...';
     tsTranscribeCpu : S := 'The GPU run failed: transcribing on the processor (this takes a while)...';
-    tsAgain : S := 'Reading again what the engine repeated over and over...';
+    tsAgain : S := 'Reading again where the engine repeated itself...';
     tsSubtitles : S := 'Making the subtitles...';
     tsVoices : S := 'Finding who speaks (voice prints on the processor)...';
+    tsLanguages : S := 'Finding the language of each subtitle...';
   else
     S := 'Done.';
   end;
@@ -1478,6 +1834,10 @@ var Preset : string;
     StartTick : UInt64;
     Wnd : HWND;
     Voices, VoicesWanted : Boolean;
+    KeepOn : Boolean;
+    Keep, KeepShown : string;
+    Others : TArray<string>;
+    Margin : Integer;
 begin
   Result := False;
   OutFile := '';
@@ -1520,6 +1880,11 @@ begin
     Voices := F.FindWhoSpeaks;
     VoicesWanted := F.FVoicesWanted;
     Preset := F.PresetName;
+    KeepOn := F.cbKeep.Checked;
+    Keep := F.KeepLang;
+    KeepShown := F.KeepTicked;
+    Others := F.OtherLangs;
+    Margin := F.KeepMargin;
   finally
     F.Free;
   end;
@@ -1530,6 +1895,11 @@ begin
     if Lang <> TR_LANG_AUTO then
       Ini.WriteString(TR_INI_SECTION, TR_INI_LANGUAGE, Lang);
     Ini.WriteBool(TR_INI_SECTION, TR_INI_VOICES, VoicesWanted);
+    // 1.0.2: Keep only some languages
+    Ini.WriteBool(TR_INI_SECTION, TR_INI_KEEP_ON, KeepOn);
+    Ini.WriteString(TR_INI_SECTION, TR_INI_KEEP_LANG, KeepShown);
+    Ini.WriteString(TR_INI_SECTION, TR_INI_OTHER_LANGS, string.Join(',', Others));
+    Ini.WriteInteger(TR_INI_SECTION, TR_INI_KEEP_MARGIN, Margin);
   except
   end;
   Ini.Free;
@@ -1542,6 +1912,9 @@ begin
   T := TTranscribeThread.Create(Video, TrFolder(IniFilename), Lang, OutFile, Track, Voices);
   if Voices then
     T.Fit := FitFor(Preset);
+  T.KeepLang := Keep;
+  T.OtherLangs := Others;
+  T.KeepMargin := Margin;
   try
     if not RunWithProgress(T) then
       Exit; // cancelled: nothing written
@@ -1560,19 +1933,33 @@ begin
     Msg := Msg + sLineBreak + sLineBreak + Format('Transcription (%s): %d subtitles, %d of them ' +
       'under 1 s.', [FormatDuration(T.TranscribeMs), T.CueCountBefore, T.ShortBefore]);
     if T.LoopCount > 0 then
-      Msg := Msg + sLineBreak + Format('Passages where the engine repeated the same thing over ' +
-        'and over, read again: %d.', [T.LoopCount]);
+      Msg := Msg + sLineBreak + Format('Passages read again because the engine repeated itself: %d.', [T.LoopCount]);
     if Voices and T.VoicesDone then
-      Msg := Msg + sLineBreak + Format('Find who speaks (%s, preset %s): %d %s told apart, ' +
-        '%d %s with dashes (two short replies of two people in one subtitle, one of them too short or ' +
-        'too fast alone), %d %s left apart (both replies stand alone). Now %d subtitles, %d of ' +
-        'them under 1 s.', [FormatDuration(T.VoicesMs), PresetCaption(Preset), T.SpeakerCount,
+      Msg := Msg + sLineBreak + Format('Find who speaks (%s, preset %s): %d %s found, %d %s with dashes, %d %s left as two ' +
+        'subtitles. Now %d subtitles, %d of them under 1 s.', [FormatDuration(T.VoicesMs), PresetCaption(Preset), T.SpeakerCount,
         IfThen(T.SpeakerCount = 1, 'voice', 'voices'), T.DialogueCount,
         IfThen(T.DialogueCount = 1, 'dialogue', 'dialogues'),
         T.BothFitCount, IfThen(T.BothFitCount = 1, 'pair', 'pairs'), T.CueCount, T.ShortAfter])
     else if Voices then
       Msg := Msg + sLineBreak + 'Find who speaks did not run, the VO has no dialogues: ' +
         T.VoicesError;
+    // 1.0.2: Keep only some languages
+    if (Keep <> '') and T.LangDone then
+    begin
+      Msg := Msg + sLineBreak + Format('Keep only some languages (%s, %s): %d subtitles in %s kept, ' +
+        '%d taken out', [TrLanguageNames(Keep), FormatDuration(Max(Int64(1000), T.LangMs)), T.LangKept,
+        TrLanguageNames(Keep), T.LangRemoved]);
+      if T.LangRemovedFile <> '' then
+        Msg := Msg + ' (they are in ' + ExtractFileName(T.LangRemovedFile) + ')';
+      if T.LangToCheck > 0 then
+        Msg := Msg + Format(', %d kept next to a change of language: to check (Edit > Check the ' +
+          'languages of the VO...)', [T.LangToCheck]);
+      Msg := Msg + '.';
+      Msg := Msg + ' Languages found: ' + T.LangFound + '.';
+    end
+    else if Keep <> '' then
+      Msg := Msg + sLineBreak + 'Keep only some languages did not run, all the subtitles are kept: ' +
+        T.LangError;
     if T.FellBackToCpu then
       Msg := Msg + sLineBreak + 'The GPU run failed: it was run again on the processor. ' +
         'Engine and model... > Check again tells why.'
@@ -1582,11 +1969,10 @@ begin
     if Voices and T.VoicesDone and (T.DialogueCount > 0) then
     begin
       if T.DialogueCount = 1 then
-        Msg := Msg + sLineBreak + IfThen(T.SureCount = 1, 'This dialogue is sure (two voices far apart in pitch).',
+        Msg := Msg + sLineBreak + IfThen(T.SureCount = 1, 'This dialogue is sure (two very different voices).',
           'This dialogue is to check: Edit > Check the dialogues of the VO...')
       else
-        Msg := Msg + sLineBreak + Format('Of the %d dialogues, %d %s sure (two voices far apart in pitch) ' +
-          'and %d to check: Edit > Check the dialogues of the VO...', [T.DialogueCount, T.SureCount,
+        Msg := Msg + sLineBreak + Format('Of the %d dialogues, %d %s sure and %d to check: Edit > Check the dialogues of the VO...', [T.DialogueCount, T.SureCount,
           IfThen(T.SureCount = 1, 'is', 'are'), T.DialogueCount - T.SureCount]);
     end;
     Msg := Msg + sLineBreak + sLineBreak + 'It is a draft: read it again. Names can be misspelled, ' +
@@ -1610,6 +1996,7 @@ type
     FRows : TArray<Integer>; // index in FItems of each row of the list
     FPlay : TTrPlayProc;
     FVOChanged : TProc; // the VO file was changed
+    FOnClosed : TProc;
     FNotSaved : Boolean; // what was decided could not be written yet
     lblHead, lblNote, lblNow : TLabel;
     memNow : TMemo; // the selected dialogue, as it is in the VO
@@ -1624,6 +2011,8 @@ type
     function StateText(const It : TTrDialogItem) : string;
     procedure SaveItems;
     procedure DlgCloseQuery(Sender : TObject; var CanClose : Boolean);
+    procedure DlgClose(Sender : TObject; var Action : TCloseAction);
+    procedure CloseClick(Sender : TObject);
     procedure SelectNextToCheck(From : Integer);
     procedure ShowSureClick(Sender : TObject);
     procedure PlayClick(Sender : TObject);
@@ -1657,7 +2046,7 @@ begin
   Inc(Y, lblHead.Height + Px(6));
   cbShowSure := TCheckBox.Create(Self);
   cbShowSure.Parent := Self;
-  cbShowSure.Caption := 'Show the sure ones too (two voices far apart in pitch)';
+  cbShowSure.Caption := 'Show the sure ones too (two very different voices)';
   cbShowSure.SetBounds(Px(12), Y, FW, Px(20));
   cbShowSure.OnClick := ShowSureClick;
   Inc(Y, Px(26));
@@ -1696,16 +2085,15 @@ begin
   btnOne := AddButton(Self, 'One person', Px(110), OneClick);
   btnOne.SetBounds(X, Y, Px(110), Px(25));
   btnClose := AddButton(Self, 'Close', Px(90), nil);
-  btnClose.ModalResult := mrOk;
+  btnClose.OnClick := CloseClick;
   btnClose.Cancel := True;
   btnClose.SetBounds(Px(12) + FW - Px(90), Y, Px(90), Px(25));
   btnAccept := AddButton(Self, 'Accept all as they are', Px(170), AcceptClick);
   btnAccept.SetBounds(btnClose.Left - Px(178), Y, Px(170), Px(25));
   Inc(Y, Px(33));
-  lblNote := AddLabel(Self, Px(12), Y, FW, 'Play (or Enter, or a double-click) goes to the dialogue and plays it. ' +
-    'Two people keeps the dashes. One person makes it two subtitles again in the VO file (Two people ' +
-    'puts it back). Accept all as they are: the dialogues left to check are kept, without checking ' +
-    'them. What is decided is kept next to the VO: the check can be stopped and taken up later.');
+  lblNote := AddLabel(Self, Px(12), Y, FW, 'Play (or Enter, or a double-click) goes to the dialogue and plays it, starting 1 s before. ' +
+    'One person splits it back into two subtitles. Your choices are saved, so you can stop and ' +
+    'come back later.');
   SetLabelColor(lblNote, GreyColor);
   ClientHeight := lblNote.Top + lblNote.Height + Px(12);
 end;
@@ -1720,10 +2108,12 @@ begin
       Inc(Done)
     else if FItems[i].Sure then
       Inc(Sure);
-  SetText(lblHead, Format('Dialogues made by Find who speaks whose two voices are close in pitch: ' +
-    'one person may have been taken for two. Listen to each one and say who speaks. %d to check, %d ' +
-    'checked, %d sure (two voices far apart in pitch: not shown unless the box is ticked).',
+  SetText(lblHead, Format('The two voices in these dialogues are close, so it may be one person. Listen to each one ' +
+    'and say who speaks. %d to check, %d checked, %d sure.',
     [TrDialogsToCheck(FItems), Done, Sure]));
+  // 1.0.2: nothing left to check: nothing to accept
+  if Assigned(btnAccept) then
+    btnAccept.Enabled := TrDialogsToCheck(FItems) > 0;
 end;
 
 procedure TTrDialogsForm.RefreshNow;
@@ -1805,8 +2195,8 @@ begin
     // said once: what is decided stays in the window, and is written with the
     // next decision or when the window closes
     if not FNotSaved then
-      Info(Handle, Err + #13#10#13#10 + 'What you decide is kept while this window is open. VSS tries ' +
-        'to write it again at each decision, and when the window closes.', MB_ICONWARNING, CAPTION_DLG);
+      Info(Handle, Err + #13#10#13#10 + 'Your choices are kept while this window is open, and VSS will try to save them again at ' +
+        'your next choice.', MB_ICONWARNING, CAPTION_DLG);
     FNotSaved := True;
   end;
 end;
@@ -1818,9 +2208,8 @@ begin
   begin
     if TrWriteDialogs(TrDialogsFile(FVOFile), FItems, Err) then
       FNotSaved := False
-    else if MessageBoxW(Handle, PWideChar(WideString(Err + #13#10#13#10 + 'Try again? (Cancel: the ' +
-      'window closes, and what was decided since then will have to be decided again. The VO itself ' +
-      'is right.)')), PWideChar(WideString(CAPTION_DLG)), MB_RETRYCANCEL or MB_ICONWARNING) <> IDRETRY then
+    else if MessageBoxW(Handle, PWideChar(WideString(Err + #13#10#13#10 + 'Try again? If you cancel, the window closes and these choices are lost. The VO itself is ' +
+      'fine.')), PWideChar(WideString(CAPTION_DLG)), MB_RETRYCANCEL or MB_ICONWARNING) <> IDRETRY then
       Break;
   end;
 end;
@@ -1858,7 +2247,7 @@ var i : Integer;
 begin
   i := Current;
   if (i >= 0) and Assigned(FPlay) then
-    FPlay(FItems[i].AStartMs, FItems[i].BStopMs);
+    FPlay(FItems[i].AStartMs, FItems[i].BStopMs, True);
 end;
 
 procedure TTrDialogsForm.TwoClick(Sender : TObject);
@@ -1917,7 +2306,7 @@ begin
         FItems[i].State := tdsTwoPeople;
     SaveItems;
   end;
-  ModalResult := mrOk;
+  Close;
 end;
 
 procedure TTrDialogsForm.ListDblClick(Sender : TObject);
@@ -1935,39 +2324,512 @@ begin
 end;
 
 procedure TTrDialogsForm.ListSelect(Sender : TObject; Item : TListItem; Selected : Boolean);
+var i : Integer;
 begin
   btnPlay.Enabled := Current >= 0;
   btnTwo.Enabled := Current >= 0;
   btnOne.Enabled := Current >= 0;
   RefreshNow;
+  // 1.0.2: a line selected: shown and selected on the waveform (not played)
+  i := Current;
+  if Selected and Assigned(Item) and (i >= 0) and Assigned(FPlay) then
+    FPlay(FItems[i].AStartMs, FItems[i].BStopMs, False);
 end;
 
-procedure CheckVODialogues(const VOFile : string; const Play : TTrPlayProc; const VOChanged : TProc);
+var
+  GDialogsForm : TTrDialogsForm = nil;
+
+procedure TTrDialogsForm.CloseClick(Sender : TObject);
+begin
+  Close;
+end;
+
+// 1.0.2: freed once closed; OnClosed after, once it is gone
+procedure TTrDialogsForm.DlgClose(Sender : TObject; var Action : TCloseAction);
+var P : TProc;
+begin
+  Action := caFree;
+  if GDialogsForm = Self then
+    GDialogsForm := nil;
+  P := FOnClosed;
+  if Assigned(P) then
+    TThread.ForceQueue(nil, procedure begin P(); end);
+end;
+
+procedure CheckVODialogues(const VOFile : string; const Play : TTrPlayProc; const VOChanged : TProc;
+  const OnClosed : TProc);
 var F : TTrDialogsForm;
     Items : TArray<TTrDialogItem>;
 begin
+  if Assigned(GDialogsForm) then
+  begin
+    if SameText(GDialogsForm.FVOFile, VOFile) then
+    begin
+      GDialogsForm.BringToFront;
+      Exit;
+    end;
+    GDialogsForm.Close; // another VO
+  end;
   if not TrReadDialogs(TrDialogsFile(VOFile), Items) or (Length(Items) = 0) then
   begin
-    Info(Application.MainForm.Handle, 'This VO has no dialogues made by Find who speaks to check (they are kept in ' +
-      ExtractFileName(TrDialogsFile(VOFile)) + ', next to the VO, when it is transcribed with ' +
-      '"Find who speaks").', MB_ICONINFORMATION, CAPTION_DLG);
+    Info(Application.MainForm.Handle, 'There is nothing to check: ' + ExtractFileName(TrDialogsFile(VOFile)) +
+      ' is not next to the VO. It is made when the VO is transcribed with "Find who speaks".', MB_ICONINFORMATION, CAPTION_DLG);
     Exit;
   end;
   F := TTrDialogsForm.CreateTr(CAPTION_DLG, 720);
-  try
-    F.FVOFile := VOFile;
-    F.FItems := Items;
-    F.FPlay := Play;
-    F.FVOChanged := VOChanged;
-    F.BuildControls;
-    F.OnCloseQuery := F.DlgCloseQuery;
-    F.SelectNextToCheck(-1);
-    F.ListSelect(nil, nil, False);
-    F.FitScreen;
-    F.ShowModal;
-  finally
-    F.Free;
+  F.FVOFile := VOFile;
+  F.FItems := Items;
+  F.FPlay := Play;
+  F.FVOChanged := VOChanged;
+  F.FOnClosed := OnClosed;
+  F.BuildControls;
+  F.OnCloseQuery := F.DlgCloseQuery;
+  F.OnClose := F.DlgClose;
+  F.SelectNextToCheck(-1);
+  F.ListSelect(nil, nil, False);
+  F.FitScreen;
+  // above VSS, without blocking it
+  F.PopupMode := pmExplicit;
+  F.PopupParent := Application.MainForm;
+  GDialogsForm := F;
+  F.Show;
+end;
+
+//------------------------------------------------------------------------------
+// 1.0.2: Check the languages of the VO
+
+type
+  TTrLangForm = class(TTrBaseForm)
+  private
+    FVOFile : string;
+    FItems : TArray<TTrLangItem>;
+    FPlay : TTrPlayProc;
+    FVOChanged : TProc;
+    FSubChanged : TTrLangSubProc;
+    FOnClosed : TProc;
+    FNotSaved : Boolean;
+    lblHead, lblNote : TLabel;
+    memNow : TMemo;
+    lvList : TListView;
+    btnPlay, btnAll, btnClose : TButton;
+    btnKeep, btnOut : TBitBtn;
+    procedure BuildControls;
+    procedure Fill(SelectItem : Integer);
+    procedure RefreshHead;
+    function Current : Integer;
+    function StateText(const It : TTrLangItem) : string;
+    procedure SaveItems;
+    procedure LangCloseQuery(Sender : TObject; var CanClose : Boolean);
+    procedure LangClose(Sender : TObject; var Action : TCloseAction);
+    procedure CloseClick(Sender : TObject);
+    procedure SelectNextToCheck(From : Integer);
+    procedure Decide(Keep : Boolean);
+    procedure PlayClick(Sender : TObject);
+    procedure KeepClick(Sender : TObject);
+    procedure OutClick(Sender : TObject);
+    procedure AllClick(Sender : TObject);
+    procedure ListDblClick(Sender : TObject);
+    procedure ListKeyDown(Sender : TObject; var Key : Word; Shift : TShiftState);
+    procedure ListSelect(Sender : TObject; Item : TListItem; Selected : Boolean);
   end;
+
+// the name of a language of the model, else its code
+function LangName(const Code : string) : string;
+begin
+  if TrLanguageIndex(Code) >= 0 then
+    Result := TR_LANGUAGES[TrLanguageIndex(Code)].Name
+  else
+    Result := Code;
+end;
+
+// a round mark of the colour of the button: a tick or a cross
+procedure DrawMark(Btn : TBitBtn; Color : TColor; Tick : Boolean);
+var B : Vcl.Graphics.TBitmap;
+    S : Integer;
+begin
+  S := Px(16);
+  B := Vcl.Graphics.TBitmap.Create;
+  try
+    B.SetSize(S, S);
+    B.Canvas.Brush.Color := clFuchsia;
+    B.Canvas.FillRect(Rect(0, 0, S, S));
+    B.Canvas.Pen.Color := Color;
+    B.Canvas.Brush.Color := Color;
+    B.Canvas.Ellipse(0, 0, S, S);
+    B.Canvas.Pen.Color := clWhite;
+    B.Canvas.Pen.Width := Max(2, S div 8);
+    if Tick then
+    begin
+      B.Canvas.MoveTo(S * 4 div 16, S * 8 div 16);
+      B.Canvas.LineTo(S * 7 div 16, S * 11 div 16);
+      B.Canvas.LineTo(S * 12 div 16, S * 5 div 16);
+    end
+    else
+    begin
+      B.Canvas.MoveTo(S * 5 div 16, S * 5 div 16);
+      B.Canvas.LineTo(S * 11 div 16, S * 11 div 16);
+      B.Canvas.MoveTo(S * 11 div 16, S * 5 div 16);
+      B.Canvas.LineTo(S * 5 div 16, S * 11 div 16);
+    end;
+    B.Transparent := True;
+    B.TransparentColor := clFuchsia;
+    Btn.Glyph := B;
+  finally
+    B.Free;
+  end;
+  Btn.StyleElements := Btn.StyleElements - [seFont];
+  Btn.Font.Color := Color;
+  Btn.Font.Style := [fsBold];
+end;
+
+function TTrLangForm.StateText(const It : TTrLangItem) : string;
+begin
+  case It.State of
+    tlcKept : Result := 'Kept';
+    tlcRemoved : Result := 'Taken out';
+  else
+    Result := 'To check (kept for now)';
+  end;
+end;
+
+procedure TTrLangForm.BuildControls;
+var Y, X : Integer;
+begin
+  Y := Px(12);
+  lblHead := AddLabel(Self, Px(12), Y, FW, 'X' + sLineBreak + 'X' + sLineBreak + 'X');
+  RefreshHead;
+  Inc(Y, lblHead.Height + Px(8));
+  lvList := TListView.Create(Self);
+  lvList.Parent := Self;
+  lvList.ViewStyle := vsReport;
+  lvList.ReadOnly := True;
+  lvList.RowSelect := True;
+  lvList.HideSelection := False;
+  lvList.SetBounds(Px(12), Y, FW, Px(260));
+  with lvList.Columns.Add do begin Caption := 'Time'; Width := Px(80); end;
+  with lvList.Columns.Add do begin Caption := 'Subtitle'; Width := Px(330); end;
+  with lvList.Columns.Add do begin Caption := 'Language found'; Width := Px(105); end;
+  with lvList.Columns.Add do begin Caption := 'Now'; Width := FW - Px(80 + 330 + 105 + 24); end;
+  lvList.OnDblClick := ListDblClick;
+  lvList.OnKeyDown := ListKeyDown;
+  lvList.OnSelectItem := ListSelect;
+  Inc(Y, lvList.Height + Px(8));
+  memNow := TMemo.Create(Self);
+  memNow.Parent := Self;
+  memNow.ReadOnly := True;
+  memNow.TabStop := False;
+  memNow.WordWrap := True;
+  memNow.SetBounds(Px(12), Y, FW, WrappedHeight(Font, 'X'#13#10'X', FW) + Px(10));
+  Inc(Y, memNow.Height + Px(8));
+  X := Px(12);
+  btnPlay := AddButton(Self, 'Play', Px(90), PlayClick);
+  btnPlay.SetBounds(X, Y, Px(90), Px(28));
+  Inc(X, Px(98));
+  btnKeep := TBitBtn.Create(Self);
+  btnKeep.Parent := Self;
+  btnKeep.Caption := 'Keep';
+  btnKeep.SetBounds(X, Y, Px(110), Px(28));
+  btnKeep.OnClick := KeepClick;
+  DrawMark(btnKeep, IfThen(CrispIsDarkTheme, $0060D060, $00208020), True);
+  Inc(X, Px(118));
+  btnOut := TBitBtn.Create(Self);
+  btnOut.Parent := Self;
+  btnOut.Caption := 'Take out';
+  btnOut.SetBounds(X, Y, Px(120), Px(28));
+  btnOut.OnClick := OutClick;
+  DrawMark(btnOut, IfThen(CrispIsDarkTheme, $006060FF, $002020C8), False);
+  btnClose := AddButton(Self, 'Close', Px(90), nil);
+  btnClose.OnClick := CloseClick;
+  btnClose.Cancel := True;
+  btnClose.SetBounds(Px(12) + FW - Px(90), Y, Px(90), Px(28));
+  btnAll := AddButton(Self, 'Keep all the others', Px(160), AllClick);
+  btnAll.SetBounds(btnClose.Left - Px(168), Y, Px(160), Px(28));
+  Inc(Y, Px(36));
+  lblNote := AddLabel(Self, Px(12), Y, FW, 'Play (or Enter, or a double-click) goes to the subtitle and plays it, starting 1 s before. ' +
+    'Take out also removes the subtitle of the project at that place. Your choices are saved, so ' +
+    'you can stop and come back later.');
+  SetLabelColor(lblNote, GreyColor);
+  ClientHeight := lblNote.Top + lblNote.Height + Px(12);
+end;
+
+procedure TTrLangForm.RefreshHead;
+var Kept, TakenOut, i : Integer;
+begin
+  Kept := 0;
+  TakenOut := 0;
+  for i := 0 to High(FItems) do
+    case FItems[i].State of
+      tlcKept : Inc(Kept);
+      tlcRemoved : Inc(TakenOut);
+    end;
+  SetText(lblHead, Format('These lines are next to a change of language, so their language may be wrong. Listen to ' +
+    'each one, then keep it or take it out. %d to check, %d kept, %d taken out.', [TrLangToCheck(FItems), Kept, TakenOut]));
+  // 1.0.2: nothing left to check: nothing to keep
+  if Assigned(btnAll) then
+    btnAll.Enabled := TrLangToCheck(FItems) > 0;
+end;
+
+procedure TTrLangForm.Fill(SelectItem : Integer);
+var i : Integer;
+    LI : TListItem;
+begin
+  lvList.Items.BeginUpdate;
+  try
+    lvList.Items.Clear;
+    for i := 0 to High(FItems) do
+    begin
+      LI := lvList.Items.Add;
+      LI.Caption := TimeMsToString(FItems[i].StartMs, ',');
+      LI.SubItems.Add(StringReplace(FItems[i].Text, #13#10, ' ', [rfReplaceAll]));
+      LI.SubItems.Add(LangName(FItems[i].Lang));
+      LI.SubItems.Add(StateText(FItems[i]));
+      if i = SelectItem then
+      begin
+        LI.Selected := True;
+        LI.Focused := True;
+      end;
+    end;
+  finally
+    lvList.Items.EndUpdate;
+  end;
+  if Assigned(lvList.Selected) then
+    lvList.Selected.MakeVisible(False);
+  RefreshHead;
+  ListSelect(nil, nil, False);
+end;
+
+function TTrLangForm.Current : Integer;
+begin
+  Result := -1;
+  if Assigned(lvList.Selected) and (lvList.Selected.Index <= High(FItems)) then
+    Result := lvList.Selected.Index;
+end;
+
+procedure TTrLangForm.SaveItems;
+var Err : string;
+begin
+  if TrWriteLangItems(TrLanguagesFile(FVOFile), FItems, Err) then
+    FNotSaved := False
+  else
+  begin
+    if not FNotSaved then
+      Info(Handle, Err + #13#10#13#10 + 'Your choices are kept while this window is open, and VSS will try to save them again at ' +
+        'your next choice.', MB_ICONWARNING, CAPTION_LANG);
+    FNotSaved := True;
+  end;
+end;
+
+procedure TTrLangForm.LangCloseQuery(Sender : TObject; var CanClose : Boolean);
+var Err : string;
+begin
+  while FNotSaved do
+  begin
+    if TrWriteLangItems(TrLanguagesFile(FVOFile), FItems, Err) then
+      FNotSaved := False
+    else if MessageBoxW(Handle, PWideChar(WideString(Err + #13#10#13#10 + 'Try again? If you cancel, the window closes and these choices are lost. The VO itself is ' +
+      'fine.')), PWideChar(WideString(CAPTION_LANG)), MB_RETRYCANCEL or MB_ICONWARNING) <> IDRETRY then
+      Break;
+  end;
+end;
+
+procedure TTrLangForm.SelectNextToCheck(From : Integer);
+var i, Found : Integer;
+begin
+  Found := -1;
+  for i := From + 1 to High(FItems) do
+    if FItems[i].State = tlcToCheck then
+    begin
+      Found := i;
+      Break;
+    end;
+  if Found < 0 then
+    for i := 0 to Min(From, High(FItems)) do
+      if FItems[i].State = tlcToCheck then
+      begin
+        Found := i;
+        Break;
+      end;
+  if Found < 0 then
+    Found := Max(0, From);
+  Fill(Found);
+end;
+
+procedure TTrLangForm.Decide(Keep : Boolean);
+var i : Integer;
+    Err : string;
+begin
+  i := Current;
+  if i < 0 then
+    Exit;
+  // the VO file changes only when it must
+  if (Keep and (FItems[i].State = tlcRemoved)) or (not Keep and (FItems[i].State <> tlcRemoved)) then
+  begin
+    if not TrApplyLangItem(FVOFile, FItems[i], not Keep, Err) then
+    begin
+      Info(Handle, Err, MB_ICONWARNING, CAPTION_LANG);
+      Exit;
+    end;
+    if Assigned(FVOChanged) then
+      FVOChanged();
+    if Assigned(FSubChanged) then
+      FSubChanged(FItems[i].StartMs, FItems[i].StopMs, FItems[i].Text, not Keep);
+  end;
+  if Keep then
+    FItems[i].State := tlcKept
+  else
+    FItems[i].State := tlcRemoved;
+  SaveItems;
+  SelectNextToCheck(i);
+end;
+
+procedure TTrLangForm.PlayClick(Sender : TObject);
+var i : Integer;
+begin
+  i := Current;
+  if (i >= 0) and Assigned(FPlay) then
+    FPlay(FItems[i].StartMs, FItems[i].StopMs, True);
+end;
+
+procedure TTrLangForm.KeepClick(Sender : TObject);
+begin
+  Decide(True);
+end;
+
+procedure TTrLangForm.OutClick(Sender : TObject);
+begin
+  Decide(False);
+end;
+
+procedure TTrLangForm.AllClick(Sender : TObject);
+var i, n : Integer;
+begin
+  n := TrLangToCheck(FItems);
+  if n > 0 then
+  begin
+    if not Ask(Handle, Format('Keep the %d subtitles left to check in the VO, without checking them?', [n]),
+      CAPTION_LANG) then
+      Exit;
+    for i := 0 to High(FItems) do
+      if FItems[i].State = tlcToCheck then
+        FItems[i].State := tlcKept;
+    SaveItems;
+  end;
+  Close;
+end;
+
+procedure TTrLangForm.ListDblClick(Sender : TObject);
+begin
+  PlayClick(nil);
+end;
+
+procedure TTrLangForm.ListKeyDown(Sender : TObject; var Key : Word; Shift : TShiftState);
+begin
+  if Key = VK_RETURN then
+  begin
+    PlayClick(nil);
+    Key := 0;
+  end;
+end;
+
+procedure TTrLangForm.ListSelect(Sender : TObject; Item : TListItem; Selected : Boolean);
+var i : Integer;
+begin
+  i := Current;
+  // 1.0.2: a line selected: shown and selected on the waveform (not played)
+  if Selected and Assigned(Item) and (i >= 0) and Assigned(FPlay) then
+    FPlay(FItems[i].StartMs, FItems[i].StopMs, False);
+  btnPlay.Enabled := i >= 0;
+  btnKeep.Enabled := i >= 0;
+  btnOut.Enabled := i >= 0;
+  if i < 0 then
+    memNow.Text := ''
+  else
+    memNow.Text := TimeMsToString(FItems[i].StartMs, ',') + ' --> ' + TimeMsToString(FItems[i].StopMs, ',') +
+      '   ' + StateText(FItems[i]) + #13#10 + StringReplace(FItems[i].Text, #13#10, ' / ', [rfReplaceAll]);
+end;
+
+function VOHasLanguagesToCheck(const VOFile : string) : Boolean;
+var Items : TArray<TTrLangItem>;
+begin
+  Result := (VOFile <> '') and TrReadLangItems(TrLanguagesFile(VOFile), Items) and (Length(Items) > 0);
+end;
+
+function VOLanguagesToCheck(const VOFile : string) : Integer;
+var Items : TArray<TTrLangItem>;
+begin
+  Result := 0;
+  if (VOFile <> '') and TrReadLangItems(TrLanguagesFile(VOFile), Items) then
+    Result := TrLangToCheck(Items);
+end;
+
+var
+  GLangForm : TTrLangForm = nil;
+
+procedure TTrLangForm.CloseClick(Sender : TObject);
+begin
+  Close;
+end;
+
+procedure TTrLangForm.LangClose(Sender : TObject; var Action : TCloseAction);
+var P : TProc;
+begin
+  Action := caFree;
+  if GLangForm = Self then
+    GLangForm := nil;
+  P := FOnClosed;
+  if Assigned(P) then
+    TThread.ForceQueue(nil, procedure begin P(); end);
+end;
+
+procedure CheckVOLanguages(const VOFile : string; const Play : TTrPlayProc; const VOChanged : TProc;
+  const SubChanged : TTrLangSubProc; const OnClosed : TProc);
+var F : TTrLangForm;
+    Items : TArray<TTrLangItem>;
+begin
+  if Assigned(GLangForm) then
+  begin
+    if SameText(GLangForm.FVOFile, VOFile) then
+    begin
+      GLangForm.BringToFront;
+      Exit;
+    end;
+    GLangForm.Close;
+  end;
+  if not TrReadLangItems(TrLanguagesFile(VOFile), Items) or (Length(Items) = 0) then
+  begin
+    Info(Application.MainForm.Handle, 'There is nothing to check: ' + ExtractFileName(TrLanguagesFile(VOFile)) +
+      ' is not next to the VO. It is made when the VO is transcribed with "Keep only some languages".', MB_ICONINFORMATION, CAPTION_LANG);
+    Exit;
+  end;
+  F := TTrLangForm.CreateTr(CAPTION_LANG, 720);
+  F.FVOFile := VOFile;
+  F.FItems := Items;
+  F.FPlay := Play;
+  F.FVOChanged := VOChanged;
+  F.FSubChanged := SubChanged;
+  F.FOnClosed := OnClosed;
+  F.BuildControls;
+  F.OnCloseQuery := F.LangCloseQuery;
+  F.OnClose := F.LangClose;
+  F.SelectNextToCheck(-1);
+  F.FitScreen;
+  F.PopupMode := pmExplicit;
+  F.PopupParent := Application.MainForm;
+  GLangForm := F;
+  F.Show;
+end;
+
+function TrVOChecksOpen : Boolean;
+begin
+  Result := Assigned(GDialogsForm) or Assigned(GLangForm);
+end;
+
+procedure TrCloseVOChecks(const VOFile : string);
+begin
+  if Assigned(GDialogsForm) and ((VOFile = '') or not SameText(GDialogsForm.FVOFile, VOFile)) then
+    GDialogsForm.Close;
+  if Assigned(GLangForm) and ((VOFile = '') or not SameText(GLangForm.FVOFile, VOFile)) then
+    GLangForm.Close;
 end;
 
 end.

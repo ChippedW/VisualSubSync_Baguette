@@ -2109,6 +2109,9 @@ object MainForm: TMainForm
       object MenuItemShowHideReferenceVO: TTntMenuItem
         Action = ActionToggleVO
       end
+      object MenuItemVOAtTop: TTntMenuItem
+        Action = ActionVOAtTop
+      end
       object N3: TTntMenuItem
         Caption = '-'
       end
@@ -2824,6 +2827,12 @@ object MainForm: TMainForm
       Caption = 'Toggle between normal and timing mode'
       Hint = 'Choose between "Normal" or "Timing" mode'
       OnExecute = ActionToggleTimingModeExecute
+    end
+    object ActionVOAtTop: TTntAction
+      Tag = 1
+      Caption = 'Show the VO on the video (at the top)'
+      Hint = 'With subtitles that have text, the VO is shown at the top of the video'
+      OnExecute = ActionVOAtTopExecute
     end
     object ActionToggleVO: TTntAction
       Tag = 1

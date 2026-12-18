@@ -83,6 +83,15 @@ WeSpeaker ResNet34-LM speaker model (voice pack, downloaded on demand)
   Changed: its sound preparation is put in front of the network in the same
   ONNX file (tools\vss_voices\make_model.py); the network is unchanged.
 
+fastText LID-176 language identification model (downloaded on demand)
+  Authors: Facebook AI Research (fastText)
+  Website: https://fasttext.cc/docs/en/language-identification.html
+  File: https://huggingface.co/cstr/fasttext-lid176-GGUF (GGUF conversion)
+  License: Creative Commons Attribution-ShareAlike 3.0 (CC BY-SA 3.0)
+  Purpose: "Keep only some languages" in "Transcribe the audio" (the language
+  of each subtitle). VSS reads the file as it is; the reading follows
+  CrispASR's lid_fasttext.cpp (MIT).
+
 ONNX Runtime 1.32.0 (voice pack, downloaded on demand)
   Author: Microsoft
   Website: https://github.com/microsoft/onnxruntime

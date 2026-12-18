@@ -4,6 +4,30 @@ Every version of VisualSubSync_Baguette, newest first. Each version lists its ch
 
 Version française : [CHANGELOG_FR.md](CHANGELOG_FR.md).
 
+## [1.0.2 beta]
+
+### New features
+
+- **Keep only some languages when transcribing**: when a video mixes several languages, *Transcribe the audio into a VO* can now keep only the ones you want. The option is under the small arrow *▸ Keep only some languages (optional)*: tick the languages to keep, and the other languages of the video if you know them. Nothing is lost: the removed lines are saved next to the VO, in a file ending in `.removed.srt`.
+  - The transcription sometimes gets the language wrong right where it changes. Those lines are kept, and you can check them in *Edit → Check the languages of the VO...* with the **Keep** and **Take out** buttons. *Take out* also removes the project's subtitle at that place.
+  - If your subtitles were made from an older VO, VSS offers after the transcription to remove the ones that no longer have any VO under them, and to add empty subtitles for the new lines. *Edit → Undo* cancels this.
+  - VSS finds the language of each line from its words, with fastText LID-176 (65.9 MB, downloaded once from the window). It takes about one extra second for a film.
+  - Results: on 13 videos in two languages (6 h 20), 10 lines out of 2,571 were lost and 179 had to be checked. On 8 videos in three languages (1 h 15), 7 lines out of 1,127 were lost. On a 1 h 50 film in French and Italian, none were lost.
+- **The VO at the top of the video**: with *View → Show the VO on the video (at the top)*, the VO appears at the top of the picture and your subtitles at the bottom, as soon as your subtitles have text. Before that, the VO is shown at the bottom, as before.
+
+### Improvements
+
+- **The check windows no longer block VSS**: while checking dialogues or languages, you can still use the waveform and the subtitle list.
+- **Play starts one second before the line** and ends half a second after it, so short words are easier to hear. It also selects the project's subtitle at that place, in the list and on the waveform, without changing the zoom: the waveform just scrolls to it. Clicking a line in the list does the same without playing it.
+- **Shorter and clearer texts** in the transcription window, the check windows and their messages.
+
+### Bug fixes
+
+- A VO transcribed from *Project Properties* or *New Project* did not offer to check the dialogues and the languages. It now does, after *OK*.
+- The waveform kept showing the old VO after a new transcription or after removing a line, until you zoomed or scrolled.
+- The video did not show added or removed lines until the next Play. It is now updated straight away.
+- In a project with only empty subtitles, the video showed the VO only inside those subtitles. It now shows the whole VO.
+
 ## [1.0.1 beta]
 
 To update: run the new installer over 1.0.0 (your settings are kept), or copy the content of the new portable zip over your folder.

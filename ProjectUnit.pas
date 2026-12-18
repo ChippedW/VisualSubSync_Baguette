@@ -216,6 +216,9 @@ type
     EditSubtitleVOSdh : TTntEdit;
     bttBrowseSubtitleVOSdh : TSpeedButton;
     VOSdhShown : WideString;   // what the field showed: saved only if changed
+    // 1.0.2: the VO transcribed in this window (Transcribe), else '': after OK,
+    // the main window asks to check it, as after Edit > Transcribe
+    TranscribedVO : WideString;
     // FEATURE (0.9.5): "From the video" and "Make the VO" next to the VO SDH
     bttVOSdhFromVideo, bttMakeVO : TButton;
     // FEATURE (0.9.6): "Transcribe" next to the VO: the VO from the audio
@@ -556,9 +559,8 @@ begin
   // FIX (1.0.1): the message says what to do (VSS 2: "missing or invalid")
   if Trim(EditSubtitleFilename.Text) = '' then
   begin
-    MessageBoxW(Handle, PWideChar(WideString('The project needs a subtitle file: the one your ' +
-      'subtitles are saved into. Type the name of a new file (it is made empty), or choose a ' +
-      'file with "...".')),
+    MessageBoxW(Handle, PWideChar(WideString('The project needs a subtitle file to save into. Type a new name (an empty file is made), or ' +
+      'choose a file with "...".')),
       PWideChar(WideString('Subtitle file')), MB_OK or MB_ICONWARNING);
     EditSubtitleFilename.SetFocus;
     Exit;
@@ -1180,6 +1182,7 @@ begin
   if not MainForm.TranscribeToVO(Trim(EditVideoFilename.Text), OutFile, Msg) then
     Exit;
   EditSubtitleVO.Text := OutFile;
+  TranscribedVO := OutFile;
   MessageBoxW(Handle, PWideChar(WideString(Msg + #13#10#13#10 + 'It is in the VO field: it is used when you click OK.')),
     PWideChar(WideString('Transcribe the audio')), MB_OK or MB_ICONINFORMATION);
 end;
@@ -1315,6 +1318,7 @@ end;
 procedure TProjectForm.ConfigureInNewProjectMode;
 begin
   Self.Caption := 'New Project';
+  TranscribedVO := '';
   bttCreateNewProject.Visible := True;
   bttOk.Visible := False;
   WAVSelectMode(pwmNoWaveform);
@@ -1351,6 +1355,7 @@ end;
 procedure TProjectForm.ConfigureInModifyProjectMode(Project : TVSSProject);
 begin
   Self.Caption := 'Project Properties';
+  TranscribedVO := '';
   bttCreateNewProject.Visible := False;
   bttOk.Visible := True;
   EditVideoFilename.Text := Project.VideoSource;
@@ -1413,8 +1418,7 @@ var F : WideString;
 begin
   F := Trim(EditSubtitleFilename.Text);
   if (F <> '') and not SameText(F, ProjectSubtitles) and WideFileExists(F) then
-    lblSubtitleExists.Caption := 'This file already exists: your subtitles will be saved into it. ' +
-      'For new ones, type a new name.'
+    lblSubtitleExists.Caption := 'This file exists: your subtitles will be saved into it. For a new file, type a new name.'
   else
     lblSubtitleExists.Caption := '';
 end;

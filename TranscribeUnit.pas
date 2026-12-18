@@ -43,7 +43,7 @@ interface
 
 uses
   Winapi.Windows, System.SysUtils, System.Classes, System.SyncObjs, CrispASRDownloadUnit,
-  NetVideoUnit;
+  NetVideoUnit, TranscribeLangUnit;
 
 const
   // The CrispASR VSS installs (CRISPASR_PINNED_VERSION) and the oldest one
@@ -235,6 +235,17 @@ function TrVariantName(V : TTrVariant) : string;
 function TrVariantZipName(V : TTrVariant) : string;
 function TrVariantUrl(V : TTrVariant) : string;
 function TrModelUrl : string;
+// 1.0.2, "Keep only some languages": the language finder (TranscribeLangUnit),
+// in the models folder too.
+function TrLidModelFile(const Folder : string) : string;
+function TrLidInstalled(const Folder : string) : Boolean;
+function TrLidUrl : string;
+// The codes of TR_LANGUAGES: the languages of a video when they are not given.
+function TrAllLanguageCodes : TArray<string>;
+// Takes a subtitle to check out of the VO file (Remove), or puts it back at
+// its time. False (ErrorText) when the VO file cannot be changed.
+function TrApplyLangItem(const VOFile : string; const Item : TTrLangItem; Remove : Boolean;
+  out ErrorText : string) : Boolean;
 // "Download failed" in plain words: why (no connection, server not
 // reached, connection cut, file refused...) and what to do, then the details.
 function TrDownloadFailText(const What, Url, Err : string) : string;
@@ -382,6 +393,18 @@ function TrApplyDialog(const VOFile : string; const Item : TTrDialogItem; OnePer
 function TrWriteSrt(const FileName : string; const Cues : TArray<TTrCue>;
   out ErrorText : string) : Boolean;
 
+type
+  TTrSrtBlock = record
+    StartMs, StopMs : Integer;
+    Lines : TArray<string>;
+  end;
+
+// The subtitles of an SRT file as VSS writes them (number, times, text).
+function TrReadSrtBlocks(const FileName : string; out Blocks : TArray<TTrSrtBlock>;
+  out ErrorText : string) : Boolean;
+function TrWriteSrtBlocks(const FileName : string; const Blocks : TArray<TTrSrtBlock>;
+  out ErrorText : string) : Boolean;
+
 // Runs a program hidden, in a job object (it ends with VSS). TimeoutMs = 0:
 // no limit. CancelEvent may be 0. Feed: what the program reads on its
 // standard input (a video of a network share, see NetVideoUnit).
@@ -390,8 +413,9 @@ function TrRun(const Exe : string; const Args : array of string; TimeoutMs : Car
   Feed : TNetVideoFeed = nil) : TTrRunResult;
 
 type
+  // 1.0.2: tsLanguages, "Keep only some languages" (TranscribeLangUnit)
   TTrStep = (tsStarting, tsAudio, tsTranscribe, tsTranscribeCpu, tsAgain, tsSubtitles, tsVoices,
-    tsDone);
+    tsLanguages, tsDone);
 
   TTranscribeThread = class(TThread)
   private
@@ -434,6 +458,22 @@ type
     SureCount : Integer;
     // Set before Start: what a subtitle needs to stand alone (TTrFitRules).
     Fit : TTrFitRules;
+    // 1.0.2, "Keep only some languages" (TranscribeLangUnit), set before
+    // Start: the languages kept, codes with commas ('' = all kept), the other languages of the
+    // video (none: the 14 of the model), the subtitles kept on each side of
+    // a change of language (1 or 2).
+    KeepLang : string;
+    OtherLangs : TArray<string>;
+    KeepMargin : Integer;
+    // and what it did: LangError when it could not run (all is kept then)
+    LangDone : Boolean;
+    LangError : string;
+    LangMs : Int64;
+    LangKept, LangRemoved, LangToCheck : Integer;
+    // the subtitles taken out, written next to the VO ('' = none)
+    LangRemovedFile : string;
+    // the languages found, most subtitles first: "French 862, Italian 255"
+    LangFound : string;
     constructor Create(const AVideo, AFolder, ALang, AOutFile : string; ATrack : Integer;
       AVoices : Boolean = False);
     destructor Destroy; override;
@@ -639,6 +679,32 @@ begin
     Result := TrTestUrlBase + TR_MODEL_NAME
   else
     Result := TR_MODEL_URL;
+end;
+
+function TrLidModelFile(const Folder : string) : string;
+begin
+  Result := IncludeTrailingPathDelimiter(Folder) + 'models\' + TR_LID_NAME;
+end;
+
+function TrLidInstalled(const Folder : string) : Boolean;
+begin
+  Result := FileSize64(TrLidModelFile(Folder)) = TR_LID_SIZE;
+end;
+
+function TrLidUrl : string;
+begin
+  if TrTestUrlBase <> '' then
+    Result := TrTestUrlBase + TR_LID_NAME
+  else
+    Result := TR_LID_URL;
+end;
+
+function TrAllLanguageCodes : TArray<string>;
+var i : Integer;
+begin
+  Result := nil;
+  for i := Low(TR_LANGUAGES) to High(TR_LANGUAGES) do
+    Result := Result + [TR_LANGUAGES[i].Code];
 end;
 
 function UrlHost(const Url : string) : string;
@@ -3470,13 +3536,6 @@ begin
       Inc(Result);
 end;
 
-type
-  TTrSrtBlock = record
-    StartMs, StopMs : Integer;
-    Lines : TArray<string>;
-  end;
-
-// The subtitles of an SRT file as VSS writes them (number, times, text).
 function TrReadSrtBlocks(const FileName : string; out Blocks : TArray<TTrSrtBlock>;
   out ErrorText : string) : Boolean;
 var SL : TStringList;
@@ -3637,8 +3696,7 @@ begin
         Exit;
       end;
   end;
-  ErrorText := Format('The VO file no longer has this dialogue as VSS wrote it (at %s): its times or ' +
-    'its dashes were changed since. Nothing was changed.', [TimeMsToString(Item.AStartMs, ',')]);
+  ErrorText := Format('This dialogue (at %s) has been changed in the VO file since. Nothing was done.', [TimeMsToString(Item.AStartMs, ',')]);
 end;
 
 // Two lines past 42 characters, cut at a space near the middle: one where
@@ -3779,6 +3837,44 @@ begin
   end;
 end;
 
+function TrApplyLangItem(const VOFile : string; const Item : TTrLangItem; Remove : Boolean;
+  out ErrorText : string) : Boolean;
+var Blocks : TArray<TTrSrtBlock>;
+    i, At : Integer;
+    B : TTrSrtBlock;
+begin
+  Result := False;
+  if not TrReadSrtBlocks(VOFile, Blocks, ErrorText) then
+    Exit;
+  At := -1;
+  for i := 0 to High(Blocks) do
+    if (Blocks[i].StartMs = Item.StartMs) and (Blocks[i].StopMs = Item.StopMs) then
+    begin
+      At := i;
+      Break;
+    end;
+  if Remove then
+  begin
+    if At < 0 then
+      Exit(True); // already taken out
+    Delete(Blocks, At, 1);
+  end
+  else
+  begin
+    if At >= 0 then
+      Exit(True); // already there
+    B := Default(TTrSrtBlock);
+    B.StartMs := Item.StartMs;
+    B.StopMs := Item.StopMs;
+    B.Lines := Item.Text.Split([#13#10]);
+    At := 0;
+    while (At <= High(Blocks)) and (Blocks[At].StartMs <= B.StartMs) do
+      Inc(At);
+    Insert(B, Blocks, At);
+  end;
+  Result := TrWriteSrtBlocks(VOFile, Blocks, ErrorText);
+end;
+
 //------------------------------------------------------------------------------
 // The thread
 
@@ -3892,6 +3988,7 @@ var Tmp, Pcm, Out, Err : string;
     StartTick : UInt64;
     DialogItems : TArray<TTrDialogItem>;
     DlgError : string;
+    LangItems : TArray<TTrLangItem>;
 
   function RunEngine(const Wavs : TArray<string>; NoGpu : Boolean) : TTrRunResult;
   var Args : TArray<string>;
@@ -4097,6 +4194,172 @@ var Tmp, Pcm, Out, Err : string;
     VoicesMs := Int64(GetTickCount64 - T0);
   end;
 
+  // 1.0.2, "Keep only some languages": Cues keeps the languages kept and the
+  // subtitles to check; the others are written next to the VO
+  // (LangRemovedFile). False with LangError set (all is kept then), or
+  // Cancelled.
+  // "French 862, Italian 255, English 2" (at most 4, then "others 3")
+  function FoundLanguages(const Lines : TArray<TTrLangLine>) : string;
+  var Codes : TArray<string>;
+      Counts : TArray<Integer>;
+      i, j, k, Other : Integer;
+      Name : string;
+  begin
+    Codes := nil;
+    Counts := nil;
+    for i := 0 to High(Lines) do
+    begin
+      k := -1;
+      for j := 0 to High(Codes) do
+        if Codes[j] = Lines[i].Lang then
+          k := j;
+      if k < 0 then
+      begin
+        Codes := Codes + [Lines[i].Lang];
+        Counts := Counts + [0];
+        k := High(Codes);
+      end;
+      Inc(Counts[k]);
+    end;
+    // most first
+    for i := 0 to High(Codes) - 1 do
+      for j := i + 1 to High(Codes) do
+        if Counts[j] > Counts[i] then
+        begin
+          k := Counts[i]; Counts[i] := Counts[j]; Counts[j] := k;
+          Name := Codes[i]; Codes[i] := Codes[j]; Codes[j] := Name;
+        end;
+    Result := '';
+    Other := 0;
+    for i := 0 to High(Codes) do
+      if i < 4 then
+      begin
+        k := TrLanguageIndex(Codes[i]);
+        if k >= 0 then
+          Name := TR_LANGUAGES[k].Name
+        else
+          Name := Codes[i];
+        if Result <> '' then
+          Result := Result + ', ';
+        Result := Result + Format('%s %d', [Name, Counts[i]]);
+      end
+      else
+        Inc(Other, Counts[i]);
+    if Other > 0 then
+      Result := Result + Format(', others %d', [Other]);
+  end;
+
+  function KeepSomeLanguages : Boolean;
+  var Model : TTrLidModel;
+      Lines : TArray<TTrLangLine>;
+      Kept, Removed : TArray<TTrCue>;
+      It : TTrLangItem;
+      S : string;
+      i : Integer;
+      T0 : UInt64;
+  begin
+    Result := False;
+    SetStep(tsLanguages);
+    T0 := GetTickCount64;
+    LangItems := nil;
+    if not TrLidInstalled(FFolder) then
+    begin
+      LangError := 'the language finder is not installed.';
+      Exit;
+    end;
+    try
+      Model := TTrLidModel.Create(TrLidModelFile(FFolder));
+    except
+      on E : Exception do
+      begin
+        LangError := E.Message;
+        Exit;
+      end;
+    end;
+    try
+      SetLength(Lines, Length(Cues));
+      for i := 0 to High(Cues) do
+      begin
+        if WaitForSingleObject(FCancelEvent, 0) = WAIT_OBJECT_0 then
+        begin
+          Cancelled := True;
+          Exit;
+        end;
+        Lines[i].StartMs := Cues[i].StartMs;
+        Lines[i].StopMs := Cues[i].StopMs;
+        // a dialogue: its two replies without their dashes
+        S := Cues[i].Text;
+        if Cues[i].Dialogue then
+          S := StringReplace(Copy(S, 3, MaxInt), #13#10'- ', ' ', []);
+        Lines[i].Text := StringReplace(S, #13#10, ' ', [rfReplaceAll]);
+        Lines[i].Found := Model.Predict(Lines[i].Text, Lines[i].Conf);
+      end;
+    finally
+      Model.Free;
+    end;
+    // the other languages of the video, else all those the transcription knows
+    if Length(OtherLangs) > 0 then
+      TrSortLanguages(Lines, KeepLang.Split([',']), OtherLangs, KeepMargin)
+    else
+      TrSortLanguages(Lines, KeepLang.Split([',']), TrAllLanguageCodes, KeepMargin);
+    Kept := nil;
+    Removed := nil;
+    for i := 0 to High(Cues) do
+      case Lines[i].State of
+        tlsKept :
+          Kept := Kept + [Cues[i]];
+        tlsToCheck :
+          begin
+            Kept := Kept + [Cues[i]];
+            It := Default(TTrLangItem);
+            It.StartMs := Cues[i].StartMs;
+            It.StopMs := Cues[i].StopMs;
+            It.Lang := Lines[i].Lang;
+            It.State := tlcToCheck;
+            // as it is written in the VO (TrWriteSrt)
+            if Cues[i].Dialogue then
+              It.Text := Cues[i].Text
+            else
+              It.Text := TrBreakLine(Cues[i].Text);
+            LangItems := LangItems + [It];
+          end;
+      else
+        Removed := Removed + [Cues[i]];
+      end;
+    LangKept := Length(Kept) - Length(LangItems);
+    LangToCheck := Length(LangItems);
+    LangRemoved := Length(Removed);
+    LangFound := FoundLanguages(Lines);
+    // none in the languages kept (a language not spoken in the video): never
+    // an empty VO
+    if LangKept = 0 then
+    begin
+      LangItems := nil;
+      LangError := 'no subtitle was found in the languages kept. Languages found: ' + LangFound + '.';
+      Exit;
+    end;
+    // the subtitles taken out: never lost
+    LangRemovedFile := ChangeFileExt(FOutFile, '') + '.removed.srt';
+    if Length(Removed) > 0 then
+    begin
+      if not TrWriteSrt(LangRemovedFile, Removed, LangError) then
+      begin
+        LangError := 'the subtitles taken out could not be written next to the VO: ' + LangError;
+        LangRemovedFile := '';
+        Exit;
+      end;
+    end
+    else
+    begin
+      if FileExists(LangRemovedFile) then
+        System.SysUtils.DeleteFile(LangRemovedFile);
+      LangRemovedFile := '';
+    end;
+    Cues := Kept;
+    LangMs := Int64(GetTickCount64 - T0);
+    Result := True;
+  end;
+
 begin
   Succeeded := False;
   Cancelled := False;
@@ -4262,6 +4525,13 @@ begin
         if Cancelled then
           Exit;
       end;
+      LangItems := nil;
+      if KeepLang <> '' then
+      begin
+        LangDone := KeepSomeLanguages;
+        if Cancelled then
+          Exit;
+      end;
       ShortAfter := ShortCues(Cues);
       CueCount := Length(Cues);
       SureCount := TrSureCount(Cues);
@@ -4274,6 +4544,14 @@ begin
         TrWriteDialogs(TrDialogsFile(FOutFile), DialogItems, DlgError)
       else if FileExists(TrDialogsFile(FOutFile)) then
         System.SysUtils.DeleteFile(TrDialogsFile(FOutFile));
+      // 1.0.2: the subtitles to check of "Keep only some languages", the same way
+      if Length(LangItems) > 0 then
+        TrWriteLangItems(TrLanguagesFile(FOutFile), LangItems, DlgError)
+      else if FileExists(TrLanguagesFile(FOutFile)) then
+        System.SysUtils.DeleteFile(TrLanguagesFile(FOutFile));
+      // and the subtitles taken out of an older VO of the same name
+      if (LangRemovedFile = '') and FileExists(ChangeFileExt(FOutFile, '') + '.removed.srt') then
+        System.SysUtils.DeleteFile(ChangeFileExt(FOutFile, '') + '.removed.srt');
       Succeeded := True;
     except
       on E : Exception do

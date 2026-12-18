@@ -68,7 +68,7 @@ Testé avant la publication :
 
 #### Nouveau dans ce fork
 
-- **Transcrire l'audio en VO** (0.9.6) : pour une vidéo sans VO, Cohere Transcribe 2.0 écrit la VO à partir de son audio, sur le PC, dans l'une de ses 14 langues ou en plusieurs à la fois (1.0.1), et elle devient la VO du projet. Depuis le panneau IA, le menu Edit ou Project Properties.
+- **Transcrire l'audio en VO** (0.9.6) : pour une vidéo sans VO, Cohere Transcribe 2.0 écrit la VO à partir de son audio, sur le PC, dans l'une de ses 14 langues ou en plusieurs à la fois (1.0.1), en ne gardant que certaines si on veut (1.0.2), et elle devient la VO du projet. Depuis le panneau IA, le menu Edit ou Project Properties.
   - **Find who speaks** (1.0.0, une case à cocher) : VSS distingue les voix et met deux répliques courtes de deux personnes dans un seul sous-titre à tirets ; *Edit → Check the dialogues of the VO...* liste ceux à vérifier.
   - **Des sous-titres à partir de la VO** (1.0.0) : un projet qui a une VO et pas de sous-titres peut les créer à partir d'elle en un clic, lignes vides à traduire ou texte de la VO.
   - Le moteur (sur le processeur, ou sur une carte graphique avec 4 Go de mémoire : bien plus rapide) et le modèle (2,31 Go) se téléchargent depuis VSS, après qu'il a indiqué ce que le PC peut faire tourner ; on peut les changer ou les effacer au même endroit, et la désinstallation les supprime.
@@ -268,4 +268,4 @@ Delphi 13 (RAD Studio 13), avec `build.ps1`. Les composants utilisés sont dans 
 
 ## Licence et crédits
 
-GPL v2 (voir `Copying.txt`). VisualSubSync par Christophe Paris ([projet d'origine](https://sourceforge.net/projects/visualsubsync/)), Enhanced par Red5goahead ([VisualSubSync-Enhanced](https://github.com/Red5goahead/VisualSubSync-Enhanced)), VSS 2 par fansubbers.gr, l'édition Spirit et ses plugins par Spirit, avec thyresias et Nathbot pour certains. La transcription utilise CrispASR (MIT) et le modèle Cohere Transcribe 2.0 (Apache-2.0), téléchargés à la première utilisation. Composants tiers et leurs licences : `ATTRIBUTIONS.txt`.
+GPL v2 (voir `Copying.txt`). VisualSubSync par Christophe Paris ([projet d'origine](https://sourceforge.net/projects/visualsubsync/)), Enhanced par Red5goahead ([VisualSubSync-Enhanced](https://github.com/Red5goahead/VisualSubSync-Enhanced)), VSS 2 par fansubbers.gr, l'édition Spirit et ses plugins par Spirit, avec thyresias et Nathbot pour certains. La transcription utilise CrispASR (MIT) et le modèle Cohere Transcribe 2.0 (Apache-2.0), téléchargés à la première utilisation ; *Keep only some languages* utilise fastText LID-176 (Facebook, CC BY-SA 3.0), téléchargé de la même façon. Composants tiers et leurs licences : `ATTRIBUTIONS.txt`.
